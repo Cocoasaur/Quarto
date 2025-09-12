@@ -17,9 +17,9 @@
 The name **Quarto** was inspired by the Spanish and Italian terms "quarto" (meaning "room" or "quarter"). It represents the system's primary purpose, which is to control rooms and their occupants.
 
 ## Key Features:
-**Tenant Management** - Track details, stay durations, and room assignments.
-**Room Allocation** - Monitor room availability and occupancy status.
-**Billing & Payments** - Generate billing statements, record payments, manage dues.
-**Maintenance Tracking** - Log repair requests and upkeep schedules.
-**Reports & Analytics** - View summaries of income, occupancy, and tenant activity.
+**Tenant Management** - Track details, stay durations, and room assignments.<br/>
+**Room Allocation** - Monitor room availability and occupancy status.<br/>
+**Billing & Payments** - Generate billing statements, record payments, manage dues.<br/>
+**Maintenance Tracking** - Log repair requests and upkeep schedules.<br/>
+**Reports & Analytics** - View summaries of income, occupancy, and tenant activity.<br/>
 
