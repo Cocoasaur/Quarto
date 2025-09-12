@@ -1,1 +1,25 @@
 # Quarto
+
+
+## Development Team Name: Die Meta-Macher
+
+
+## Team Members:
+**Arquesola, John Jessienel - Full Stack Developer<br/>**
+**Gilo, Janwel - Full Stack Developer<br/>**
+**Rendaje, Justine Smith - Full Stack Developer<br/>**
+(Add another member)
+
+## Description:
+**Quarto** is a lightweight, system designed to simplify daily operations in apartments, boarding houses, and lodging establishments. Quarto helps you maintain efficiency, control, and organization whether you're managing a residential property or a complex of apartments.
+
+## Name Origin: 
+The name **Quarto** was inspired by the Spanish and Italian terms "quarto" (meaning "room" or "quarter"). It represents the system's primary purpose, which is to control rooms and their occupants.
+
+## Key Features:
+**Tenant Management** - Track details, stay durations, and room assignments.
+**Room Allocation** - Monitor room availability and occupancy status.
+**Billing & Payments** - Generate billing statements, record payments, manage dues.
+**Maintenance Tracking** - Log repair requests and upkeep schedules.
+**Reports & Analytics** - View summaries of income, occupancy, and tenant activity.
+
