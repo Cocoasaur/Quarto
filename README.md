@@ -1,4 +1,4 @@
-# Quarto
+# Quarto (Boarding House Management System)
 
 
 ## Development Team Name: Die Meta-Macher
