@@ -6,9 +6,9 @@
 
 ## Team Members:
 **Arquesola, John Jessienel** - Full Stack Developer<br/>
+**Dimacisil, Wilhelm Ramesh** - System Penetrator<br/>
 **Gilo, Janwel** - Full Stack Developer<br/>
 **Rendaje, Justine Smith** - Full Stack Developer<br/>
-**Dimacisil, Wilhelm Ramesh** - System Penetrator<br/>
 
 ## Description:
 **Quarto** is a lightweight, system designed to simplify daily operations in apartments, boarding houses, and lodging establishments. Quarto helps you maintain efficiency, control, and organization whether you're managing a residential property or a complex of apartments.
