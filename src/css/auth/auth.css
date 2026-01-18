@@ -1,0 +1,490 @@
+/* ============================================
+   QUARTO - AUTHENTICATION STYLES (Sign-in + Sign-up)
+   Consolidated and integrated sign-up styles
+   ============================================ */
+
+/* Global Reset */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+:root {
+    --accent: #0f4c81;
+    --accent-2: #0a3659;
+    --primary: #4169e1;
+    --primary-dark: #3557c7;
+    --bg: #ffffff;
+    --muted: #525151;
+    --error: #ef4444;
+    --success: #22c55e;
+}
+
+/* Page */
+html,
+body {
+    height: 100%;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: var(--bg);
+}
+
+/* Hide scrollbar on signup page for WebKit if desired */
+body.signup-page::-webkit-scrollbar {
+    display: none;
+}
+
+/* Layout containers */
+body.signin-page,
+body.register-page {
+    display: block;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    height: 100vh;
+}
+
+html:has(body.signin-page),
+html:has(body.register-page) {
+    overflow: hidden;
+    height: 100vh;
+}
+
+.signin-card-container,
+.register-card-container {
+    display: flex;
+    min-height: 100vh;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+/* Left Panel - Branding */
+.signin-left-panel,
+.register-left-panel {
+    flex: 1;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 60px;
+    text-align: center;
+}
+
+.auth-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-bottom: 40px;
+}
+
+.auth-logo-img {
+    width: 50px;
+    height: 50px;
+    object-fit: contain;
+    image-rendering: -webkit-optimize-contrast;
+}
+
+.auth-logo span {
+    font-size: 28px;
+    font-weight: 700;
+    color: white;
+}
+
+.signin-panel-heading,
+.register-panel-heading {
+    font-size: 36px;
+    font-weight: 700;
+    color: white;
+    margin-bottom: 16px;
+    line-height: 1.3;
+}
+
+.signin-panel-subheading,
+.register-panel-subheading {
+    font-size: 16px;
+    color: rgba(255, 255, 255, 0.9);
+    line-height: 1.6;
+    max-width: 400px;
+}
+
+/* Success border helper */
+.success-border {
+    transition: border-color 0.3s ease-in-out;
+}
+
+/* Right Panel - Forms */
+/* Sign-In: fixed layout, no scroll */
+.signin-right-panel {
+    flex: 1;
+    background: white;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 60px;
+    overflow-y: hidden;
+}
+
+/* Sign-Up: scrollable layout */
+.register-right-panel {
+    flex: 1;
+    background: white;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding: 60px;
+    overflow-y: auto;
+    max-height: 100vh;
+    scroll-behavior: smooth;
+}
+
+/* Titles */
+.signin-form-title,
+.register-form-title {
+    font-size: 32px;
+    font-weight: 700;
+    color: #1a1a1a;
+    margin-bottom: 30px;
+}
+
+/* Form basics */
+.form-group {
+    margin-bottom: 15px;
+}
+
+.form-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: #1a1a1a;
+    margin-bottom: 6px;
+}
+
+input[type="email"],
+input[type="password"],
+input[type="text"],
+input[type="tel"],
+textarea,
+select {
+    width: 100%;
+    padding: 10px 14px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 14px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    box-sizing: border-box;
+    background: #fff;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px rgba(15, 76, 129, 0.06);
+}
+
+/* Password input with toggle */
+.password-input {
+    position: relative;
+}
+
+.password-input input {
+    padding-right: 45px;
+}
+
+.password-toggle {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 5px;
+    display: flex;
+    align-items: center;
+    color: #666;
+    transition: color 0.2s;
+}
+
+.password-toggle:hover {
+    color: var(--accent);
+}
+
+.password-toggle svg {
+    display: block;
+}
+
+/* default: show eye-open, hide eye-off */
+.password-toggle .eye-open {
+    display: inline;
+}
+
+.password-toggle .eye-off {
+    display: none;
+}
+
+/* when pressed (password visible) show eye-off, hide eye-open */
+.password-toggle[aria-pressed="true"] .eye-open {
+    display: none;
+}
+
+.password-toggle[aria-pressed="true"] .eye-off {
+    display: inline;
+}
+
+
+/* Role toggle */
+.role-toggle {
+    display: flex;
+    gap: 10px;
+}
+
+.role-btn {
+    flex: 1;
+    padding: 12px;
+    background: white;
+    border: 2px solid #ddd;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #666;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.role-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.role-btn.active {
+    background: #e8f0f7;
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* Form options */
+.form-options {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.checkbox-label input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+}
+
+/* Links */
+.forgot-link,
+.signin-link,
+.terms-link {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 14px;
+}
+
+.forgot-link:hover,
+.signin-link:hover,
+.terms-link:hover {
+    text-decoration: underline;
+}
+
+/* Buttons */
+.btn-signin,
+.btn-signup {
+    width: 100%;
+    padding: 12px;
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.3s;
+}
+
+.btn-signin:hover,
+.btn-signup:hover {
+    background: var(--primary-dark);
+}
+
+/* Toggle form text */
+.toggle-form {
+    text-align: center;
+    margin-top: 15px;
+    font-size: 13px;
+    color: #666;
+}
+
+.toggle-form a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.toggle-form a:hover {
+    text-decoration: underline;
+}
+
+/* Register form row (two-column) */
+.form-row-register {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+.form-row-register .form-group {
+    margin-bottom: 0;
+}
+
+/* Terms label */
+.terms-label {
+    font-size: 13px;
+    color: #666;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.terms-label input[type="checkbox"] {
+    margin-top: 3px;
+}
+
+/* Form error messages: hidden by default, shown by JS */
+.form-error {
+    display: none;
+    color: var(--error);
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+/* Utility class to show errors via JS (preferred over inline styles) */
+.form-error.show {
+    display: block;
+}
+
+/* Accessibility focus outlines */
+a:focus,
+button:focus,
+input:focus,
+select:focus,
+textarea:focus {
+    outline-offset: 2px;
+}
+
+/* Input outline states using existing variables */
+.input-error {
+    border: 2px solid var(--error) !important;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.06);
+}
+
+.input-success {
+    border: 2px solid var(--success) !important;
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.06);
+}
+
+/* Focus variants keep the same color emphasis */
+input.input-error:focus,
+textarea.input-error:focus,
+select.input-error:focus {
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.08);
+}
+
+input.input-success:focus,
+textarea.input-success:focus,
+select.input-success:focus {
+    box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.08);
+}
+
+/* Ensure form-error uses the error variable */
+.form-error {
+    display: none;
+    color: var(--error);
+}
+
+.form-error.show {
+    display: block;
+}
+
+/* Responsive */
+@media (max-width: 868px) {
+
+    body.signin-page,
+    body.register-page {
+        overflow-y: auto;
+        /* allow vertical scroll */
+        height: auto;
+        /* let content define height */
+    }
+
+    html:has(body.signin-page),
+    html:has(body.register-page) {
+        overflow-y: auto;
+        height: auto;
+    }
+
+
+    .signin-card-container,
+    .register-card-container {
+        flex-direction: column;
+    }
+
+    .signin-left-panel,
+    .register-left-panel {
+        padding: 40px 30px;
+        min-height: 250px;
+    }
+
+    .signin-right-panel,
+    .register-right-panel {
+        padding: 40px 30px;
+    }
+
+    .signin-panel-heading,
+    .register-panel-heading {
+        font-size: 28px;
+    }
+
+    .signin-form-title,
+    .register-form-title {
+        font-size: 26px;
+    }
+}
+
+@media (max-width: 480px) {
+    .form-row-register {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .form-row-register .form-group {
+        margin-bottom: 15px;
+    }
+
+    .auth-logo span {
+        font-size: 22px;
+    }
+
+    .auth-logo-img {
+        width: 44px;
+        height: 44px;
+    }
+}
