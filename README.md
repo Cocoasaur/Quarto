@@ -24,6 +24,6 @@ The name **Quarto** was inspired by the Spanish and Italian terms "quarto" (mean
 **Reports & Analytics** - View summaries of income, occupancy, and tenant activity.<br/>
 
 ## Tenant Key Features:
-**Ticket Submission** - <br/>
-**
+**Ticket Submission** - Tenants can submit requests or report issues (e.g., maintenance, billing concerns, or general inquiries) directly to the admin for faster resolution. <br/>
+**Promissory Note Submission** - Tenants struggling to pay rent on time can formally send a promissory note through the system, allowing them to communicate payment commitments and negotiate extensions with the admin.<br/>
 
