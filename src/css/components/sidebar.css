@@ -1,0 +1,225 @@
+/* ============================================
+   COLLAPSIBLE SIDEBAR STYLES
+   ============================================ */
+
+/* Sidebar Styles */
+.sidebar {
+    width: 200px;
+    background: var(--white);
+    padding: 20px 0;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.05);
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    overflow-x: visible;
+    overflow-y: auto;
+    transition: transform 0.3s ease;
+    z-index: 100;
+}
+
+.sidebar.collapsed {
+    transform: translateX(-200px);
+}
+
+.logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 15px 20px;
+    margin: 0 10px 20px 10px;
+    border-radius: 8px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--white);
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    white-space: nowrap;
+}
+
+.logo-img {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.menu-section {
+    margin-bottom: 15px;
+}
+
+.menu-label {
+    font-size: 10px;
+    color: var(--text-gray);
+    font-weight: 600;
+    padding: 0 20px;
+    margin: 20px 0 10px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.menu-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 20px;
+    color: var(--text-gray);
+    text-decoration: none;
+    transition: all 0.2s;
+    font-size: 14px;
+    border-left: 3px solid transparent;
+    white-space: nowrap;
+}
+
+.menu-item:hover {
+    background: #f9fafb;
+    color: var(--text-dark);
+}
+
+.menu-item.active {
+    background: #e8f0f7;
+    color: var(--primary-blue);
+    font-weight: 600;
+    border-left-color: var(--primary-blue);
+}
+
+.menu-item .icon {
+    font-size: 20px;
+    width: 20px;
+    flex-shrink: 0;
+    text-align: center;
+}
+
+/* Toggle Button */
+.sidebar-toggle {
+    position: fixed;
+    left: 180px;
+    top: 50% !important;
+    /* Forces centering */
+    transform: translateY(-50%);
+    width: 30px;
+    height: 40px;
+    background: var(--white);
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.1);
+    z-index: 101;
+    transition: left 0.3s ease;
+}
+
+.sidebar-toggle:hover {
+    background: #f9fafb;
+}
+
+.sidebar-toggle:active {
+    opacity: 0.8;
+}
+
+.sidebar.collapsed~.sidebar-toggle {
+    left: 0;
+}
+
+.toggle-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.4s ease;
+    width: 100%;
+    height: 100%;
+}
+
+.arrow-icon {
+    font-size: 24px;
+    font-weight: 800;
+    color: var(--primary-blue);
+    /* This ensures it's visible against white */
+    line-height: 1;
+    display: block;
+}
+
+/* Rotation: Points Left (‹) when sidebar is open */
+/* Rotation: Points Right (›) when sidebar is collapsed */
+.sidebar.collapsed~.sidebar-toggle .toggle-icon {
+    transform: rotate(180deg);
+}
+
+/* Scrollbar */
+.sidebar::-webkit-scrollbar {
+    width: 5px;
+}
+
+.sidebar::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+    background: #d1d5db;
+    border-radius: 10px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover {
+    background: #9ca3af;
+}
+
+/* Mobile Overlay */
+.sidebar-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 99;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.sidebar-overlay.show {
+    display: block;
+    opacity: 1;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+
+    /* Hide sidebar by default on mobile */
+    .sidebar {
+        transform: translateX(-200px);
+        z-index: 1000;
+    }
+
+    /* Show sidebar when it has the 'show' class */
+    .sidebar.show {
+        transform: translateX(0);
+    }
+
+    /* Position toggle button on the left for mobile */
+    .sidebar-toggle {
+        left: 10px !important;
+        top: 50% !important;
+        /* Forces centering */
+        transform: translateY(-50%);
+    }
+
+    /* Move toggle button with sidebar on mobile */
+    .sidebar.show~.sidebar-toggle {
+        left: 210px !important;
+    }
+
+    .sidebar:not(.show)~.sidebar-toggle .toggle-icon {
+        transform: rotate(180deg);
+    }
+
+    /* When sidebar IS showing, ensure arrow points left (‹) */
+    .sidebar.show~.sidebar-toggle .toggle-icon {
+        transform: rotate(0deg);
+    }
+
+}

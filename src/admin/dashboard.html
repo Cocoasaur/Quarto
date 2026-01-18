@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quarto</title>
+    <link rel="stylesheet" href="../css/global.css">
+    <link rel="stylesheet" href="../css/components/sidebar.css">
+    <link rel="stylesheet" href="../css/components/topbar.css">
+    <link rel="stylesheet" href="../css/admin/dashboard/dashboard.css">
+</head>
+
+<body>
+    <div class="dashboard-container">
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <div class="logo">
+                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
+                <span>Quarto</span>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-label">MENU</div>
+
+                <a href="dashboard.html" class="menu-item active">
+                    <span class="icon">📊</span> Dashboard
+                </a>
+                <a href="tenants.html" class="menu-item">
+                    <span class="icon">👥</span> Tenants
+                </a>
+                <a href="rooms.html" class="menu-item">
+                    <span class="icon">🏠</span> Rooms
+                </a>
+                <a href="payments.html" class="menu-item">
+                    <span class="icon">💰</span> Payments
+                </a>
+                <a href="promissory.html" class="menu-item">
+                    <span class="icon">📝</span> Promissory Notes
+                </a>
+                <a href="notifications.html" class="menu-item">
+                    <span class="icon">🔔</span> Notifications
+                </a>
+                <a href="reports.html" class="menu-item">
+                    <span class="icon">📄</span> Reports
+                </a>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-label">GENERAL</div>
+                <a href="settings.html" class="menu-item">
+                    <span class="icon">⚙️</span> Settings
+                </a>
+                <a href="help.html" class="menu-item">
+                    <span class="icon">❓</span> Help
+                </a>
+                <a href="/index.html" class="menu-item">
+                    <span class="icon">🚪</span> Logout
+                </a>
+            </div>
+        </aside>
+
+        <!-- Toggle Button -->
+        <button class="sidebar-toggle" id="sidebarToggle">
+            <div class="toggle-icon">
+                <span class="arrow-icon">&lt;</span>
+            </div>
+        </button>
+
+        <div class="sidebar-overlay"></div>
+
+        <!-- Top Bar & Content -->
+        <div class="main-content"> <!--connected to sidebar-toggle-->
+            <!-- Top Bar -->
+            <header class="top-bar">
+                <!-- Search Bar -->
+                <div class="search-bar">
+                    <span class="search-icon">🔍</span>
+                    <input type="text" placeholder="Search Task">
+                </div>
+
+                <!-- Top Actions -->
+                <div class="top-actions">
+                    <button class="icon-btn" title="Messages">
+                        📧
+                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
+                    </button>
+                    <button class="icon-btn" title="Notifications">
+                        🔔
+                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
+                    </button>
+                    <div class="user-profile">
+                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EJ%3C/text%3E%3C/svg%3E"
+                            alt="User Avatar">
+                        <div>
+                            <div class="user-name">Janwel Dizon</div>
+                            <div class="user-email">jdizon@gmail.com</div>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Main Dashboard -->
+            <main class="main-dashboard">
+                <div class="page-header">
+                    <div class="title-group">
+                        <h1 class="page-title">Dashboard</h1>
+                        <p class="page-subtitle">Welcome back! Here's what's happening at your boarding house.</p>
+                    </div>
+
+                    <div class="header-actions">
+                        <button class="btn-primary">⬇ Export Report</button>
+                    </div>
+                </div>
+
+                <!-- Stats Grid -->
+                <div class="stats-grid">
+                    <div class="stat-card"
+                        style="background: linear-gradient(135deg, #059669 0%, #047857 100%); color: white;">
+                        <div class="stat-title">Monthly Revenue</div>
+                        <div class="stat-value">₱---</div> <!-- Need Backend Implementation -->
+                        <span class="stat-badge">Increased by 12.5%</span> <!-- Need Backend Implementation -->
+                    </div>
+                    <div class="stat-card"
+                        style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: white;">
+                        <div class="stat-title">Rooms Occupied</div>
+                        <div class="stat-value">--/--</div> <!-- Need Backend Implementation -->
+                        <span class="stat-badge">Decreased by 2.5%</span> <!-- Need Backend Implementation -->
+                    </div>
+                    <div class="stat-card"
+                        style="background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white;">
+                        <div class="stat-title">Pending Payments</div>
+                        <div class="stat-value">-</div> <!-- Need Backend Implementation -->
+                        <span class="stat-badge">Increased by 3.5%</span> <!-- Need Backend Implementation -->
+                    </div>
+                    <div class="stat-card"
+                        style="background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); color: white;">
+                        <div class="stat-title">Maintenance Issues</div>
+                        <div class="stat-value">-</div> <!-- Need Backend Implementation -->
+                        <span class="stat-badge">New</span> <!-- Need Backend Implementation -->
+                    </div>
+                </div>
+
+                <!-- Charts -->
+                <div class="charts-section">
+                    <div class="charts-row">
+                        <div class="chart-card">
+                            <div class="chart-header">
+                                <h3>Revenue Trend</h3>
+                                <div class="chart-controls">
+                                    <button class="chart-btn active"
+                                        onclick="updateChart('revenue', 'week')">Week</button>
+                                    <button class="chart-btn" onclick="updateChart('revenue', 'month')">Month</button>
+                                    <button class="chart-btn" onclick="updateChart('revenue', 'year')">Year</button>
+                                </div>
+                            </div>
+                            <div class="chart-container">
+                                <canvas id="revenueChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="chart-card">
+                            <div class="chart-header">
+                                <h3>Occupancy Rate</h3>
+                                <div class="chart-controls">
+                                    <button class="chart-btn active"
+                                        onclick="updateChart('occupancy', 'week')">Week</button>
+                                    <button class="chart-btn" onclick="updateChart('occupancy', 'month')">Month</button>
+                                    <button class="chart-btn" onclick="updateChart('occupancy', 'year')">Year</button>
+                                </div>
+                            </div>
+                            <div class="chart-container">
+                                <canvas id="occupancyChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="chart-card">
+                            <div class="chart-header">
+                                <h3>Payment Collection</h3>
+                                <div class="chart-controls">
+                                    <button class="chart-btn active"
+                                        onclick="updateChart('payment', 'week')">Week</button>
+                                    <button class="chart-btn" onclick="updateChart('payment', 'month')">Month</button>
+                                    <button class="chart-btn" onclick="updateChart('payment', 'year')">Year</button>
+                                </div>
+                            </div>
+                            <div class="chart-container">
+                                <canvas id="paymentChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="updates-section">
+                    <div class="recent-activity-row">
+                        <div class="update-card">
+                            <h3>Recent Activity</h3>
+                            <p style="color: var(--text-gray); font-size: 14px; margin-top: 10px;">Latest updates and
+                                actions</p>
+                        </div>
+                    </div>
+
+                    <div class="due-soon-row">
+                        <div class="update-card">
+                            <h3>Due Soon</h3>
+                            <p style="color: var(--text-gray); font-size: 14px; margin-top: 10px;">Due soon payments</p>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="../js/components/sidebar-toggle.js"></script>
+    <script src="../js/admin/dashboard/chart/chart-data.js"></script>
+    <script src="../js/admin/dashboard/chart/charts.js"></script>
+</body>
+
+</html>

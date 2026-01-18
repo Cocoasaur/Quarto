@@ -1,0 +1,400 @@
+/* ============================================
+   QUARTO - MODERN NOTIFICATIONS STYLES
+   ============================================ */
+
+
+/* Notifications Layout */
+.notifications-container {
+    display: flex;
+    min-height: 100vh;
+}
+
+.main-content {
+    flex: 1;
+    margin-left: 200px;
+    margin-top: 70px;
+    display: flex;
+    flex-direction: column;
+    transition: margin-left 0.3s ease;
+    min-height: calc(100vh - 70px);
+    width: calc(100% - 200px);
+}
+
+/* When sidebar is collapsed */
+.main-content.expanded {
+    margin-left: 0;
+    width: 100%;
+}
+
+/* Main Content */
+.main-notifications {
+    padding: 10px;
+    flex: 1;
+    width: 100%;
+    overflow-y: auto;
+    background: var(--light-bg);
+}
+
+.page-header {
+    display: flex;
+    justify-content: space-between;
+    /* Pushes content to opposite ends */
+    align-items: flex-start;
+    /* Aligns items to the top */
+    margin-bottom: 30px;
+    margin-top: 30px;
+}
+
+.page-title {
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--text-dark);
+    margin-bottom: 8px;
+}
+
+.page-subtitle {
+    font-size: 14px;
+    color: var(--text-gray);
+}
+
+/* Ensure buttons stay side-by-side */
+.header-actions {
+    display: flex;
+    gap: 12px;
+}
+
+/* Buttons */
+.btn-primary {
+    background: var(--primary-blue);
+    color: var(--white);
+    padding: 12px 24px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background 0.2s;
+}
+
+.btn-primary:hover {
+    background: var(--dark-blue);
+}
+
+/* Search Bar */
+.search-filter-bar {
+    display: flex;
+    gap: 15px;
+    margin-bottom: 20px;
+}
+
+.search-filter-bar input {
+    flex: 1;
+    padding: 12px 15px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    font-size: 14px;
+    background: white;
+}
+
+.search-filter-bar select {
+    padding: 12px 15px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    font-size: 14px;
+    background: white;
+    min-width: 150px;
+}
+
+.tabs-container {
+    background: rgb(255, 255, 255);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.tabs-header {
+    display: flex;
+    background: #005a8d;
+    border-bottom: 2px solid #004a73;
+}
+
+/* Make the scrollbar visible on desktop/laptop */
+.tabs-header::-webkit-scrollbar {
+    height: 6px;
+    /* Height of the horizontal scrollbar */
+}
+
+.tabs-header::-webkit-scrollbar-track {
+    background: #004a73;
+    /* Track color (darker blue) */
+}
+
+.tabs-header::-webkit-scrollbar-thumb {
+    background: #0088cc;
+    /* The actual draggable handle */
+    border-radius: 10px;
+}
+
+.tab-btn {
+    flex: 1;
+    padding: 16px 20px;
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    border-bottom: 3px solid transparent;
+}
+
+.tab-btn:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: white;
+}
+
+.tab-btn.active {
+    color: white;
+    border-bottom-color: white;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.tab-content {
+    padding: 20px;
+    display: none;
+}
+
+.tab-content.active {
+    display: block;
+}
+
+.notifications-list {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.notification-item {
+    background: #f9fafb;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #e5e7eb;
+}
+
+/* Medium desktops */
+@media (max-width: 1200px) {
+    .main-content {
+        padding: 25px;
+    }
+}
+
+@media (max-width: 992px) {
+    .main-content {
+        padding: 20px;
+    }
+}
+
+/* Tablets */
+@media (max-width: 768px) {
+    .main-content {
+        margin-left: 0 !important;
+        width: 100% !important;
+        margin-top: 50px;
+    }
+
+    .main-notifications {
+        padding: 15px;
+    }
+
+    .page-header {
+        margin-bottom: 20px;
+    }
+
+    .page-title {
+        font-size: 24px;
+    }
+
+    .page-subtitle {
+        font-size: 13px;
+    }
+}
+
+/* Mobile */
+@media (max-width: 576px) {
+    .main-notifications {
+        margin-top: 0px;
+    }
+
+    .main-content {
+        padding: 12px;
+    }
+
+    .page-title {
+        font-size: 30px;
+    }
+
+    .top-bar {
+        display: flex;
+        justify-content: flex-start;
+        /* Aligns items to the left start */
+        padding: 0 15px;
+        gap: 15px;
+        /* Adds a gap between search and icons */
+    }
+
+    .search-bar {
+        display: flex !important;
+        flex: 1 !important;
+        /* Allow it to take available space */
+        max-width: 220px;
+        /* Limits width so it doesn't push icons off-screen */
+        margin-right: auto !important;
+        /* Pushes everything after it to the right */
+        background: var(--light-bg);
+        border-radius: 8px;
+        padding: 8px 12px !important;
+    }
+
+    .top-actions {
+        display: flex !important;
+        gap: 10px;
+        flex-shrink: 0;
+        /* Prevents icons from squishing */
+    }
+
+    .page-header {
+        flex-direction: column;
+        /* Stacks title and button */
+        align-items: flex-start;
+        /* Aligns both to the left */
+        gap: 15px;
+        /* Space between text and button */
+    }
+
+    .header-actions {
+        width: 100%;
+        /* Allows button to take full width if desired */
+    }
+
+    .btn-primary {
+        width: 100%;
+        /* Optional: Makes button full width on mobile */
+        justify-content: center;
+        /* Centers the "+" and text in the button */
+    }
+
+    .tabs-header {
+        display: flex;
+        overflow-x: auto;
+        white-space: nowrap;
+        -webkit-overflow-scrolling: touch;
+        /* Ensure there is a little padding at the bottom for the scrollbar */
+        padding-bottom: 3px;
+    }
+
+    /* Force the scrollbar to be visible on mobile */
+    .tabs-header::-webkit-scrollbar-thumb {
+        display: block;
+        /* Override previous 'none' */
+        height: 6px;
+        /* Thin, sleek height */
+        background: #ffffff;
+    }
+
+    .tabs-header::-webkit-scrollbar-track {
+        background: rgba(44, 48, 50, 0.2);
+        /* Faint track color */
+    }
+
+    /* Prevent buttons from shrinking so they trigger the scroll */
+    .tab-btn {
+        flex: 0 0 auto;
+        min-width: 130px;
+    }
+
+    .tab-btn {
+        flex: 0 0 auto;
+        /* Prevents tabs from shrinking; keeps their natural width */
+        padding: 12px 20px;
+        min-width: 140px;
+        /* Ensures tabs are wide enough to be tappable */
+        text-align: center;
+    }
+}
+
+/* Small mobile */
+@media (max-width: 400px) {
+    .main-content {
+        padding: 5px;
+        margin-top: 50px !important;
+    }
+
+    .page-title {
+        font-size: 30px;
+    }
+
+    * Stack elements vertically and put search bar on bottom */ .top-bar {
+        display: flex !important;
+        flex-direction: row !important;
+        justify-content: space-between !important;
+        align-items: center !important;
+        height: 70px !important;
+        padding: 0 10px !important;
+        gap: 8px !important;
+        /* Tighten gap for small screens */
+    }
+
+    /* Move icons/profile slightly to the right */
+    .top-actions {
+        width: auto !important;
+        display: flex !important;
+        justify-content: flex-end !important;
+        flex-shrink: 0;
+        /* Prevents icons from disappearing */
+    }
+
+    /* Ensure search bar takes full width when moved below */
+    .search-bar {
+        display: flex !important;
+        flex: 1 !important;
+        min-width: 120px !important;
+        /* Smaller min-width to prevent overflow */
+        max-width: 180px !important;
+        margin: 0 !important;
+        background: var(--light-bg);
+        border-radius: 8px;
+        padding: 6px 8px !important;
+    }
+
+    .search-bar input {
+        width: 100% !important;
+        display: block !important;
+        border: none;
+        background: transparent;
+    }
+
+    /* Adjust main content margin since top-bar is now taller */
+    .main-content {
+        margin-top: 30px;
+        /* Increase to prevent overlap */
+    }
+
+    .page-header {
+        gap: 12px;
+        margin-top: 20px;
+    }
+
+    .page-title {
+        font-size: 26px;
+        /* Slightly smaller for very small screens */
+    }
+
+    .tab-btn {
+        min-width: 120px;
+        /* Slightly smaller tabs for very narrow screens */
+        font-size: 13px;
+    }
+}

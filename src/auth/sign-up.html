@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign Up - Quarto</title>
+    <link rel="stylesheet" href="../css/auth/auth.css" />
+</head>
+
+<body class="signup-page">
+    <div class="register-card-container">
+        <!-- Left Side - Blue Background with Branding -->
+        <div class="register-left-panel">
+            <div class="auth-logo">
+                <img src="../../assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="auth-logo-img" />
+                <span>Quarto</span>
+            </div>
+            <h2 class="register-panel-heading">Create your account</h2>
+            <p class="register-panel-subheading">Join us today! Please fill in your details.</p>
+        </div>
+
+        <!-- Right Side - White Form Card -->
+        <div class="register-right-panel">
+            <h2 class="register-form-title">Sign Up</h2>
+            <form id="signupForm" autocomplete="off" novalidate>
+                <div class="form-row-register">
+                    <div class="form-group">
+                        <label class="form-label" for="regFirstName">First Name</label>
+                        <input type="text" id="regFirstName" placeholder="First name" required autocomplete="off" />
+                        <small class="form-error" id="firstNameError">First name is required.</small>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="regLastName">Last Name</label>
+                        <input type="text" id="regLastName" placeholder="Last name" required autocomplete="off" />
+                        <small class="form-error" id="lastNameError">Last name is required.</small>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="regEmail">Email Address</label>
+                    <input type="email" id="regEmail" placeholder="Enter your email" required autocomplete="off"
+                        pattern=".*@.*" />
+                    <small class="form-error" id="emailError">Email must contain '@'</small>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="regPhone">Phone Number</label>
+                    <input type="tel" id="regPhone" placeholder="+63-9XX-XXX-XXXX" required autocomplete="off"
+                        maxlength="16" />
+                    <small class="form-error" id="phoneError">Phone number must be in format +63-123-456-7890</small>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="regPassword">Password</label>
+                    <div class="password-input">
+                        <input type="password" id="regPassword" placeholder="Create a password"
+                            autocomplete="new-password" />
+                        <button type="button" class="password-toggle" aria-controls="regPassword"
+                            aria-label="Show password" aria-pressed="false">
+                            <svg class="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                            <svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <path
+                                    d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8 a21.77 21.77 0 0 1 5.17-6.11A10.86 10.86 0 0 1 12 4 c7 0 11 8 11 8a21.77 21.77 0 0 1-5.17 6.11">
+                                </path>
+                                <line x1="1" y1="1" x2="23" y2="23"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <small class="form-error" id="passwordError">Password must be at least 6 characters</small>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label" for="regConfirmPassword">Confirm Password</label>
+                    <div class="password-input">
+                        <input type="password" id="regConfirmPassword" placeholder="Confirm your password"
+                            autocomplete="new-password" />
+                        <button type="button" class="password-toggle" aria-controls="regConfirmPassword"
+                            aria-label="Show password" aria-pressed="false">
+                            <svg class="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                            <svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <path
+                                    d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8 a21.77 21.77 0 0 1 5.17-6.11A10.86 10.86 0 0 1 12 4 c7 0 11 8 11 8a21.77 21.77 0 0 1-5.17 6.11">
+                                </path>
+                                <line x1="1" y1="1" x2="23" y2="23"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <small class="form-error" id="confirmPasswordError">Passwords do not match</small>
+                </div>
+
+                <div class="form-group">
+                    <label class="checkbox-label terms-label">
+                        <input type="checkbox" id="agreeTerms" required />
+                        <span>I agree to the <a href="#" class="terms-link">Terms and Conditions</a> and <a href="#"
+                                class="terms-link">Privacy Policy</a></span>
+                    </label>
+                </div>
+
+                <button type="submit" class="btn-signin">Sign Up</button>
+            </form>
+
+            <p class="toggle-form">Already have an account? <a href="./sign-in.html" class="signin-link">Sign in →</a>
+            </p>
+        </div>
+    </div>
+
+    <script src="../js/auth/auth.js"></script>
+</body>
+
+</html>

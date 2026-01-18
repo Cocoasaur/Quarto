@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quarto</title>
+    <link rel="stylesheet" href="../css/global.css">
+    <link rel="stylesheet" href="../css/components/sidebar.css">
+    <link rel="stylesheet" href="../css/components/topbar.css">
+    <link rel="stylesheet" href="../css/tenant/promissory-request/promissory-request.css">
+</head>
+
+<body>
+    <div class="status-container">
+        <!-- Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <div class="logo">
+                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
+                <span>Quarto</span>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-label">MENU</div>
+
+                <a href="tenant-dashboard.html" class="menu-item">
+                    <span class="icon">📊</span> Dashboard
+                </a>
+                <a href="my-payments.html" class="menu-item">
+                    <span class="icon">💰</span> My Payments
+                </a>
+                <a href="support-tickets.html" class="menu-item">
+                    <span class="icon">🎫</span> Tickets
+                </a>
+                <a href="promissory-request.html" class="menu-item active">
+                    <span class="icon">✉️</span> Promissory Request
+                </a>
+                <a href="status.html" class="menu-item">
+                    <span class="icon">📝</span> Status
+                </a>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-label">GENERAL</div>
+                <a href="tenant-profile.html" class="menu-item">
+                    <span class="icon">👤</span> Profile
+                </a>
+                <a href="tenant-help.html" class="menu-item">
+                    <span class="icon">❓</span> Help
+                </a>
+                <a href="/index.html" class="menu-item">
+                    <span class="icon">🚪</span> Logout
+                </a>
+            </div>
+        </aside>
+
+        <!-- Toggle Button -->
+        <button class="sidebar-toggle" id="sidebarToggle">
+            <div class="toggle-icon">
+                <span class="arrow-icon">&lt;</span>
+            </div>
+        </button>
+
+        <div class="sidebar-overlay"></div>
+
+        <!-- Top Bar & Content -->
+        <div class="main-content"> <!--connected to sidebar-toggle-->
+            <!-- Top Bar -->
+            <header class="top-bar">
+                <!-- Search Bar -->
+                <div class="search-bar">
+                    <span class="search-icon">🔍</span>
+                    <input type="text" placeholder="Search Task">
+                </div>
+
+                <!-- Top Actions -->
+                <div class="top-actions">
+                    <button class="icon-btn" title="Messages">
+                        📧
+                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
+                    </button>
+                    <button class="icon-btn" title="Notifications">
+                        🔔
+                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
+                    </button>
+                    <div class="user-profile">
+                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EC%3C/text%3E%3C/svg%3E"
+                            alt="User Avatar">
+                        <div>
+                            <div class="user-name">Coral Tip</div>
+                            <div class="user-email">ctip@gmail.com</div>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Main Dashboard -->
+            <main class="main-promissory-request-dashboard">
+                <div class="page-header">
+                    <div class="title-group">
+                        <h1 class="page-title">Payments Note Request</h1>
+                        <p class="page-subtitle">Submit a payment extension request if you're having trouble paying on
+                            time.</p>
+                    </div>
+                </div>
+
+                <div class="tabs-container">
+                    <div class="tabs-header">
+                        <button class="tab-btn active" onclick="switchPromissoryTab('submit')">
+                            <span>+ Submit Request</span>
+                        </button>
+                        <button class="tab-btn" onclick="switchPromissoryTab('my-requests')">
+                            <span>🎫 My Requests</span>
+                            <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
+                        </button>
+                    </div>
+
+                    <div class="tab-content active" id="submit-tab">
+                        <h2 style="margin-bottom: 20px;">Submit Promissory Note Request</h2>
+                        <form id="promissoryForm">
+                            <div class="info-box">
+                                <strong>ℹ️ Important Information:</strong>
+                                <p>A promissory note is a formal request to extend your payment deadline. Please
+                                    provide a valid reason and proposed payment date. Your request will be reviewed
+                                    by the administrator.</p>
+                            </div>
+
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Current Due Amount</label>
+                                    <input type="text" id="dueAmount" aria-label="dueAmount" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Original Due Date</label>
+                                    <input type="date" id="originalDueDate" aria-label="originalDueDate" required>
+                                </div>
+                            </div>
+
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Room Number</label>
+                                    <input type="text" id="roomNumber" placeholder="e.g., 101" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Proposed Payment Date <span class="required">*</span></label>
+                                    <input type="date" id="proposedDate" aria-label="propsedDate" required>
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Reason for Extension <span class="required">*</span></label>
+                                <select id="reasonCategory" required aria-label="reasonCategory">
+                                    <option value="">Select a reason</option>
+                                    <option value="financial">Financial Difficulty</option>
+                                    <option value="medical">Medical Emergency</option>
+                                    <option value="family">Family Emergency</option>
+                                    <option value="employment">Employment Issue</option>
+                                    <option value="other">Other</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Detailed Explanation <span class="required">*</span></label>
+                                <textarea id="explanation" rows="5"
+                                    placeholder="Please provide a detailed explanation of your situation..."
+                                    required></textarea>
+                                <small class="form-hint">Be honest and specific. This will help the administrator
+                                    understand your situation.</small>
+                            </div>
+
+                            <div class="form-group">
+                                <label>Contact Number <span class="required">*</span></label>
+                                <input type="tel" id="contactNumber" placeholder="+63-912-345-6789" required>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="agreeTerms" required>
+                                    <span>I understand that this is a formal request and I commit to paying by the
+                                        proposed date. I acknowledge that failure to pay by the agreed date may
+                                        result in penalties or eviction.</span>
+                                </label>
+                            </div>
+
+                            <div class="form-actions">
+                                <button type="button" class="btn btn-secondary" onclick="resetForm()">Clear
+                                    Form</button>
+                                <button type="submit" class="btn btn-primary">Submit Request</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="tab-content" id="my-requests-tab">
+                        <h2 style="margin-bottom: 20px;">My Promissory Note Requests</h2>
+                        <div id="requestsList" class="requests-list">
+                            <!-- Requests will be populated by JavaScript -->
+
+                        </div>
+                    </div>
+                </div>
+
+            </main>
+        </div>
+    </div>
+
+    <script src="../js/components/sidebar-toggle.js"></script>
+    <script src="../js/tenant/promissory-request/promissory-request.js"></script>
+</body>
+
+</html>
