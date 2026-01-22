@@ -1,6 +1,6 @@
-// ==========================================
-// 1. DATA INITIALIZATION & TABLE RENDERING
-// ==========================================
+/* 
+     1. DATA INITIALIZATION & TABLE RENDERING
+*/
 
 // Initialize data from LocalStorage or use empty array - MAKE IT GLOBAL
 window.tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
