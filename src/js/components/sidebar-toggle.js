@@ -1,7 +1,7 @@
-// ============================================
-// SIDEBAR TOGGLE FUNCTIONALITY
-// Handles collapsible sidebar with persistent state
-// ============================================
+/* ============================================
+     SIDEBAR TOGGLE FUNCTIONALITY
+     Handles collapsible sidebar with persistent state
+============================================ */
 
 (function () {
     'use strict';
