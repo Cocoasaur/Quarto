@@ -9,158 +9,67 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/admin/reports/reports.css">
+    <script src="../js/layout.js" defer></script>
 </head>
 
 <body>
-    <div class="payments-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <div class="logo">
-                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
-                <span>Quarto</span>
+    <main class="main-reports">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">Reports</h1>
+                <p class="page-subtitle">Generate and export various reports.
+                </p>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">MENU</div>
-
-                <a href="dashboard.html" class="menu-item">
-                    <span class="icon">📊</span> Dashboard
-                </a>
-                <a href="tenants.html" class="menu-item">
-                    <span class="icon">👥</span> Tenants
-                </a>
-                <a href="rooms.html" class="menu-item">
-                    <span class="icon">🏠</span> Rooms
-                </a>
-                <a href="payments.html" class="menu-item">
-                    <span class="icon">💰</span> Payments
-                </a>
-                <a href="promissory.html" class="menu-item">
-                    <span class="icon">📝</span> Promissory Notes
-                </a>
-                <a href="notifications.html" class="menu-item">
-                    <span class="icon">🔔</span> Notifications
-                </a>
-                <a href="reports.html" class="menu-item active">
-                    <span class="icon">📄</span> Reports
-                </a>
-            </div>
-
-            <div class="menu-section">
-                <div class="menu-label">GENERAL</div>
-                <a href="settings.html" class="menu-item">
-                    <span class="icon">⚙️</span> Settings
-                </a>
-                <a href="help.html" class="menu-item">
-                    <span class="icon">❓</span> Help
-                </a>
-                <a href="/index.html" class="menu-item">
-                    <span class="icon">🚪</span> Logout
-                </a>
-            </div>
-        </aside>
-
-        <!-- Toggle Button -->
-        <button class="sidebar-toggle" id="sidebarToggle">
-            <div class="toggle-icon">
-                <span class="arrow-icon">&lt;</span>
-            </div>
-        </button>
-
-        <div class="sidebar-overlay"></div>
-
-        <!-- Top Bar & Content -->
-        <div class="main-content"> <!--connected to sidebar-toggle-->
-            <!-- Top Bar -->
-            <header class="top-bar">
-                <!-- Search Bar -->
-                <div class="search-bar">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" placeholder="Search Task">
-                </div>
-
-                <!-- Top Actions -->
-                <div class="top-actions">
-                    <button class="icon-btn" title="Messages">
-                        📧
-                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <button class="icon-btn" title="Notifications">
-                        🔔
-                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <div class="user-profile">
-                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EJ%3C/text%3E%3C/svg%3E"
-                            alt="User Avatar">
-                        <div>
-                            <div class="user-name">Janwel Dizon</div>
-                            <div class="user-email">tenant@example.com</div>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Main Tenant -->
-            <main class="main-reports">
-                <div class="page-header">
-                    <div class="title-group">
-                        <h1 class="page-title">Reports</h1>
-                        <p class="page-subtitle">Generate and export various reports.
-                        </p>
-                    </div>
-                </div>
-
-                <div class="reports-grid">
-                    <div class="report-card" onclick="generateReport('financial')">
-                        <div class="report-icon">💰</div>
-                        <h3>Financial Report</h3>
-                        <p>Revenue, expenses, and payment summaries</p>
-                        <button class="btn-generate">Generate Report</button>
-                    </div>
-
-                    <div class="report-card" onclick="generateReport('occupancy')">
-                        <div class="report-icon">🏠</div>
-                        <h3>Occupancy Report</h3>
-                        <p>Room availability and occupancy rates</p>
-                        <button class="btn-generate">Generate Report</button>
-                    </div>
-
-                    <div class="report-card" onclick="generateReport('tenant')">
-                        <div class="report-icon">👥</div>
-                        <h3>Tenant Report</h3>
-                        <p>Complete tenant list and details</p>
-                        <button class="btn-generate">Generate Report</button>
-                    </div>
-
-                    <div class="report-card" onclick="generateReport('maintenance')">
-                        <div class="report-icon">🔧</div>
-                        <h3>Maintenance Report</h3>
-                        <p>Tickets and maintenance history</p>
-                        <button class="btn-generate">Generate Report</button>
-                    </div>
-                </div>
-
-                <div class="report-preview" id="reportPreview">
-                    <h2>Report Preview</h2>
-                    <div class="preview-controls">
-                        <select id="reportPeriod" class="filter-select" aria-label="reportPeriod">
-                            <option value="week">This Week</option>
-                            <option value="month">This Month</option>
-                            <option value="year">This Year</option>
-                        </select>
-                        <button class="btn-primary" onclick="exportReport()">⬇ Export PDF</button>
-                        <button class="btn-secondary" onclick="printReport()">🖨️ Print</button>
-                    </div>
-                    <div id="reportContent" class="report-content">
-                        <p class="placeholder-text">Select a report type to generate preview</p>
-                    </div>
-                </div>
-
-            </main>
         </div>
-    </div>
 
-    <script src="../js/components/sidebar-toggle.js"></script>
+        <div class="reports-grid">
+            <div class="report-card" onclick="generateReport('financial')">
+                <div class="report-icon">💰</div>
+                <h3>Financial Report</h3>
+                <p>Revenue, expenses, and payment summaries</p>
+                <button class="btn-generate">Generate Report</button>
+            </div>
+
+            <div class="report-card" onclick="generateReport('occupancy')">
+                <div class="report-icon">🏠</div>
+                <h3>Occupancy Report</h3>
+                <p>Room availability and occupancy rates</p>
+                <button class="btn-generate">Generate Report</button>
+            </div>
+
+            <div class="report-card" onclick="generateReport('tenant')">
+                <div class="report-icon">👥</div>
+                <h3>Tenant Report</h3>
+                <p>Complete tenant list and details</p>
+                <button class="btn-generate">Generate Report</button>
+            </div>
+
+            <div class="report-card" onclick="generateReport('maintenance')">
+                <div class="report-icon">🔧</div>
+                <h3>Maintenance Report</h3>
+                <p>Tickets and maintenance history</p>
+                <button class="btn-generate">Generate Report</button>
+            </div>
+        </div>
+
+        <div class="report-preview" id="reportPreview">
+            <h2>Report Preview</h2>
+            <div class="preview-controls">
+                <select id="reportPeriod" class="filter-select" aria-label="reportPeriod">
+                    <option value="week">This Week</option>
+                    <option value="month">This Month</option>
+                    <option value="year">This Year</option>
+                </select>
+                <button class="btn-primary" onclick="exportReport()">⬇ Export PDF</button>
+                <button class="btn-secondary" onclick="printReport()">🖨️ Print</button>
+            </div>
+            <div id="reportContent" class="report-content">
+                <p class="placeholder-text">Select a report type to generate preview</p>
+            </div>
+        </div>
+
+    </main>
+
 </body>
 
 </html>

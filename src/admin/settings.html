@@ -9,145 +9,49 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/admin/settings/settings.css">
+    <script src="../js/layout.js" defer></script>
 </head>
 
 <body>
-    <div class="dashboard-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <div class="logo">
-                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
-                <span>Quarto</span>
+    <main class="main-settings">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">Settings</h1>
+                <p class="page-subtitle">Manage system configuration.</p>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">MENU</div>
-
-                <a href="dashboard.html" class="menu-item">
-                    <span class="icon">📊</span> Dashboard
-                </a>
-                <a href="tenants.html" class="menu-item">
-                    <span class="icon">👥</span> Tenants
-                </a>
-                <a href="rooms.html" class="menu-item">
-                    <span class="icon">🏠</span> Rooms
-                </a>
-                <a href="payments.html" class="menu-item">
-                    <span class="icon">💰</span> Payments
-                </a>
-                <a href="promissory.html" class="menu-item">
-                    <span class="icon">📝</span> Promissory Notes
-                </a>
-                <a href="notifications.html" class="menu-item">
-                    <span class="icon">🔔</span> Notifications
-                </a>
-                <a href="reports.html" class="menu-item">
-                    <span class="icon">📄</span> Reports
-                </a>
-            </div>
-
-            <div class="menu-section">
-                <div class="menu-label">GENERAL</div>
-                <a href="settings.html" class="menu-item active">
-                    <span class="icon">⚙️</span> Settings
-                </a>
-                <a href="help.html" class="menu-item">
-                    <span class="icon">❓</span> Help
-                </a>
-                <a href="/index.html" class="menu-item">
-                    <span class="icon">🚪</span> Logout
-                </a>
-            </div>
-        </aside>
-
-        <!-- Toggle Button -->
-        <button class="sidebar-toggle" id="sidebarToggle">
-            <div class="toggle-icon">
-                <span class="arrow-icon">&lt;</span>
-            </div>
-        </button>
-
-        <div class="sidebar-overlay"></div>
-
-        <!-- Top Bar & Content -->
-        <div class="main-content"> <!--connected to sidebar-toggle-->
-            <!-- Top Bar -->
-            <header class="top-bar">
-                <!-- Search Bar -->
-                <div class="search-bar">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" placeholder="Search Task">
-                </div>
-
-                <!-- Top Actions -->
-                <div class="top-actions">
-                    <button class="icon-btn" title="Messages">
-                        📧
-                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <button class="icon-btn" title="Notifications">
-                        🔔
-                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <div class="user-profile">
-                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EJ%3C/text%3E%3C/svg%3E"
-                            alt="User Avatar">
-                        <div>
-                            <div class="user-name">Janwel Dizon</div>
-                            <div class="user-email">tenant@example.com</div>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Main Dashboard -->
-            <main class="main-settings">
-                <div class="page-header">
-                    <div class="title-group">
-                        <h1 class="page-title">Settings</h1>
-                        <p class="page-subtitle">Manage system configuration.</p>
-                    </div>
-                </div>
-
-                <div class="settings-container">
-                    <div class="settings-section">
-                        <h3>Property Information</h3>
-                        <form id="propertyForm">
-                            <div class="form-group">
-                                <label>Property Name</label>
-                                <input type="text" id="propertyName" aria-label="propertyName">
-                            </div>
-                            <div class="form-group">
-                                <label>Address</label>
-                                <textarea id="address" rows="2" aria-label="address"></textarea>
-                            </div>
-                            <button type="submit" class="btn-primary">Save Changes</button>
-                        </form>
-                    </div>
-                    <div class="settings-section">
-                        <h3>Payment Settings</h3>
-                        <form id="paymentSettingsForm">
-                            <div class="form-group">
-                                <label>Default Due Date</label>
-                                <select id="dueDate" aria-label="dueDate">
-                                    <option value="1">1st of the month</option>
-                                    <option value="15">15th of the month</option>
-                                </select>
-                            </div>
-                            <button type="submit" class="btn-primary">Save Changes</button>
-                        </form>
-                    </div>
-                </div>
-
-
-
-
-            </main>
         </div>
-    </div>
 
+        <div class="settings-container">
+            <div class="settings-section">
+                <h3>Property Information</h3>
+                <form id="propertyForm">
+                    <div class="form-group">
+                        <label>Property Name</label>
+                        <input type="text" id="propertyName" aria-label="propertyName">
+                    </div>
+                    <div class="form-group">
+                        <label>Address</label>
+                        <textarea id="address" rows="2" aria-label="address"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">Save Changes</button>
+                </form>
+            </div>
+            <div class="settings-section">
+                <h3>Payment Settings</h3>
+                <form id="paymentSettingsForm">
+                    <div class="form-group">
+                        <label>Default Due Date</label>
+                        <select id="dueDate" aria-label="dueDate">
+                            <option value="1">1st of the month</option>
+                            <option value="15">15th of the month</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-primary">Save Changes</button>
+                </form>
+            </div>
+        </div>
+    </main>
 
-    <script src="../js/components/sidebar-toggle.js"></script>
 </body>
 
 </html>

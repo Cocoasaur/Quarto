@@ -59,6 +59,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!signInBtn || !emailInput || !passwordInput) return;
 
+        // Prevent autofill and clear inputs on load
+        window.addEventListener('pageshow', () => {
+            setTimeout(() => {
+                emailInput.value = '';
+                passwordInput.value = '';
+            }, 50);
+        });
+
+        // Set attributes to discourage autofill
+        emailInput.setAttribute('autocomplete', 'off');
+        passwordInput.setAttribute('autocomplete', 'new-password');
+
         // Role toggle behavior
         function setActiveRole(button) {
             if (!btnTenant || !btnAdmin) return;
@@ -107,7 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
         emailInput.addEventListener('blur', validateEmailLive);
         passwordInput.addEventListener('blur', validatePasswordLive);
 
-        signInBtn.addEventListener('click', (e) => {
+        signInBtn.addEventListener('click', async (e) => {
             e.preventDefault();
 
             const emailOk = validateEmailLive();
@@ -117,13 +129,59 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // determine active role
             const activeRole = document.querySelector('.role-btn.active')?.id;
-            if (activeRole === 'btnAdmin') {
-                window.location.href = '../admin/dashboard.html';
-            } else if (activeRole === 'btnTenant') {
-                window.location.href = '../tenant/tenant-dashboard.html';
-            } else {
-                // if no role selected, show error on role area (use emailWarning as fallback)
-                showError(emailInput, emailWarning, 'Please select a role.');
+            const selectedRole = (activeRole === 'btnAdmin') ? 'admin' : 'tenant';
+
+            signInBtn.disabled = true;
+            signInBtn.textContent = 'Signing in...';
+
+            try {
+                const userCredential = await auth.signInWithEmailAndPassword(emailInput.value.trim(), passwordInput.value);
+                const user = userCredential.user;
+
+                if (!user.emailVerified) {
+                    window.location.href = 'verify-code.html';
+                    return;
+                }
+
+                // Check role in separate collections based on selection
+                let collectionName = (selectedRole === 'admin') ? 'admins' : 'tenants';
+
+                const doc = await db.collection(collectionName).doc(user.uid).get();
+                if (doc.exists) {
+                    // User exists in the selected role collection
+                    if (selectedRole === 'admin') {
+                        window.location.href = '../admin/dashboard.html';
+                    } else {
+                        window.location.href = '../tenant/tenant-dashboard.html';
+                    }
+                } else {
+                    // User not found in the selected collection
+                    // Check if they might belong to the other collection to give a better error message
+                    const otherCollection = (selectedRole === 'admin') ? 'tenants' : 'admins';
+                    const otherDoc = await db.collection(otherCollection).doc(user.uid).get();
+
+                    if (otherDoc.exists) {
+                        throw new Error(`You are registered as a ${otherCollection.slice(0, -1)}. Please switch roles.`);
+                    } else {
+                        throw new Error('User profile not found.');
+                    }
+                }
+            } catch (error) {
+                console.error("Login Error:", error);
+
+                let msg = error.message;
+                // Handle common auth errors with user-friendly messages
+                if (error.code === 'auth/wrong-password' ||
+                    error.code === 'auth/user-not-found' ||
+                    error.code === 'auth/invalid-credential') {
+                    msg = 'Invalid email or password.';
+                } else if (error.code === 'auth/too-many-requests') {
+                    msg = 'Too many failed login attempts. Please try again later.';
+                }
+                showError(emailInput, emailWarning, msg);
+            } finally {
+                signInBtn.disabled = false;
+                signInBtn.textContent = 'Sign in';
             }
         });
     })();
@@ -142,6 +200,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const phoneEl = document.getElementById('regPhone'); // alias to avoid shadowing
         const passwordInput = document.getElementById('regPassword');
         const confirmPasswordInput = document.getElementById('regConfirmPassword');
+
+        // Prevent autofill and clear inputs on load
+        window.addEventListener('pageshow', () => {
+            setTimeout(() => {
+                signupForm.reset();
+                [firstNameInput, lastNameInput, emailInput, phoneEl, passwordInput, confirmPasswordInput].forEach(input => {
+                    if (input) input.value = '';
+                });
+            }, 50);
+        });
+
+        // Set attributes to discourage autofill
+        [firstNameInput, lastNameInput, emailInput, phoneEl].forEach(input => {
+            if (input) input.setAttribute('autocomplete', 'off');
+        });
+        if (passwordInput) passwordInput.setAttribute('autocomplete', 'new-password');
+        if (confirmPasswordInput) confirmPasswordInput.setAttribute('autocomplete', 'new-password');
 
         const firstNameError = document.getElementById('firstNameError');
         const lastNameError = document.getElementById('lastNameError');
@@ -296,7 +371,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         /* ---------------- FORM VALIDATION ON SUBMIT ---------------- */
-        signupForm.addEventListener('submit', (e) => {
+        signupForm.addEventListener('submit', async (e) => {
             e.preventDefault();
 
             // Trigger all live validators
@@ -310,8 +385,48 @@ document.addEventListener('DOMContentLoaded', () => {
             const hasError = errorEls.some(err => err.classList.contains('show'));
 
             if (!hasError) {
-                console.log('Form submitted successfully!');
-                // window.location.href = "welcome.html"; // redirect example
+                const submitBtn = signupForm.querySelector('button[type="submit"]');
+                const originalText = submitBtn.textContent;
+                submitBtn.disabled = true;
+                submitBtn.textContent = 'Creating Account...';
+
+                try {
+                    const email = emailInput.value.trim();
+                    const password = passwordInput.value;
+                    const firstName = firstNameInput.value.trim();
+                    const lastName = lastNameInput.value.trim();
+                    const phone = phoneInput.value.trim();
+
+                    // Create User
+                    const userCredential = await auth.createUserWithEmailAndPassword(email, password);
+                    const user = userCredential.user;
+
+                    // Send Verification Email
+                    await user.sendEmailVerification();
+
+                    // Store User Profile in Firestore
+                    // Store User Profile in Firestore
+                    // Organizing users into separate collections: 'tenants' and 'admins'
+                    // Since public sign-up is for tenants only, we store in 'tenants' collection.
+                    await db.collection('tenants').doc(user.uid).set({
+                        firstName: firstName,
+                        lastName: lastName,
+                        email: email,
+                        phone: phone,
+                        role: 'tenant', // Keep role field for consistency if needed, but collection implies role
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+
+                    // Redirect to verification page
+                    window.location.href = 'verify-code.html';
+
+                } catch (error) {
+                    console.error("Signup Error:", error);
+                    showError(emailInput, emailError, error.message);
+                } finally {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalText;
+                }
             }
         });
     })();

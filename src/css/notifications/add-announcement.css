@@ -1,0 +1,63 @@
+/* ============================================================
+   QUARTO - ADD ANNOUNCEMENT MODAL STYLES
+   ============================================================ */
+
+.announcement-form-section {
+    padding: 0;
+}
+
+/* Delivery Method Buttons */
+.delivery-method-group {
+    display: flex;
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.delivery-btn {
+    flex: 1;
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: #ffffff;
+    color: var(--text-dark);
+    font-size: 0.95rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.delivery-btn:hover {
+    background-color: #f9fafb;
+    border-color: var(--primary-blue);
+}
+
+.delivery-btn.active {
+    background-color: var(--primary-blue);
+    color: #ffffff;
+    border-color: var(--primary-blue);
+    box-shadow: 0 4px 6px -1px rgba(0, 90, 141, 0.2);
+}
+
+/* Priority Colors in Select */
+select[name="priority"] option[value="High"] {
+    color: var(--red);
+}
+
+select[name="priority"] option[value="Medium"] {
+    color: var(--orange);
+}
+
+select[name="priority"] option[value="Low"] {
+    color: var(--green);
+}
+
+/* Customizing Modal Footer for red cancel button */
+.modal-footer .btn-secondary.cancel-announcement {
+    background-color: #dc2626;
+    color: #ffffff;
+    border: none;
+}
+
+.modal-footer .btn-secondary.cancel-announcement:hover {
+    background-color: #b91c1c;
+}

@@ -9,134 +9,67 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/admin/tenants/tenants.css">
-    <link rel="stylesheet" href="../css/admin/tenants/add-tenant-modal.css">
-    <link rel="stylesheet" href="../css/admin/tenants/view-tenants-modal.css">
-    <link rel="stylesheet" href="../css/admin/tenants/edit-tenant-modal.css">
+    <link rel="stylesheet" href="../css/components/modal.css">
+    <link rel="stylesheet" href="../css/admin/tenants/view-tenant-modal.css">
+    <link rel="stylesheet" href="../css/admin/tenants/record-payment.css">
+    <link rel="stylesheet" href="../css/admin/tenants/send-notice.css">
+    <link rel="stylesheet" href="../css/admin/tenants/render-tenants.css">
+    <script src="../js/layout.js" defer></script>
 </head>
 
 <body>
-    <div class="tenants-container">
-        <aside class="sidebar" id="sidebar">
-            <div class="logo">
-                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
-                <span>Quarto</span>
+    <main class="main-tenants">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">Tenants</h1>
+                <p class="page-subtitle">Your tenant list at a glance, check rooms, rent, and status anytime.
+                </p>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">MENU</div>
-                <a href="dashboard.html" class="menu-item">
-                    <span class="icon">📊</span> Dashboard
-                </a>
-                <a href="tenants.html" class="menu-item active">
-                    <span class="icon">👥</span> Tenants
-                </a>
-                <a href="rooms.html" class="menu-item">
-                    <span class="icon">🏠</span> Rooms
-                </a>
-                <a href="payments.html" class="menu-item">
-                    <span class="icon">💰</span> Payments
-                </a>
-                <a href="promissory.html" class="menu-item">
-                    <span class="icon">📝</span> Promissory Notes
-                </a>
-                <a href="notifications.html" class="menu-item">
-                    <span class="icon">🔔</span> Notifications
-                </a>
-                <a href="reports.html" class="menu-item">
-                    <span class="icon">📄</span> Reports
-                </a>
+            <div class="header-actions">
+                <button class="btn-primary" id="addNewTenantBtn">+ Add New Tenant</button>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">GENERAL</div>
-                <a href="settings.html" class="menu-item">
-                    <span class="icon">⚙️</span> Settings
-                </a>
-                <a href="help.html" class="menu-item">
-                    <span class="icon">❓</span> Help
-                </a>
-                <a href="/index.html" class="menu-item">
-                    <span class="icon">🚪</span> Logout
-                </a>
-            </div>
-        </aside>
-
-        <button class="sidebar-toggle" id="sidebarToggle">
-            <div class="toggle-icon">
-                <span class="arrow-icon">&lt;</span>
-            </div>
-        </button>
-
-        <div class="sidebar-overlay"></div>
-
-        <div class="main-content">
-            <header class="top-bar">
-                <div class="search-bar">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" placeholder="Search Task">
-                </div>
-
-                <div class="top-actions">
-                    <button class="icon-btn" title="Messages">
-                        📧 <span class="badge">3</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <button class="icon-btn" title="Notifications">
-                        🔔 <span class="badge">5</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <div class="user-profile">
-                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EJ%3C/text%3E%3C/svg%3E"
-                            alt="User Avatar">
-                        <div>
-                            <div class="user-name">Janwel Dizon</div>
-                            <div class="user-email">tenant@example.com</div>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <main class="main-tenants">
-                <div class="page-header">
-                    <div class="title-group">
-                        <h1 class="page-title">Tenants</h1>
-                        <p class="page-subtitle">Your tenant list at a glance, check rooms, rent, and status anytime.
-                        </p>
-                    </div>
-                    <div class="header-actions">
-                        <button class="btn-primary">+ Add New Tenant</button>
-                    </div>
-                </div>
-
-                <div class="search-filter-bar">
-                    <input type="text" id="searchTenants" placeholder="Search tenants by name, email, or room...">
-                    <select id="filterRoom" aria-label="filter">
-                        <option value="all">All Rooms</option>
-                    </select>
-                </div>
-
-                <div class="tenants-table-container">
-                    <table class="data-table" id="tenantsTable">
-                        <thead>
-                            <tr>
-                                <th>Tenant</th>
-                                <th>Room</th>
-                                <th>Monthly Rent</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="tenantsTableBody">
-                        </tbody>
-                    </table>
-                </div>
-            </main>
         </div>
-    </div>
+
+        <div class="search-filter-bar">
+            <input type="text" id="searchTenants" placeholder="Search tenants by name, email, or room...">
+            <select id="filterRoom" aria-label="filter">
+                <option value="all">All Rooms</option>
+            </select>
+        </div>
+
+        <div class="tenants-table-container">
+            <table class="data-table" id="tenantsTable">
+                <thead>
+                    <tr>
+                        <th>Tenant</th>
+                        <th>Room</th>
+                        <th>Monthly Rent</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="tenantsTableBody">
+                </tbody>
+            </table>
+        </div>
+    </main>
 
 
-    <script src="../js/components/sidebar-toggle.js"></script>
-    <script src="../js/admin/tenants/add-tenants.js"></script>
-    <script src="../js/admin/tenants/view-tenants.js"></script>
-    <script src="../js/admin/tenants/edit-tenants.js"></script>
+    <script src="../js/components/modal.js"></script>
+    <script src="../js/admin/tenants/render-tenants.js"></script>
+    <script src="../js/admin/tenants/add-tenant.js"></script>
+    <script src="../js/admin/tenants/search-tenant.js"></script>
+    <script src="../js/admin/tenants/view-tenant.js"></script>
+    <script src="../js/admin/tenants/edit-tenant.js"></script>
+    <script src="../js/admin/tenants/delete-tenant.js"></script>
+    <script src="../js/admin/tenants/record-payment.js"></script>
+    <script src="../js/admin/tenants/send-notice.js"></script>
+
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
 </body>
 
 </html>

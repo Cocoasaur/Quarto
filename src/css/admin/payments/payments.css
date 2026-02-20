@@ -220,12 +220,24 @@
     border-bottom: 1px solid #e5e7eb;
 }
 
+/* Update the existing cell styles to add specific padding to the first column */
 .data-table th,
 .data-table td {
     padding: 16px 7px;
     text-align: left;
     vertical-align: middle;
-    /* Adjust percentage based on your number of columns */
+}
+
+/* Add this new rule below to create the 'breathing room' on the left */
+.data-table th:first-child,
+.data-table td:first-child {
+    padding-left: 20px;
+    /* Adjust this value (e.g., 30px to 50px) to clear the sidebar button */
+}
+
+.data-table th:last-child,
+.data-table td:last-child {
+    padding-right: 30px;
 }
 
 /* Custom Scrollbar for the tbody only */
@@ -525,4 +537,97 @@
         min-width: unset;
         /* Removes the 150px minimum width constraint */
     }
+}
+
+/* Payment Status Badges */
+.payment-status {
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-block;
+    text-align: center;
+    min-width: 80px;
+    /* Ensure consistent width for badges */
+}
+
+.payment-status.status-paid {
+    background-color: #d1fae5;
+    /* Light green */
+    color: #065f46;
+    /* Darker green */
+}
+
+.payment-status.status-pending {
+    background-color: #fef3c7;
+    /* Light yellow/orange */
+    color: #92400e;
+    /* Darker yellow/orange */
+}
+
+.payment-status.status-overdue {
+    background-color: #fee2e2;
+    /* Light red */
+    color: #991b1b;
+    /* Darker red */
+}
+
+
+/* Actions Column and Buttons */
+.actions {
+    display: flex;
+    gap: 5px;
+    /* Space between buttons */
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    min-width: max-content;
+    /* Ensure the cell expands to fit all buttons */
+}
+
+.actions button {
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s, transform 0.1s;
+    border: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    /* Adjust line height for better vertical alignment */
+}
+
+.actions button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.actions button.btn-info {
+    /* View */
+    background-color: #3b82f6;
+    /* Blue */
+    color: white;
+}
+
+.actions button.btn-secondary {
+    /* Print */
+    background-color: #6b7280;
+    /* Gray */
+    color: white;
+}
+
+.actions button.btn-success {
+    /* Check */
+    background-color: #10b981;
+    /* Green */
+    color: white;
+}
+
+.actions button.btn-danger {
+    /* Delete (X) */
+    background-color: #dc2626;
+    /* Red */
+    color: white;
 }

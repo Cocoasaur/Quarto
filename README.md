@@ -233,13 +233,13 @@ The name **Quarto** was inspired by the Spanish and Italian terms "quarto" (mean
 
 ---
 
-## 📁 Project Structure (not final)
+## 📁 Project Structure
 
 ```
 Quarto/
 ├── src/
-│   ├── admin/                          # Admin dashboard pages
-│   │   ├── dashboard.html             # Main admin dashboard with charts
+│   ├── admin/                          # Admin dashboard pages (HTML)
+│   │   ├── dashboard.html             # Main admin overview
 │   │   ├── tenants.html               # Tenant management
 │   │   ├── rooms.html                 # Room management
 │   │   ├── payments.html              # Payment tracking
@@ -247,42 +247,45 @@ Quarto/
 │   │   ├── notifications.html         # Notifications center
 │   │   ├── reports.html               # Reports & analytics
 │   │   ├── settings.html              # Admin settings
-│   │   ├── help.html                  # Help documentation
-│   │   └── auth/                      # Authentication module
+│   │   └── help.html                  # Help documentation
 │   │
-│   ├── tenant/                         # Tenant dashboard pages
+│   ├── tenant/                         # Tenant dashboard pages (HTML)
 │   │   ├── tenant-dashboard.html      # Main tenant dashboard
 │   │   ├── my-payments.html           # Payment management
 │   │   ├── promissory-request.html    # Promissory request submission
 │   │   ├── status.html                # Account status
 │   │   ├── support-tickets.html       # Support ticket management
 │   │   ├── tenant-profile.html        # Profile management
-│   │   ├── tenant-help.html           # Tenant help resources
-│   │   └── tenant-dashboard/          # Dashboard subcomponents
+│   │   └── tenant-help.html           # Tenant help resources
 │   │
-│   ├── auth/                           # Authentication pages
+│   ├── auth/                           # Authentication pages (HTML)
 │   │   ├── sign-in.html               # Login page
 │   │   └── sign-up.html               # Registration page
 │   │
-│   ├── css/                            # Stylesheets (Modular Organization)
-│   │   ├── global.css                 # Global styles & variables
-│   │   ├── components/                # Reusable components
-│   │   │   ├── sidebar.css            # Sidebar styling
-│   │   │   └── topbar.css             # Top bar styling
-│   │   ├── admin/                     # Admin-specific styles
-│   │   └── tenant/                    # Tenant-specific styles
+│   ├── components/                     # Reusable HTML Components
+│   │   ├── sidebar.html               # Dynamic sidebar structure
+│   │   ├── topbar.html                # Dynamic topbar structure
+│   │   └── mini-notifications.html    # Notification popup fragment
 │   │
-│   ├── js/                             # JavaScript (Modular Organization)
-│   │   ├── components/                # Shared components
-│   │   ├── admin/                     # Admin scripts
-│   │   ├── auth/                      # Authentication logic
-│   │   └── tenant/                    # Tenant scripts
+│   ├── css/                            # Stylesheets (Modular)
+│   │   ├── global.css                 # Global variables & base styles
+│   │   ├── components/                # Reusable UI styles (sidebar, topbar, modals)
+│   │   ├── admin/                     # Admin-specific feature styles
+│   │   ├── tenant/                    # Tenant-specific feature styles
+│   │   └── notifications/              # Notification & Announcement styles
 │   │
-│   └── assets/                         # Images and media
-│       └── Logo/
-│           └── Quarto_Logo.png        # Application logo
+│   ├── js/                             # JavaScript Logic (Modular)
+│   │   ├── layout.js                   # Layout injection & performance engine
+│   │   ├── firebase-config.js          # Central Firebase initialization
+│   │   ├── components/                 # Shared UI logic (modals, toggles)
+│   │   ├── admin/                      # Admin business logic (dashboard, etc.)
+│   │   ├── auth/                       # Firebase Auth handlers
+│   │   ├── tenant/                     # Tenant business logic
+│   │   └── notifications/              # Announcement & Notification logic
+│   │
+│   └── assets/                         # Static media assets (Logo, etc.)
 │
-├── index.html                          # Landing page / Home
+├── index.html                          # Landing page / Role selection
 └── README.md                           # Documentation (this file)
 ```
 

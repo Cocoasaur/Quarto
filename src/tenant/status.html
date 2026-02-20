@@ -9,140 +9,55 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/tenant/status/status.css">
+    <script src="../js/layout.js" defer></script>
 </head>
 
 <body>
-    <div class="status-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <div class="logo">
-                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
-                <span>Quarto</span>
+    <main class="main-status-dashboard">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">My Status</h1>
+                <p class="page-subtitle">View your room and account status.</p>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">MENU</div>
-
-                <a href="tenant-dashboard.html" class="menu-item">
-                    <span class="icon">📊</span> Dashboard
-                </a>
-                <a href="my-payments.html" class="menu-item">
-                    <span class="icon">💰</span> My Payments
-                </a>
-                <a href="support-tickets.html" class="menu-item">
-                    <span class="icon">🎫</span> Tickets
-                </a>
-                <a href="promissory-request.html" class="menu-item">
-                    <span class="icon">✉️</span> Promissory Request
-                </a>
-                <a href="status.html" class="menu-item active">
-                    <span class="icon">📝</span> Status
-                </a>
-            </div>
-
-            <div class="menu-section">
-                <div class="menu-label">GENERAL</div>
-                <a href="tenant-profile.html" class="menu-item">
-                    <span class="icon">👤</span> Profile
-                </a>
-                <a href="tenant-help.html" class="menu-item">
-                    <span class="icon">❓</span> Help
-                </a>
-                <a href="/index.html" class="menu-item">
-                    <span class="icon">🚪</span> Logout
-                </a>
-            </div>
-        </aside>
-
-        <!-- Toggle Button -->
-        <button class="sidebar-toggle" id="sidebarToggle">
-            <div class="toggle-icon">
-                <span class="arrow-icon">&lt;</span>
-            </div>
-        </button>
-
-        <div class="sidebar-overlay"></div>
-
-        <!-- Top Bar & Content -->
-        <div class="main-content"> <!--connected to sidebar-toggle-->
-            <!-- Top Bar -->
-            <header class="top-bar">
-                <!-- Search Bar -->
-                <div class="search-bar">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" placeholder="Search Task">
-                </div>
-
-                <!-- Top Actions -->
-                <div class="top-actions">
-                    <button class="icon-btn" title="Messages">
-                        📧
-                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <button class="icon-btn" title="Notifications">
-                        🔔
-                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <div class="user-profile">
-                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EC%3C/text%3E%3C/svg%3E"
-                            alt="User Avatar">
-                        <div>
-                            <div class="user-name">Coral Tip</div>
-                            <div class="user-email">tenant2@example.com</div>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Main Dashboard -->
-            <main class="main-status-dashboard">
-                <div class="page-header">
-                    <div class="title-group">
-                        <h1 class="page-title">My Status</h1>
-                        <p class="page-subtitle">View your room and account status.</p>
-                    </div>
-                </div>
-
-                <div class="status-grid">
-                    <div class="status-item-container">
-                        <div class="status-card">
-                            <h3>Room Information</h3>
-                            <div class="status-item">
-                                <span class="label">Room Number:</span>
-                                <span class="value" id="roomNumber">---</span> <!-- Needs Backend Implementation-->
-                            </div>
-                            <div class="status-item">
-                                <span class="label">Floor:</span>
-                                <span class="value" id="floor">-</span> <!-- Needs Backend Implementation-->
-                            </div>
-                            <div class="status-item">
-                                <span class="label">Move-in Date:</span>
-                                <span class="value" id="moveInDate">mm/dd/yyyy</span>
-                                <!-- Needs Backend Implementation-->
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="status-item-container">
-                        <div class="status-card">
-                            <h3>Account Status</h3>
-                            <div class="status-item">
-                                <span class="label">Status:</span>
-                                <span class="badge badge-active" id="accountStatus">Active</span>
-                            </div>
-                            <div class="status-item">
-                                <span class="label">Payment Status:</span>
-                                <span class="badge badge-paid" id="paymentStatus">Paid</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-            </main>
         </div>
-    </div>
 
-    <script src="../js/components/sidebar-toggle.js"></script>
+        <div class="status-grid">
+            <div class="status-item-container">
+                <div class="status-card">
+                    <h3>Room Information</h3>
+                    <div class="status-item">
+                        <span class="label">Room Number:</span>
+                        <span class="value" id="roomNumber">---</span> <!-- Needs Backend Implementation-->
+                    </div>
+                    <div class="status-item">
+                        <span class="label">Floor:</span>
+                        <span class="value" id="floor">-</span> <!-- Needs Backend Implementation-->
+                    </div>
+                    <div class="status-item">
+                        <span class="label">Move-in Date:</span>
+                        <span class="value" id="moveInDate">mm/dd/yyyy</span>
+                        <!-- Needs Backend Implementation-->
+                    </div>
+                </div>
+            </div>
+
+            <div class="status-item-container">
+                <div class="status-card">
+                    <h3>Account Status</h3>
+                    <div class="status-item">
+                        <span class="label">Status:</span>
+                        <span class="badge badge-active" id="accountStatus">Active</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="label">Payment Status:</span>
+                        <span class="badge badge-paid" id="paymentStatus">Paid</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
 </body>
 
 </html>

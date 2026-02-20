@@ -180,77 +180,72 @@
     border-radius: 10px;
 }
 
-/* Status Badges */
-.status-badge {
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
-    display: inline-block;
+/* Custom Autocomplete (Add Tenant Room Select) */
+.room-autocomplete-wrapper {
+    position: relative;
+    width: 100%;
 }
 
-.status-badge.active {
-    background: #d1fae5;
-    color: #065f46;
-}
-
-.status-badge.overdue {
-    background-color: #fce8e6;
-    /* Light Red */
-    color: #d93025;
-    /* Dark Red */
-}
-
-.status-badge.pending {
-    background-color: #fef7e0;
-    /* Light Orange */
-    color: #f9ab00;
-    /* Dark Orange */
-}
-
-/* Action Buttons */
-.action-buttons {
-    display: flex;
-    gap: 8px;
-}
-
-.action-btn {
-    width: 36px;
-    height: 36px;
-    border: none;
+.room-autocomplete-list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    max-height: 200px;
+    overflow-y: auto;
+    background: white;
+    border: 1px solid #d1d5db;
+    /* gray-300 */
     border-radius: 8px;
+    z-index: 10050;
+    /* Above modals */
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    display: none;
+    /* Hidden by default */
+}
+
+.room-autocomplete-list.visible {
+    display: block;
+}
+
+.room-option {
+    padding: 10px 14px;
+    font-size: 0.95rem;
+    color: #374151;
     cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 16px;
-    transition: all 0.2s;
+    border-bottom: 1px solid #f3f4f6;
+    transition: background-color 0.1s;
 }
 
-.action-btn.view {
-    background: #3b82f6;
-    color: white;
+.room-option:last-child {
+    border-bottom: none;
 }
 
-.action-btn.edit {
-    background: #fbbf24;
-    color: white;
+.room-option:hover {
+    background-color: #f3f4f6;
 }
 
-.action-btn.delete {
-    background: #dc2626;
-    color: white;
+.room-option .room-status {
+    font-size: 0.8rem;
+    color: #6b7280;
+    margin-left: 6px;
+    font-weight: 500;
 }
 
-.action-btn.check {
-    background: #10b981;
-    color: white;
+/* Scrollbar for Autocomplete */
+.room-autocomplete-list::-webkit-scrollbar {
+    width: 6px;
 }
 
-.action-btn:hover {
-    opacity: 0.8;
-    transform: scale(1.05);
+.room-autocomplete-list::-webkit-scrollbar-track {
+    background: #f1f1f1;
 }
+
+.room-autocomplete-list::-webkit-scrollbar-thumb {
+    background: #ccc;
+    border-radius: 3px;
+}
+
 
 /* Medium desktops */
 @media (max-width: 1200px) {

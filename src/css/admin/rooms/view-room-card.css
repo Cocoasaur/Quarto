@@ -1,0 +1,256 @@
+/* ============================================
+   QUARTO - VIEW ROOM DETAILS MODAL STYLES
+   Styles for the detailed 3-column room view
+   ============================================ */
+
+/* Layout Grid */
+.room-details-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.3fr 1fr;
+    /* Middle column slightly wider for tenants */
+    gap: 20px;
+}
+
+.details-column {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+/* Base Card Style */
+.info-card {
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+}
+
+.card-title {
+    font-size: 1rem;
+    font-weight: 700;
+    margin-bottom: 15px;
+    color: #111827;
+}
+
+/* Card Colors */
+.card-blue {
+    background-color: #e0f2fe;
+    /* Light Blue */
+}
+
+.card-purple {
+    background-color: #ede9fe;
+    /* Light Purple */
+}
+
+.card-light-green {
+    background-color: #dcfce7;
+    /* Light Green */
+}
+
+.card-pink {
+    background-color: #fee2e2;
+    /* Light Red/Pink */
+}
+
+.card-yellow {
+    background-color: #fef9c3;
+    /* Light Yellow */
+}
+
+/* Info Rows (Room Info & Maintenance) */
+.info-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+    font-size: 0.9rem;
+}
+
+.info-label {
+    font-weight: 600;
+    color: #4b5563;
+}
+
+.info-value {
+    font-weight: 500;
+    color: #1f2937;
+    text-align: right;
+}
+
+.green-text {
+    color: #16a34a;
+    /* Green for rent */
+    font-weight: 700;
+}
+
+/* Status Pill */
+.status-pill {
+    padding: 4px 12px;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: white;
+}
+
+.status-pill.available {
+    background-color: #22c55e;
+}
+
+.status-pill.occupied {
+    background-color: #dc2626;
+}
+
+/* Red for occupied in this design usually */
+.status-pill.maintenance {
+    background-color: #d97706;
+}
+
+/* Amenities Tags */
+.amenities-container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.amenity-tag {
+    background-color: #3b82f6;
+    /* Blue tag */
+    color: white;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+/* Tenant List */
+.full-height {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.tenant-list-scrollable {
+    flex: 1;
+    overflow-y: auto;
+    max-height: 400px;
+    /* Limit height if content is huge */
+    padding-right: 5px;
+    /* Space for scrollbar */
+
+    /* Scrollbar */
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+}
+
+.no-tenants-msg {
+    text-align: center;
+    color: #6b7280;
+    font-style: italic;
+    margin-top: 20px;
+}
+
+/* Tenant Detail Card */
+.tenant-detail-card {
+    background-color: white;
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.tenant-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #f3f4f6;
+}
+
+.tenant-name {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #1f2937;
+}
+
+.tenant-status {
+    font-size: 0.7rem;
+    padding: 2px 8px;
+    border-radius: 10px;
+    color: white;
+    font-weight: 600;
+}
+
+.tenant-status.active {
+    background-color: #22c55e;
+}
+
+.tenant-status.overdue {
+    background-color: #dc2626;
+}
+
+.tenant-status.pending {
+    background-color: #f59e0b;
+}
+
+.tenant-info-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    font-size: 0.85rem;
+}
+
+.tenant-label {
+    color: #6b7280;
+}
+
+.tenant-value {
+    color: #111827;
+    text-align: right;
+    font-weight: 500;
+}
+
+/* Quick Actions */
+.quick-actions-row {
+    display: flex;
+    gap: 10px;
+}
+
+.action-btn {
+    flex: 1;
+    border: none;
+    padding: 12px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: white;
+    cursor: pointer;
+    transition: opacity 0.2s;
+    line-height: 1.2;
+}
+
+.action-btn:hover {
+    opacity: 0.9;
+}
+
+.btn-edit-details {
+    background-color: #2563eb;
+    /* Blue */
+}
+
+.btn-schedule-maintenance {
+    background-color: #16a34a;
+    /* Green */
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+    .room-details-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .status-pill {
+        display: inline-block;
+    }
+}

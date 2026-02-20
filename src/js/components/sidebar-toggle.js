@@ -7,9 +7,12 @@
     'use strict';
 
     // Wait for DOM to be fully loaded
-    document.addEventListener('DOMContentLoaded', function () {
+    // Wait for DOM to be fully loaded
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initializeSidebar);
+    } else {
         initializeSidebar();
-    });
+    }
 
     function initializeSidebar() {
         // Get DOM elements

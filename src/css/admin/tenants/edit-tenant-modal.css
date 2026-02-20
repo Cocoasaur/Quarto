@@ -1,42 +1,225 @@
-.edit-row {
-    margin-bottom: 15px;
+/* ============================================================
+   QUARTO - MODERN EDIT TENANT MODAL
+   (Independent Design matched to Add Tenant)
+   ============================================================ */
+
+/* 1. Backdrop Overlay */
+.edit-modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(15, 23, 42, 0.75);
+    /* Deep slate with transparency */
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    /* Modern frosted glass effect */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+    animation: editFadeIn 0.25s ease-out;
+}
+
+/* 2. Modal Container */
+.edit-modal-content {
+    background: #ffffff;
+    width: 90%;
+    max-width: 580px;
+    max-height: 90vh;
+    border-radius: 16px;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    overflow: hidden;
+    animation: editSlideUp 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.edit-row label {
-    font-size: 12px;
-    font-weight: 600;
-    color: #666;
-    text-transform: uppercase;
+/* 3. Header */
+.edit-modal-header {
+    padding: 24px 30px;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    position: relative;
 }
 
-.edit-row input,
-.edit-row select {
-    padding: 10px;
-    border: 1px solid #ddd;
-    border-radius: 8px;
-    font-size: 14px;
-    outline: none;
-    transition: border-color 0.2s;
+.edit-modal-header h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: #0f172a;
+    font-weight: 700;
 }
 
-.edit-row input:focus {
-    border-color: #3b82f6;
-}
-
-.edit-actions {
+/* Red Circle Close Button */
+.tenant-close-btn {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    background: #ef4444;
+    /* Modern Red */
+    border: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    color: white;
+    font-size: 18px;
     display: flex;
-    gap: 10px;
-    margin-top: 20px;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.2s, background 0.2s;
+    line-height: 1;
+    padding-bottom: 2px;
 }
 
-.btn-cancel {
-    background: #6b7280 !important;
+.tenant-close-btn:hover {
+    background: #dc2626;
+    transform: scale(1.1);
+}
+
+/* 4. Body & Form Layout */
+.edit-modal-body {
+    padding: 20px 30px;
+    overflow-y: auto;
     flex: 1;
 }
 
-.edit-actions .btn-record {
-    flex: 2;
+.edit-form-section {
+    margin-bottom: 20px;
+}
+
+.edit-form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+.edit-form-group {
+    margin-bottom: 15px;
+}
+
+.edit-form-group label {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: #111827;
+    margin-bottom: 6px;
+}
+
+.edit-form-group input,
+.edit-form-group select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 14px;
+    color: #1f2937;
+    transition: all 0.2s ease;
+    background-color: #ffffff;
+}
+
+.edit-form-group input:focus,
+.edit-form-group select:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+}
+
+/* Readonly fields */
+.edit-form-group input[readonly] {
+    background-color: #f9fafb;
+    color: #6b7280;
+    cursor: default;
+}
+
+/* 5. Footer & Buttons */
+.edit-modal-footer {
+    padding: 20px 30px;
+    background: #ffffff;
+    display: flex;
+    justify-content: center;
+    gap: 15px;
+    padding-bottom: 30px;
+}
+
+.btn-edit-cancel {
+    background: #c92a2a;
+    color: #ffffff;
+    border: none;
+    padding: 12px 0;
+    width: 140px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-edit-cancel:hover {
+    background: #b91c1c;
+}
+
+.btn-edit-save {
+    background: #2563eb;
+    color: #ffffff;
+    border: none;
+    padding: 12px 0;
+    width: 140px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 1rem;
+    cursor: pointer;
+    box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2);
+    transition: background 0.2s;
+}
+
+.btn-edit-save:hover {
+    background: #1d4ed8;
+}
+
+/* Animations */
+@keyframes editFadeIn {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes editSlideUp {
+    from {
+        transform: translateY(20px);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 640px) {
+    .edit-modal-content {
+        width: 95%;
+        max-height: 85vh;
+    }
+
+    .edit-form-row {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .edit-modal-footer {
+        flex-direction: column-reverse;
+    }
+
+    .btn-edit-cancel,
+    .btn-edit-save {
+        width: 100%;
+    }
 }
