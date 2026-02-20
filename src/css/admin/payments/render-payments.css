@@ -1,0 +1,27 @@
+/*
+ * Styles for the payments table actions column
+ */
+
+.payments-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.data-table .actions {
+    display: flex;
+    flex-wrap: wrap;
+    /* Allows items to wrap to the next line */
+    gap: 6px;
+    justify-content: flex-start;
+    width: 30px;
+    /* Adjust this width so only two buttons fit per row */
+}
+
+.data-table .actions .btn-sm {
+    padding: 7px 1px;
+    font-size: 0.85rem;
+    line-height: 1.2;
+    flex: 0 1 calc(50% - 4px);
+    /* Forces buttons to take up roughly half the width */
+    text-align: center;
+}

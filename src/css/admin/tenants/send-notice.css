@@ -1,0 +1,100 @@
+/* ============================================
+   QUARTO - SEND NOTICE MODAL STYLES
+   Styles specific to the Send Notice modal
+   ============================================ */
+
+/* Readonly Input (Shared style, but good to ensure presence) */
+.input-readonly {
+    background-color: #f3f4f6 !important;
+    color: #6b7280;
+    cursor: not-allowed;
+}
+
+/* Custom Select Dropdown Styling */
+.select-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.select-wrapper select {
+    width: 100%;
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: white;
+    padding-right: 30px;
+    /* Space for arrow */
+    cursor: pointer;
+}
+
+.select-arrow {
+    position: absolute;
+    right: 12px;
+    pointer-events: none;
+    font-size: 0.8rem;
+    color: #4b5563;
+}
+
+/* Delivery Method Toggle Buttons */
+.delivery-method-toggle {
+    display: flex;
+    gap: 12px;
+}
+
+.delivery-method-toggle .method-btn {
+    flex: 1;
+    /* Equal width buttons */
+    padding: 10px 0;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    /* Slightly more rounded than standard inputs */
+    background: #fff;
+    color: #374151;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    transition: all 0.2s;
+    /* Ensure centering */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.delivery-method-toggle .method-btn:hover {
+    border-color: #9ca3af;
+    background-color: #f9fafb;
+}
+
+.delivery-method-toggle .method-btn.active {
+    background-color: white;
+    color: #1f2937;
+    border: 2px solid #3b82f6;
+    /* Blue border for active state */
+}
+
+/* Override overrides for styling inputs to look crisper */
+#sendNoticeForm input,
+#sendNoticeForm select,
+#sendNoticeForm textarea {
+    border-radius: 8px;
+    border-color: #d1d5db;
+    padding: 12px;
+}
+
+#sendNoticeForm input:focus,
+#sendNoticeForm select:focus,
+#sendNoticeForm textarea:focus {
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+
+
+/* Responsive */
+@media (max-width: 480px) {
+    .delivery-method-toggle {
+        flex-direction: row;
+        /* Keep in row but maybe stack if very small */
+    }
+}

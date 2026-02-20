@@ -1,0 +1,265 @@
+/* ============================================================
+   QUARTO - VIEW TENANT MODAL STYLES (Refactored)
+   Specific styles for the Tenant Information viewing modal
+   ============================================================ */
+
+/* Custom header for view tenant */
+.view-tenant-header {
+    background-color: #fff !important;
+    border-bottom: none !important;
+}
+
+.view-tenant-header h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+/* Red circular close button (alternate style) */
+.modal-close-btn-red {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background-color: #dc2626;
+    color: white;
+    border: none;
+    font-size: 20px;
+    font-weight: bold;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.3);
+}
+
+.modal-close-btn-red:hover {
+    background-color: #b91c1c;
+    transform: scale(1.05);
+}
+
+/* View tenant body */
+.view-tenant-body {
+    padding: 20px;
+    overflow-y: auto;
+    max-height: calc(90vh - 80px);
+}
+
+/* Two column grid */
+.view-tenant-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+}
+
+.view-tenant-col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+/* Info Cards */
+.info-card {
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    background: #fff;
+}
+
+.info-card-header {
+    padding: 12px 16px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: #1f2937;
+}
+
+.info-card-header-blue {
+    background-color: #dbeafe;
+    color: #1e40af;
+}
+
+.info-card-header-green {
+    background-color: #d1fae5;
+    color: #065f46;
+}
+
+.info-card-header-yellow {
+    background-color: #fef3c7;
+    color: #92400e;
+}
+
+.info-card-header-dark {
+    background-color: #374151;
+    color: #ffffff;
+}
+
+.info-card-body {
+    padding: 16px;
+    background: #fff;
+}
+
+/* Info Rows (table-like) */
+.info-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid #f3f4f6;
+}
+
+.info-row:last-child {
+    border-bottom: none;
+}
+
+.info-label {
+    font-weight: 500;
+    color: #6b7280;
+    font-size: 0.9rem;
+}
+
+.info-value {
+    font-weight: 500;
+    color: #1f2937;
+    text-align: right;
+}
+
+/* Payment History */
+.payment-history-list {
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.payment-history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    background: #fffbeb;
+    border-radius: 6px;
+    margin-bottom: 8px;
+}
+
+.payment-history-item:last-child {
+    margin-bottom: 0;
+}
+
+.payment-date {
+    display: flex;
+    flex-direction: column;
+}
+
+.payment-month {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.9rem;
+}
+
+.payment-full-date {
+    font-size: 0.75rem;
+    color: #9ca3af;
+}
+
+.payment-amount {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    color: #059669;
+}
+
+.no-payment-history {
+    text-align: center;
+    color: #9ca3af;
+    padding: 30px 20px;
+    font-style: italic;
+}
+
+/* Quick Actions */
+.quick-actions-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.action-btn-styled {
+    padding: 14px 16px;
+    border: none;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-align: center;
+    line-height: 1.3;
+}
+
+.action-btn-styled.full-width {
+    width: 100%;
+}
+
+.action-btn-blue {
+    background-color: #2563eb;
+    color: white;
+}
+
+.action-btn-blue:hover {
+    background-color: #1d4ed8;
+}
+
+.action-btn-green {
+    background-color: #059669;
+    color: white;
+}
+
+.action-btn-green:hover {
+    background-color: #047857;
+}
+
+.action-btn-gold {
+    background-color: #d97706;
+    color: white;
+}
+
+.action-btn-gold:hover {
+    background-color: #b45309;
+}
+
+/* --- RESPONSIVE STYLES --- */
+
+/* Responsive - Tablet */
+@media (max-width: 768px) {
+    .view-tenant-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .view-tenant-body {
+        padding: 16px;
+    }
+}
+
+/* Responsive - Mobile */
+@media (max-width: 480px) {
+    .info-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+
+    .info-value {
+        text-align: left;
+    }
+
+    .quick-actions-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .view-tenant-header h2 {
+        font-size: 1.2rem;
+    }
+
+    .modal-close-btn-red {
+        width: 36px;
+        height: 36px;
+        font-size: 18px;
+    }
+}

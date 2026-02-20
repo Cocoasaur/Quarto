@@ -1,0 +1,75 @@
+/* ============================================
+   QUARTO - TENANTS TABLE RENDERING STYLES
+   ============================================ */
+
+/* Status Badges */
+.status-badge {
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    display: inline-block;
+}
+
+.status-badge.active {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.status-badge.overdue {
+    background-color: #fce8e6;
+    /* Light Red */
+    color: #d93025;
+    /* Dark Red */
+}
+
+.status-badge.pending {
+    background-color: #fef7e0;
+    /* Light Orange */
+    color: #f9ab00;
+    /* Dark Orange */
+}
+
+/* Action Buttons */
+.actions {
+    display: flex;
+    gap: 8px;
+}
+
+.btn-action {
+    width: 36px;
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    transition: all 0.2s;
+}
+
+.btn-action.view {
+    background: #3b82f6;
+    color: white;
+}
+
+.btn-action.edit {
+    background: #fbbf24;
+    color: white;
+}
+
+.btn-action.delete {
+    background: #dc2626;
+    color: white;
+}
+
+.btn-action.check {
+    background: #10b981;
+    color: white;
+}
+
+.btn-action:hover {
+    opacity: 0.8;
+    transform: scale(1.05);
+}

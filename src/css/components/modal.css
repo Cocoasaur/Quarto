@@ -1,0 +1,263 @@
+/* ============================================
+   QUARTO - SHARED MODAL COMPONENT (Global)
+   Base styles for all modal popups
+   ============================================ */
+
+/* 1. Modal Overlay (Backdrop) */
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, 0.5);
+    -webkit-backdrop-filter: blur();
+    backdrop-filter: blur(4px);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 10000;
+    opacity: 0;
+    visibility: hidden;
+    transition: all 0.3s ease;
+    pointer-events: none;
+}
+
+.modal-overlay.active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    /* Ensure overlay captures clicks when active */
+}
+
+/* 2. Modal Content Container */
+.modal-content {
+    background: #ffffff;
+    width: 90%;
+    max-width: 600px;
+    max-height: 90vh;
+    overflow-y: auto;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+    transform: translateY(20px);
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+}
+
+.modal-overlay.active .modal-content {
+    transform: translateY(0);
+}
+
+/* Size Variants */
+.modal-content.modal-lg {
+    max-width: 800px;
+}
+
+.modal-content.modal-sm {
+    max-width: 400px;
+}
+
+/* 3. Modal Header */
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border-color);
+    background-color: #f9fafb;
+    border-radius: 12px 12px 0 0;
+}
+
+.modal-header h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin: 0;
+    text-align: left;
+    /* Ensure left alignment for consistency */
+}
+
+/* Close Button (Red Circle) */
+.modal-close-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background-color: #dc2626;
+    color: white;
+    border: none;
+    font-size: 22px;
+    font-weight: bold;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.3);
+    line-height: 1;
+}
+
+.modal-close-btn:hover {
+    background-color: #b91c1c;
+    transform: scale(1.05);
+}
+
+/* 4. Modal Body */
+.modal-body {
+    padding: 24px;
+    overflow-y: auto;
+}
+
+/* 5. Modal Footer */
+.modal-footer {
+    padding: 16px 24px;
+    border-top: 1px solid var(--border-color);
+    background-color: #f9fafb;
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    border-radius: 0 0 12px 12px;
+}
+
+/* 6. Form Styles within Modal */
+.modal-form-group {
+    margin-bottom: 16px;
+}
+
+.modal-form-group label {
+    display: block;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--text-dark);
+    margin-bottom: 6px;
+}
+
+.modal-form-group input,
+.modal-form-group select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 0.95rem;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.modal-form-group input:focus,
+.modal-form-group select:focus {
+    outline: none;
+    border-color: var(--primary-blue);
+    box-shadow: 0 0 0 3px rgba(0, 90, 141, 0.1);
+}
+
+.modal-form-group textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 0.95rem;
+    font-family: inherit;
+    resize: vertical;
+    min-height: 80px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.modal-form-group textarea:focus {
+    outline: none;
+    border-color: var(--primary-blue);
+    box-shadow: 0 0 0 3px rgba(0, 90, 141, 0.1);
+}
+
+.modal-form-group textarea::placeholder {
+    color: #9ca3af;
+    font-style: italic;
+}
+
+.modal-form-row {
+    display: flex;
+    gap: 16px;
+}
+
+.modal-form-row .modal-form-group {
+    flex: 1;
+}
+
+/* 7. Button Styles */
+.btn-modal {
+    padding: 10px 20px;
+    border-radius: 6px;
+    font-size: 0.95rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.2s;
+    border: none;
+}
+
+.btn-modal.btn-secondary {
+    background-color: #dc2626;
+    border: 1px solid var(--border-color);
+    color: var(--white);
+}
+
+.btn-modal.btn-secondary:hover {
+    background-color: #b91c1c;
+}
+
+.btn-modal.btn-primary {
+    background-color: var(--primary-blue);
+    color: #ffffff;
+}
+
+.btn-modal.btn-primary:hover {
+    background-color: var(--accent-2);
+}
+
+/* 8. Confirmation Modal */
+.confirmation-content {
+    text-align: center;
+    padding: 10px 0;
+}
+
+.confirmation-content p {
+    font-size: 1rem;
+    color: #4b5563;
+    line-height: 1.5;
+}
+
+/* 9. Responsive Adjustments */
+@media (max-width: 768px) {
+    .modal-content.modal-lg {
+        max-width: 95%;
+        max-height: 95vh;
+    }
+
+    .modal-form-row {
+        flex-direction: column;
+        gap: 0;
+    }
+}
+
+@media (max-width: 480px) {
+    .modal-header {
+        padding: 16px 20px;
+    }
+
+    .modal-body {
+        padding: 20px;
+    }
+
+    .modal-footer {
+        padding: 14px 20px;
+        flex-direction: column-reverse;
+    }
+
+    .modal-footer .btn-modal {
+        width: 100%;
+    }
+
+    .modal-close-btn {
+        width: 36px;
+        height: 36px;
+        font-size: 18px;
+    }
+}

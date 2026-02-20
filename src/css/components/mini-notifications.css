@@ -1,0 +1,82 @@
+.mini-notifications-popup {
+    position: absolute;
+    top: 80px;
+    right: 120px;
+    width: 300px;
+    background: var(--white);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+    display: none;
+    flex-direction: column;
+    z-index: 1000;
+    overflow: hidden;
+    animation: fadeIn 0.2s ease-out;
+}
+
+.mini-notifications-popup.show {
+    display: flex;
+}
+
+.notifications-header {
+    padding: 15px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.notifications-header h3 {
+    margin: 0;
+    font-size: 16px;
+    color: var(--text-dark);
+}
+
+.notifications-list {
+    max-height: 350px;
+    overflow-y: auto;
+}
+
+.no-notifications {
+    padding: 30px 15px;
+    text-align: center;
+    color: var(--text-gray);
+    font-size: 14px;
+}
+
+.notifications-footer {
+    padding: 12px;
+    border-top: 1px solid var(--border-color);
+    text-align: center;
+}
+
+.notifications-footer a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.notifications-footer a:hover {
+    text-decoration: underline;
+}
+
+/* For mobile positioning */
+@media (max-width: 768px) {
+    .mini-notifications-popup {
+        position: fixed;
+        top: 60px;
+        left: 15px;
+        right: 15px;
+        width: auto;
+    }
+}
+
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(-10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}

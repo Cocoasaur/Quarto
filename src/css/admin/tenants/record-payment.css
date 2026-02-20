@@ -1,0 +1,104 @@
+/* ============================================
+   QUARTO - RECORD PAYMENT MODAL STYLES
+   Styles specific to the Record Payment modal
+   ============================================ */
+
+/* Readonly input styling */
+.input-readonly {
+    background-color: #f3f4f6 !important;
+    color: #6b7280;
+    cursor: not-allowed;
+}
+
+/* Payment Details Header */
+.payment-details-header {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: #374151;
+    margin: 16px 0 12px 0;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+/* Input with prefix (peso sign) */
+.input-with-prefix {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.input-prefix {
+    position: absolute;
+    left: 12px;
+    color: #6b7280;
+    font-weight: 500;
+    pointer-events: none;
+}
+
+.input-with-prefix input {
+    padding-left: 28px !important;
+}
+
+/* Payment Method Toggle */
+.payment-method-toggle {
+    display: flex;
+    gap: 8px;
+}
+
+.method-btn {
+    padding: 8px 16px;
+    border: 1px solid #d1d5db;
+    border-radius: 20px;
+    background: #fff;
+    color: #374151;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s;
+}
+
+.method-btn:hover {
+    border-color: #9ca3af;
+}
+
+.method-btn.active {
+    background-color: #059669;
+    color: white;
+    border-color: #059669;
+}
+
+.method-btn.active[data-method="GCash"] {
+    background-color: #0066ff;
+    border-color: #0066ff;
+}
+
+.gcash-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    background: #0066ff;
+    color: white;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.method-btn.active .gcash-icon {
+    background: white;
+    color: #0066ff;
+}
+
+/* ============================================
+   RESPONSIVE STYLES
+   ============================================ */
+
+@media (max-width: 480px) {
+    .payment-method-toggle {
+        flex-wrap: wrap;
+    }
+}

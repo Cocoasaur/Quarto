@@ -1,0 +1,369 @@
+/**
+ * add-room.js
+ * Logic for the "Add New Room" modal and its amenities management.
+ */
+
+window.showAddRoomModal = function () {
+    // 1. Load available amenities from localStorage or use defaults
+    let availableAmenities = JSON.parse(localStorage.getItem('quarto_amenities')) || [
+        'AC', 'Gym Access', 'Parking', 'Balcony',
+        'Shared Kitchen', 'WiFi', 'Furnished', 'Security',
+        'Laundry', 'Study Area', 'Private Bath', 'Cable TV'
+    ];
+
+    // Build the form HTML
+    const formHtml = `
+        <form id="addRoomForm" autocomplete="off">
+            <div class="modal-form-section">
+                <!-- Row 1 -->
+                <div class="modal-form-row">
+                    <div class="modal-form-group">
+                        <label>Room Number</label>
+                        <input type="text" name="roomNumber" placeholder="Room No. (e.g., 101 or 01)" required>
+                    </div>
+                    <div class="modal-form-group">
+                        <label>Room Type</label>
+                        <select name="roomType" required>
+                            <option value="Single">Single</option>
+                            <option value="Double">Double</option>
+                            <option value="Shared">Shared</option>
+                            <option value="Suite">Suite</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Row 2 -->
+                <div class="modal-form-row">
+                    <div class="modal-form-group">
+                        <label>Floor</label>
+                        <input type="text" name="floor" placeholder="Floor (e.g., 1st Floor)" required>
+                    </div>
+                    <div class="modal-form-group">
+                        <label>Monthly Rent (auto decimal)</label>
+                        <div class="input-with-prefix">
+                            <span class="input-prefix">₱</span>
+                            <input type="number" name="monthlyRent" placeholder="Monthly Rent" step="0.01" required>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Amenities Section -->
+                <div class="amenities-section-header">
+                    <label>Amenities</label>
+                    <button type="button" class="btn-icon-small" id="editAmenitiesBtn" title="Edit Amenities List">
+                        ✏️
+                    </button>
+                </div>
+
+                <div class="amenities-checkbox-grid" id="amenitiesGrid">
+                    <!-- Checkboxes generated dynamically -->
+                </div>
+
+                <div class="selected-amenities-area">
+                    <label>Selected Amenities:</label>
+                    <div class="selected-amenities-tags" id="selectedAmenitiesDisplay">
+                        <!-- Blue badges appear here -->
+                    </div>
+                </div>
+
+                <!-- Availability -->
+                <div class="modal-form-group">
+                    <label>Availability</label>
+                    <select name="availability" required>
+                        <option value="Vacant">Vacant</option>
+                        <option value="Occupied">Occupied</option>
+                    </select>
+                </div>
+            </div>
+        </form>
+    `;
+
+    // 2. Create and Open Modal
+    const modal = new Modal({
+        title: 'Add New Room',
+        content: formHtml,
+        width: 'medium', // Use standard width
+        showCloseButton: false, // Design shows no X in header (image 2)
+        confirmText: 'Add Room',
+        cancelText: 'Cancel',
+        onConfirm: () => {
+            document.getElementById('addRoomForm').requestSubmit();
+        }
+    });
+
+    modal.open();
+    const overlay = modal.overlay;
+
+    // 3. Render Amenities Checkboxes Function
+    const renderAmenities = () => {
+        const grid = overlay.querySelector('#amenitiesGrid');
+        grid.innerHTML = '';
+        availableAmenities.forEach(amenity => {
+            const label = document.createElement('label');
+            label.className = 'amenity-checkbox-item';
+            label.innerHTML = `
+                <input type="checkbox" name="amenities" value="${amenity}">
+                <span>${amenity}</span>
+            `;
+            grid.appendChild(label);
+        });
+        bindCheckboxEvents();
+    };
+
+    // 4. Update Selected Amenities Display Function
+    const updateSelectedDisplay = () => {
+        const display = overlay.querySelector('#selectedAmenitiesDisplay');
+        const checkboxes = overlay.querySelectorAll('input[name="amenities"]:checked');
+        display.innerHTML = '';
+
+        checkboxes.forEach(cb => {
+            const tag = document.createElement('span');
+            tag.className = 'amenity-badge-blue';
+            tag.textContent = cb.value;
+            display.appendChild(tag);
+        });
+    };
+
+    const bindCheckboxEvents = () => {
+        const checkboxes = overlay.querySelectorAll('input[name="amenities"]');
+        checkboxes.forEach(cb => {
+            cb.addEventListener('change', updateSelectedDisplay);
+        });
+    };
+
+    // Initial Render
+    renderAmenities();
+
+
+    // 5. Handle "Edit Amenities" Click
+    overlay.querySelector('#editAmenitiesBtn').addEventListener('click', () => {
+        showAmenitiesManagerModal(availableAmenities, (updatedList) => {
+            availableAmenities = updatedList;
+            localStorage.setItem('quarto_amenities', JSON.stringify(availableAmenities));
+            renderAmenities(); // Re-render checkboxes in main modal
+            updateSelectedDisplay(); // Clear or re-validate selected
+        });
+    });
+
+
+    // 6. Form Submission
+    overlay.querySelector('#addRoomForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+
+        // Collect checked amenities
+        const selectedAmenities = [];
+        overlay.querySelectorAll('input[name="amenities"]:checked').forEach(cb => {
+            selectedAmenities.push(cb.value);
+        });
+
+        const roomNumber = formData.get('roomNumber').trim();
+
+        // VALIDATION: Check if room already exists
+        const existingRooms = window.rooms || JSON.parse(localStorage.getItem('quarto_rooms')) || [];
+        const isDuplicate = existingRooms.some(r => r.number.toLowerCase() === roomNumber.toLowerCase());
+
+        if (isDuplicate) {
+            const roomInput = overlay.querySelector('input[name="roomNumber"]');
+
+            // Apply Error Styling
+            roomInput.classList.add('input-error');
+
+            // Check for existing error message
+            let errorMsg = roomInput.nextElementSibling;
+            if (!errorMsg || !errorMsg.classList.contains('input-error-message')) {
+                errorMsg = document.createElement('span');
+                errorMsg.className = 'input-error-message';
+                errorMsg.textContent = `Room ${roomNumber} already exists!`;
+                roomInput.parentNode.appendChild(errorMsg);
+            }
+
+            // Remove error on input
+            roomInput.addEventListener('input', function () {
+                this.classList.remove('input-error');
+                const msg = this.parentNode.querySelector('.input-error-message');
+                if (msg) msg.remove();
+            }, { once: true });
+
+            return; // Stop submission
+        }
+
+        const newRoom = {
+            id: Date.now(),
+            number: roomNumber,
+            type: formData.get('roomType'),
+            floor: formData.get('floor'),
+            rate: formData.get('monthlyRent'),
+            status: formData.get('availability') === 'Vacant' ? 'Available' : 'Occupied',
+            amenities: selectedAmenities,
+            capacity: 1 // Default or derived from type
+        };
+
+        // Add to room data logic (assuming window.rooms exists from rooms.js)
+        if (window.rooms) {
+            window.rooms.push(newRoom);
+            localStorage.setItem('quarto_rooms', JSON.stringify(window.rooms));
+            if (window.renderRoomsTable) window.renderRoomsTable();
+            if (window.updateRoomStats) window.updateRoomStats();
+        }
+
+        modal.close();
+        if (window.showNotification) window.showNotification("Room added successfully!", "success");
+    });
+};
+
+
+/**
+ * Inner Modal: Amenities Manager
+ * Allows adding/removing global amenity options.
+ */
+function showAmenitiesManagerModal(currentList, onSave) {
+    let tempList = [...currentList]; // Working copy
+
+    const contentHtml = `
+        <div class="amenities-manager-body">
+            <div class="modal-form-group">
+                <label>Add Amenities</label>
+                <input type="text" id="newAmenityInput" placeholder="Amenities">
+            </div>
+            
+            <div class="amenities-tags-grid" id="managerTagsGrid">
+                <!-- Tags generated here -->
+            </div>
+        </div>
+    `;
+
+    const managerModal = new Modal({
+        title: 'Amenities',
+        content: contentHtml,
+        width: 'small',
+        showCloseButton: true,
+        showFooter: false
+    });
+
+    managerModal.open();
+    // Increase z-index to be above the Add Room modal
+    managerModal.overlay.style.zIndex = '10010';
+
+    const renderTags = () => {
+        const grid = managerModal.overlay.querySelector('#managerTagsGrid');
+        grid.innerHTML = '';
+        tempList.forEach((amenity, index) => {
+            const tag = document.createElement('div');
+            tag.className = 'amenity-manage-tag';
+            tag.innerHTML = `
+                <span>${amenity}</span>
+                <span class="remove-tag-btn" data-index="${index}">✕</span>
+            `;
+            grid.appendChild(tag);
+        });
+
+        // Bind remove events
+        managerModal.overlay.querySelectorAll('.remove-tag-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const idx = parseInt(e.target.dataset.index);
+                tempList.splice(idx, 1);
+                renderTags();
+            });
+        });
+    };
+
+    renderTags();
+
+    // Input Enter Listener
+    const input = managerModal.overlay.querySelector('#newAmenityInput');
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const val = input.value.trim();
+            if (val && !tempList.includes(val)) {
+                tempList.push(val);
+                input.value = '';
+                renderTags();
+            }
+        }
+    });
+
+
+    const originalCloseBtn = managerModal.overlay.querySelector('.modal-close-btn');
+    const newCloseBtn = originalCloseBtn.cloneNode(true);
+    originalCloseBtn.parentNode.replaceChild(newCloseBtn, originalCloseBtn);
+
+    const attemptClose = () => {
+        // Compare changes
+        const isChanged = JSON.stringify(tempList) !== JSON.stringify(currentList);
+
+        if (isChanged) {
+            // Show Confirmation Modal (Image 3)
+            showSaveConfirmation(
+                // On Don't Save
+                () => {
+                    managerModal.close();
+                },
+                // On Save Changes
+                () => {
+                    onSave(tempList);
+                    managerModal.close();
+                }
+            );
+        } else {
+            managerModal.close();
+        }
+    };
+
+    newCloseBtn.addEventListener('click', attemptClose);
+
+}
+
+function showSaveConfirmation(onDontSave, onSave) {
+    // This matches Image 3 exactly
+    const content = `
+        <div style="text-align: left; padding: 10px 0;">
+            <p style="font-size: 1.1rem; color: #1f2937;">Do you want to save changes?</p>
+        </div>
+        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px;">
+            <button id="btnDontSave" style="
+                background-color: #dc2626; 
+                color: white; 
+                border: none; 
+                padding: 10px 20px; 
+                border-radius: 6px; 
+                font-weight: 600; 
+                cursor: pointer;">
+                Don't Save
+            </button>
+            <button id="btnSaveChanges" style="
+                background-color: #4ade80; 
+                color: white; /* Image buttons look solid */
+                border: none; 
+                padding: 10px 20px; 
+                border-radius: 6px; 
+                font-weight: 600; 
+                background-color: #22c55e; /* Green-500 equivalent */
+                cursor: pointer;">
+                Save Changes
+            </button>
+        </div>
+    `;
+
+    const confirmModal = new Modal({
+        title: 'Confirmation',
+        content: content,
+        width: 'small',
+        showCloseButton: false, // Image seemingly has no close button in header, standard modal does.
+        showFooter: false // Custom footer buttons in content
+    });
+
+    confirmModal.open();
+    confirmModal.overlay.style.zIndex = '10020'; // Highest
+
+    confirmModal.overlay.querySelector('#btnDontSave').addEventListener('click', () => {
+        confirmModal.close();
+        onDontSave();
+    });
+
+    confirmModal.overlay.querySelector('#btnSaveChanges').addEventListener('click', () => {
+        confirmModal.close();
+        onSave();
+    });
+}

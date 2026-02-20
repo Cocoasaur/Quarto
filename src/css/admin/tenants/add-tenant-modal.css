@@ -1,248 +1,276 @@
-/* Tenant Modal Specific Styles */
+/* ============================================================
+   QUARTO - MODERN ADD TENANT MODAL
+   ============================================================ */
 
-/* Tenant Modal Container */
+/* 1. Backdrop Overlay - Ensures background is non-clickable */
 .tenant-modal-overlay {
     position: fixed;
     top: 0;
     left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    animation: fadeIn 0.2s ease;
-}
-
-.tenant-modal-content {
-    background: white;
-    border-radius: 12px;
-    width: 90%;
-    max-width: 600px;
-    max-height: 90vh;
-    overflow-y: auto;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-    animation: slideUp 0.3s ease;
-}
-
-/* Tenant Modal Header */
-.tenant-modal-header {
-    padding: 24px 28px 20px;
-    border-bottom: 1px solid #e5e7eb;
-    text-align: center;
-}
-
-.tenant-modal-header h2 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    color: #111827;
-}
-
-.tenant-modal-subtitle {
-    margin: 0;
-    font-size: 13px;
-    color: #6b7280;
-    font-weight: 400;
-}
-
-/* Tenant Modal Form */
-.tenant-modal-form {
-    padding: 24px 28px;
-}
-
-.tenant-form-group {
-    margin-bottom: 18px;
-}
-
-.tenant-form-row {
-    display: grid;
-    grid-template-columns: 1fr 0.5fr 1fr;
-    gap: 12px;
-    margin-bottom: 18px;
-}
-
-.tenant-form-row-2col {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    margin-bottom: 18px;
-}
-
-.tenant-form-row-3col {
-    display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 12px;
-    margin-bottom: 18px;
-}
-
-.tenant-form-row .tenant-form-group,
-.tenant-form-row-2col .tenant-form-group,
-.tenant-form-row-3col .tenant-form-group {
-    margin-bottom: 0;
-}
-
-.tenant-form-group label {
-    display: block;
-    margin-bottom: 6px;
-    font-weight: 500;
-    color: #374151;
-    font-size: 13px;
-}
-
-.tenant-form-group input,
-.tenant-form-group select,
-.tenant-form-group textarea {
-    width: 100%;
-    padding: 9px 12px;
-    border: 1px solid #d1d5db;
-    border-radius: 6px;
-    font-size: 14px;
-    transition: all 0.2s;
-    background: white;
-    box-sizing: border-box;
-}
-
-.tenant-form-group input:focus,
-.tenant-form-group select:focus,
-.tenant-form-group textarea:focus {
-    outline: none;
-    border-color: #0f4c81;
-    box-shadow: 0 0 0 3px rgba(15, 76, 129, 0.1);
-}
-
-/* Tenant Modal Actions */
-.tenant-modal-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
-    padding: 16px 28px 24px;
-}
-
-.tenant-btn-cancel {
-    padding: 9px 20px;
-    background: white;
-    border: 1px solid #d1d5db;
-    border-radius: 6px;
-    color: #374151;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s;
-}
-
-.tenant-btn-cancel:hover {
-    background: #f9fafb;
-    border-color: #9ca3af;
-}
-
-.tenant-btn-submit {
-    padding: 9px 20px;
-    background: #dc2626;
-    border: none;
-    border-radius: 6px;
-    color: white;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s;
-}
-
-.tenant-btn-submit:hover {
-    background: #b91c1c;
-}
-
-/* Tenant Confirmation Modal */
-.tenant-confirmation-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.6);
+    width: 100vw;
+    height: 100vh;
+    background: rgba(15, 23, 42, 0.75);
+    /* Deep slate with transparency */
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    /* Modern frosted glass effect */
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 10000;
-    animation: fadeIn 0.2s ease;
+    /* Highest priority */
+    animation: modalFadeIn 0.25s ease-out;
+    pointer-events: auto;
+    /* Captures all clicks */
 }
 
-.tenant-confirmation-modal {
-    background: white;
-    border-radius: 10px;
+/* 2. Modal Container */
+.tenant-modal-content {
+    background: #ffffff;
     width: 90%;
-    max-width: 400px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-    animation: slideUp 0.3s ease;
+    max-width: 580px;
+    max-height: 90vh;
+    border-radius: 16px;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: modalSlideUp 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.tenant-confirmation-header {
-    padding: 20px 24px 12px;
-    border-bottom: 1px solid #e5e7eb;
+/* 3. Header */
+.tenant-modal-header {
+    padding: 24px 30px;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    position: relative;
 }
 
-.tenant-confirmation-header h3 {
+.tenant-modal-header h2 {
     margin: 0;
-    font-size: 18px;
+    font-size: 1.5rem;
+    color: #0f172a;
+    font-weight: 700;
+}
+
+.tenant-modal-header p {
+    margin: 4px 0 0;
+    font-size: 0.875rem;
+    color: #64748b;
+}
+
+
+
+/* 4. Scrollable Form Body */
+.tenant-modal-body {
+    padding: 20px 30px;
+    /* Adjusted padding to match clean look */
+    overflow-y: auto;
+    flex: 1;
+}
+
+.tenant-form-section {
+    padding: 0;
+    margin-bottom: 20px;
+}
+
+/* 5. Grid Layouts */
+.tenant-form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+/* Form Groups & Inputs */
+.tenant-form-group {
+    margin-bottom: 15px;
+}
+
+.tenant-form-group label {
+    display: block;
+    font-size: 0.875rem;
+    /* ~14px */
     font-weight: 600;
     color: #111827;
+    /* Darker text for labels */
+    margin-bottom: 6px;
 }
 
-.tenant-confirmation-body {
-    padding: 20px 24px;
-}
-
-.tenant-confirmation-body p {
-    margin: 0;
-    font-size: 14px;
-    color: #6b7280;
-    line-height: 1.5;
-}
-
-.tenant-confirmation-actions {
-    display: flex;
-    gap: 10px;
-    justify-content: flex-end;
-    padding: 16px 24px 20px;
-    border-top: 1px solid #e5e7eb;
-}
-
-.tenant-btn-cancel-confirm {
-    padding: 8px 18px;
-    background: white;
+.tenant-form-group input,
+.tenant-form-group select {
+    width: 100%;
+    padding: 10px 12px;
     border: 1px solid #d1d5db;
-    border-radius: 6px;
-    color: #374151;
+    /* Gray-300 */
+    border-radius: 8px;
+    /* Slightly rounded corners like image */
     font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.2s;
+    color: #1f2937;
+    transition: all 0.2s ease;
+    background-color: #ffffff;
 }
 
-.tenant-btn-cancel-confirm:hover {
-    background: #f9fafb;
-    border-color: #9ca3af;
+.tenant-form-group input:focus,
+.tenant-form-group select:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
 }
 
-.tenant-btn-confirm {
-    padding: 8px 18px;
-    background: #dc2626;
+/* Readonly fields (Lease Duration) style */
+.tenant-form-group input[readonly] {
+    background-color: #f9fafb;
+    color: #6b7280;
+    cursor: default;
+}
+
+/* 6. Footer & Buttons */
+.tenant-modal-footer {
+    padding: 20px 30px;
+    background: #ffffff;
+    /* No border-top in the reference image, but good for separation. Optional. */
+    display: flex;
+    justify-content: center;
+    /* Centered buttons based on some designs, or space-between */
+    gap: 15px;
+    padding-bottom: 30px;
+}
+
+/* Cancel Button (Red based on image) */
+.tenant-btn-secondary {
+    background: #c92a2a;
+    /* Red color */
+    color: #ffffff;
     border: none;
-    border-radius: 6px;
-    color: white;
-    font-size: 14px;
-    font-weight: 500;
+    padding: 12px 0;
+    width: 140px;
+    /* Fixed width for uniform look */
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 1rem;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background 0.2s;
 }
 
-.tenant-btn-confirm:hover {
+.tenant-btn-secondary:hover {
     background: #b91c1c;
 }
 
-/* Animations */
-@keyframes fadeIn {
+/* Add Tenant Button (Blue) */
+.tenant-btn-primary {
+    background: #2563eb;
+    /* Blue color */
+    color: #ffffff;
+    border: none;
+    padding: 12px 0;
+    width: 140px;
+    /* Fixed width for uniform look */
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 1rem;
+    cursor: pointer;
+    box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2);
+    transition: background 0.2s;
+}
+
+.tenant-btn-primary:hover {
+    background: #1d4ed8;
+}
+
+/* ============================================================
+   CONFIRMATION MODAL STYLES (New)
+   ============================================================ */
+
+.confirmation-modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.5);
+    /* Slightly darker for confirmation focus */
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10001;
+    /* Higher than the main modal */
+    animation: modalFadeIn 0.2s ease-out;
+}
+
+.confirmation-modal-content {
+    background: #ffffff;
+    width: 90%;
+    max-width: 400px;
+    border-radius: 12px;
+    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+    padding: 24px;
+    text-align: center;
+    /* Center text and buttons */
+    animation: modalSlideUp 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.confirmation-modal-content h3 {
+    margin: 0 0 12px;
+    font-size: 1.125rem;
+    color: #111827;
+    font-weight: 700;
+}
+
+.confirmation-modal-content p {
+    margin: 0 0 24px;
+    color: #4b5563;
+    font-size: 0.95rem;
+    line-height: 1.5;
+}
+
+.confirmation-modal-actions {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+}
+
+/* Return Button (Red) */
+.btn-confirm-return {
+    background: #dc2626;
+    color: white;
+    border: none;
+    padding: 10px 24px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.875rem;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-confirm-return:hover {
+    background: #b91c1c;
+}
+
+/* Confirm Button (Blue) */
+.btn-confirm-action {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 10px 24px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.875rem;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-confirm-action:hover {
+    background: #1d4ed8;
+}
+
+/* ============================================================
+   ANIMATIONS & RESPONSIVENESS
+   ============================================================ */
+
+@keyframes modalFadeIn {
     from {
         opacity: 0;
     }
@@ -252,7 +280,7 @@
     }
 }
 
-@keyframes slideUp {
+@keyframes modalSlideUp {
     from {
         transform: translateY(20px);
         opacity: 0;
@@ -264,64 +292,27 @@
     }
 }
 
-/* Responsive */
+/* Mobile Responsiveness */
 @media (max-width: 640px) {
+    .tenant-modal-content {
+        width: 95%;
+        max-height: 85vh;
+    }
+
     .tenant-form-row {
         grid-template-columns: 1fr;
+        /* Stack inputs on mobile */
+        gap: 0;
     }
 
-    .tenant-modal-content {
-        max-width: 95%;
+    .tenant-modal-footer {
+        flex-direction: column-reverse;
+        /* Stack buttons, cancel at bottom */
+        gap: 10px;
     }
 
-    .tenant-confirmation-modal {
-        max-width: 95%;
-    }
-}
-
-
-/* Info Icon */
-.info-icon {
-    display: inline-block;
-    width: 14px;
-    height: 14px;
-    line-height: 14px;
-    text-align: center;
-    border-radius: 50%;
-    background: #9ca3af;
-    color: white;
-    font-size: 10px;
-    cursor: help;
-    margin-left: 4px;
-}
-
-/* Tenant Details View */
-.tenant-details {
-    padding: 24px 28px;
-}
-
-.detail-row {
-    padding: 12px 0;
-    border-bottom: 1px solid #f3f4f6;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.detail-row:last-child {
-    border-bottom: none;
-}
-
-.detail-row strong {
-    color: #6b7280;
-    font-weight: 500;
-}
-
-/* Responsive for 2 and 3 column layouts */
-@media (max-width: 768px) {
-
-    .tenant-form-row-2col,
-    .tenant-form-row-3col {
-        grid-template-columns: 1fr;
+    .tenant-btn-secondary,
+    .tenant-btn-primary {
+        width: 100%;
     }
 }

@@ -28,4 +28,96 @@ body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     background: var(--light-bg);
     min-height: 100vh;
+    overflow-x: hidden;
+}
+
+/* --- Layout Stability Fixes --- */
+/* Reserve space for sidebar and topbar before layout.js finishes injection */
+body:not(.signin-page):not(.signup-page)>main {
+    margin-left: 200px;
+    padding: 100px 30px 30px;
+    opacity: 0;
+}
+
+/* Once injected into .main-content, reset margins and show */
+.main-content>main {
+    margin: 0 !important;
+    padding: 20px 40px 40px !important;
+    /* Increased padding to avoid sidebar obstruction */
+    opacity: 1 !important;
+    transition: opacity 0.3s ease-in-out;
+}
+
+/* Mobile adjustments for the initial state */
+@media (max-width: 768px) {
+    body:not(.signin-page):not(.signup-page)>main {
+        margin-left: 0;
+        padding-top: 80px;
+    }
+
+    .main-content>main {
+        padding: 15px 20px 20px !important;
+    }
+}
+
+/* ------------------------------ */
+
+/* Container for the buttons in the table cell */
+.actions {
+    display: flex;
+    gap: 8px;
+    /* Space between buttons */
+    align-items: center;
+    justify-content: flex-start;
+    /* Aligns them to the left of the cell */
+}
+
+/* Action Button Base Styles (Updated) */
+.btn-action {
+    border: none;
+    border-radius: 6px;
+    width: 32px;
+    /* Fixed width for perfect alignment */
+    height: 32px;
+    /* Fixed height to make them square */
+    cursor: pointer;
+    color: white;
+    transition: all 0.2s ease;
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    /* Reset padding since we used fixed dimensions */
+}
+
+/* View Button - Strong Blue */
+.btn-action.view {
+    background-color: #2563eb;
+}
+
+.btn-action.view:hover {
+    background-color: #1d4ed8;
+    transform: translateY(-2px);
+}
+
+/* Edit Button - High Visibility Amber/Yellow */
+/* We use a slightly darker Amber so the white icon is visible */
+.btn-action.edit {
+    background-color: #f59e0b;
+}
+
+.btn-action.edit:hover {
+    background-color: #d97706;
+    transform: translateY(-2px);
+}
+
+/* Delete Button - Vivid Red */
+.btn-action.delete {
+    background-color: #ef4444;
+}
+
+.btn-action.delete:hover {
+    background-color: #dc2626;
+    transform: translateY(-2px);
 }

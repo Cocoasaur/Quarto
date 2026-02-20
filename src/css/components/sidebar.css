@@ -95,7 +95,7 @@
 /* Toggle Button */
 .sidebar-toggle {
     position: fixed;
-    left: 180px;
+    left: 205px;
     top: 50% !important;
     /* Forces centering */
     transform: translateY(-50%);

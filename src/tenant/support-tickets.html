@@ -9,188 +9,102 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/tenant/support-tickets/support-tickets.css">
+    <script src="../js/layout.js" defer></script>
 </head>
 
 <body>
-    <div class="support-tickets-container">
-        <!-- Sidebar -->
-        <aside class="sidebar" id="sidebar">
-            <div class="logo">
-                <img src="/assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="logo-img">
-                <span>Quarto</span>
+    <main class="main-support-tickets-dashboard">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">Support Tickets</h1>
+                <p class="page-subtitle">Submit your concerns or view the status of your previous tickets.</p>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-label">MENU</div>
-
-                <a href="tenant-dashboard.html" class="menu-item">
-                    <span class="icon">📊</span> Dashboard
-                </a>
-                <a href="my-payments.html" class="menu-item">
-                    <span class="icon">💰</span> My Payments
-                </a>
-                <a href="support-tickets.html" class="menu-item active">
-                    <span class="icon">🎫</span> Tickets
-                </a>
-                <a href="promissory-request.html" class="menu-item">
-                    <span class="icon">✉️</span> Promissory Request
-                </a>
-                <a href="status.html" class="menu-item">
-                    <span class="icon">📝</span> Status
-                </a>
-            </div>
-
-            <div class="menu-section">
-                <div class="menu-label">GENERAL</div>
-                <a href="tenant-profile.html" class="menu-item">
-                    <span class="icon">👤</span> Profile
-                </a>
-                <a href="tenant-help.html" class="menu-item">
-                    <span class="icon">❓</span> Help
-                </a>
-                <a href="/index.html" class="menu-item">
-                    <span class="icon">🚪</span> Logout
-                </a>
-            </div>
-        </aside>
-
-        <!-- Toggle Button -->
-        <button class="sidebar-toggle" id="sidebarToggle">
-            <div class="toggle-icon">
-                <span class="arrow-icon">&lt;</span>
-            </div>
-        </button>
-
-        <div class="sidebar-overlay"></div>
-
-        <!-- Top Bar & Content -->
-        <div class="main-content"> <!--connected to sidebar-toggle-->
-            <!-- Top Bar -->
-            <header class="top-bar">
-                <!-- Search Bar -->
-                <div class="search-bar">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" placeholder="Search Task">
-                </div>
-
-                <!-- Top Actions -->
-                <div class="top-actions">
-                    <button class="icon-btn" title="Messages">
-                        📧
-                        <span class="badge">3</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <button class="icon-btn" title="Notifications">
-                        🔔
-                        <span class="badge">5</span> <!-- Needs Backend Implementation-->
-                    </button>
-                    <div class="user-profile">
-                        <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%230f4c81' width='40' height='40' rx='20'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='.35em' fill='white' font-size='18' font-weight='600'%3EC%3C/text%3E%3C/svg%3E"
-                            alt="User Avatar">
-                        <div>
-                            <div class="user-name">Coral Tip</div>
-                            <div class="user-email">ctip@gmail.com</div>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <!-- Main Dashboard -->
-            <main class="main-support-tickets-dashboard">
-                <div class="page-header">
-                    <div class="title-group">
-                        <h1 class="page-title">Support Tickets</h1>
-                        <p class="page-subtitle">Submit your concerns or view the status of your previous tickets.</p>
-                    </div>
-                </div>
-
-                <div class="tabs-container">
-                    <div class="tabs-header">
-                        <button class="tab-btn active" onclick="switchTab('submit')">
-                            <span>+ Submit New Ticket</span>
-                        </button>
-                        <button class="tab-btn" onclick="switchTab('my-tickets')">
-                            <span>🎫 My Tickets</span>
-                            <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
-                        </button>
-                    </div>
-
-                    <div class="tab-content active" id="submit-tab">
-                        <h2 style="margin-bottom: 20px;">Submit New Ticket</h2>
-                        <form id="ticketForm">
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label>Subject</label>
-                                    <input type="text" placeholder="Brief description of your concern" required>
-                                </div>
-                                <div class="form-group">
-                                    <label>Category</label>
-                                    <select required aria-label="options">
-                                        <option value="">Select a category</option>
-                                        <option value="maintenance">Maintenance</option>
-                                        <option value="electrical">Electrical</option>
-                                        <option value="plumbing">Plumbing</option>
-                                        <option value="other">Other</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label>Priority Level</label>
-                                    <select required aria-label="options">
-                                        <option value="">Select a priority level</option>
-                                        <option value="low">Low</option>
-                                        <option value="medium">Medium</option>
-                                        <option value="high">High</option>
-                                    </select>
-                                </div>
-                                <div class="form-group">
-                                    <label>Room Number</label>
-                                    <input type="text" placeholder="Room number" required>
-                                </div>
-                            </div>
-
-                            <div class="form-row">
-                                <div class="form-group">
-                                    <label>Contact Number</label>
-                                    <input type="tel" placeholder="Contact number" required>
-                                </div>
-                                <div class="form-group">
-                                    <label>Email Address</label>
-                                    <input type="email" placeholder="Email address" required>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label>Detailed Description</label>
-                                <textarea rows="5"
-                                    placeholder="Please provide detailed information about your concern..."
-                                    required></textarea>
-                            </div>
-
-                            <div class="form-actions">
-                                <button type="submit" class="btn-submit">Submit Ticket</button>
-                            </div>
-                        </form>
-                    </div>
-
-                    <!-- My Tickets Tab (Sample) -->
-                    <div class="tab-content" id="my-tickets-tab">
-                        <h2 style="margin-bottom: 20px;">My Tickets</h2>
-                        <div class="tickets-list">
-                            <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this
-                                time
-                            </p>
-
-                        </div>
-
-                    </div>
-
-            </main>
         </div>
-    </div>
 
-    <script src="../js/components/sidebar-toggle.js"></script>
+        <div class="tabs-container">
+            <div class="tabs-header">
+                <button class="tab-btn active" onclick="switchTab('submit')">
+                    <span>+ Submit New Ticket</span>
+                </button>
+                <button class="tab-btn" onclick="switchTab('my-tickets')">
+                    <span>🎫 My Tickets</span>
+                    <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
+                </button>
+            </div>
+
+            <div class="tab-content active" id="submit-tab">
+                <h2 style="margin-bottom: 20px;">Submit New Ticket</h2>
+                <form id="ticketForm">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Subject</label>
+                            <input type="text" placeholder="Brief description of your concern" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Category</label>
+                            <select required aria-label="options">
+                                <option value="">Select a category</option>
+                                <option value="maintenance">Maintenance</option>
+                                <option value="electrical">Electrical</option>
+                                <option value="plumbing">Plumbing</option>
+                                <option value="other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Priority Level</label>
+                            <select required aria-label="options">
+                                <option value="">Select a priority level</option>
+                                <option value="low">Low</option>
+                                <option value="medium">Medium</option>
+                                <option value="high">High</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Room Number</label>
+                            <input type="text" placeholder="Room number" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Contact Number</label>
+                            <input type="tel" placeholder="Contact number" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Email Address</label>
+                            <input type="email" placeholder="Email address" required>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Detailed Description</label>
+                        <textarea rows="5" placeholder="Please provide detailed information about your concern..."
+                            required></textarea>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn-submit">Submit Ticket</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- My Tickets Tab (Sample) -->
+            <div class="tab-content" id="my-tickets-tab">
+                <h2 style="margin-bottom: 20px;">My Tickets</h2>
+                <div class="tickets-list">
+                    <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this
+                        time
+                    </p>
+
+                </div>
+
+            </div>
+
+    </main>
+
     <script src="../js/tenant/support-tickets/support-tickets.js"></script>
 </body>
 

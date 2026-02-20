@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Verify Account - Quarto</title>
+    <link rel="stylesheet" href="../css/auth/auth.css" />
+</head>
+
+<body class="signin-page">
+    <div class="signin-card-container">
+        <!-- Left Side - Branding -->
+        <div class="signin-left-panel">
+            <div class="auth-logo">
+                <img src="../../assets/Logo/Quarto_Logo.png" alt="Quarto Logo" class="auth-logo-img" />
+                <span>Quarto</span>
+            </div>
+            <h2 class="signin-panel-heading">Verify your email</h2>
+            <p class="signin-panel-subheading">We've sent a verification link to your email address.</p>
+        </div>
+
+        <!-- Right Side - Verification Info -->
+        <div class="signin-right-panel">
+            <h2 class="signin-form-title">Check your inbox</h2>
+            <p style="color: #666; font-size: 15px; margin-bottom: 30px; line-height: 1.5;">
+                We sent a verification link to <strong id="userEmailSpan">your email</strong>.<br>
+                Please check your inbox (and spam folder) and click the link to verify your account.
+            </p>
+
+            <button type="button" class="btn-signin" id="verifiedBtn">I've Verified My Email</button>
+
+            <div class="toggle-form" style="margin-top: 20px;">
+                <p>Didn't receive the email?</p>
+                <button type="button" id="resendBtn" class="signin-link"
+                    style="background:none; border:none; padding:0; font:inherit; cursor:pointer;">Click to
+                    resend</button>
+                <p id="resendMessage" class="form-error"></p>
+            </div>
+
+            <p class="toggle-form" style="margin-top: 30px;">
+                <a href="sign-in.html" class="signin-link">Back to Sign In</a>
+            </p>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+    <script src="../js/firebase-config.js"></script>
+    <script src="../js/auth/verify-code.js"></script>
+
+</body>
+
+</html>
