@@ -182,7 +182,7 @@ window.showAddPaymentModal = function () {
         const amountPaid = formData.get('amountPaid');
         const dueDate = formData.get('dueDate');
         const paymentStatus = formData.get('paymentStatus');
-        
+
         // References to form elements for highlighting
         const paymentTypeSelect = overlay.querySelector('#paymentType');
         const amountPaidInput = overlay.querySelector('#amountPaid');
@@ -240,6 +240,14 @@ window.showAddPaymentModal = function () {
 
         payments.unshift(newPayment);
         localStorage.setItem('quarto_payments', JSON.stringify(payments));
+
+        // Sync to Firestore for tenant dashboard access
+        if (window.db) {
+            window.db.collection('managed_payments').doc(String(newPayment.id)).set({
+                ...newPayment,
+                tenantEmail: selectedTenantForPayment.email || ''
+            }).catch(err => console.error('Firestore sync error (add payment):', err));
+        }
 
         addPaymentModal.close();
 

@@ -26,7 +26,41 @@ document.addEventListener('DOMContentLoaded', () => {
 function getCurrentStats() {
     const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
     const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-    const occupiedRooms = tenants.filter(tenant => tenant.status === 'Active' && tenant.room).length;
+    const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
+    const normalizeRoom = (value) => String(value || '').trim().toLowerCase();
+    const isCurrentTenantAssignment = (tenant) => {
+        const tenantStatus = normalizeStatus(tenant?.status);
+        return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+    };
+
+    // Count as occupied if room status says occupied OR a current tenant is assigned there.
+    let occupiedRooms = 0;
+    if (rooms.length > 0) {
+        const assignedRoomSet = new Set(
+            tenants
+                .filter(isCurrentTenantAssignment)
+                .map(tenant => normalizeRoom(tenant.room))
+                .filter(Boolean)
+        );
+
+        occupiedRooms = rooms.filter((room) => {
+            const roomKey = normalizeRoom(room.number);
+            const byRoomStatus = normalizeStatus(room.status) === 'occupied';
+            const byAssignedTenant = roomKey && assignedRoomSet.has(roomKey);
+            return byRoomStatus || byAssignedTenant;
+        }).length;
+    }
+
+    // Fallback for old datasets where rooms are not yet present.
+    if (rooms.length === 0 && tenants.length > 0) {
+        const uniqueAssignedRooms = new Set(
+            tenants
+                .filter(isCurrentTenantAssignment)
+                .map(tenant => normalizeRoom(tenant.room))
+                .filter(Boolean)
+        );
+        occupiedRooms = uniqueAssignedRooms.size;
+    }
 
     return {
         monthlyRevenue: tenants
@@ -35,7 +69,7 @@ function getCurrentStats() {
         occupiedRooms: occupiedRooms,
         totalRooms: rooms.length > 0 ? rooms.length : occupiedRooms,
         pendingPayments: tenants.filter(tenant => tenant.status === 'Overdue').length,
-        maintenanceIssues: rooms.filter(room => room.status === 'Maintenance').length,
+        maintenanceIssues: rooms.filter(room => normalizeStatus(room.status) === 'maintenance').length,
         timestamp: new Date().toISOString()
     };
 }

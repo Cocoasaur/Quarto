@@ -24,10 +24,10 @@
 
         <div class="tabs-container">
             <div class="tabs-header">
-                <button class="tab-btn active" onclick="switchPromissoryTab('submit')">
+                <button class="tab-btn active" id="submitTabBtn" onclick="switchPromissoryTab('submit', event)">
                     <span>+ Submit Request</span>
                 </button>
-                <button class="tab-btn" onclick="switchPromissoryTab('my-requests')">
+                <button class="tab-btn" id="myRequestsTabBtn" onclick="switchPromissoryTab('my-requests', event)">
                     <span>🎫 My Requests</span>
                     <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
                 </button>
@@ -57,7 +57,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Room Number</label>
-                            <input type="text" id="roomNumber" placeholder="e.g., 101" required>
+                            <input type="text" id="roomNumber" placeholder="Assigned by admin" required readonly>
                         </div>
                         <div class="form-group">
                             <label>Proposed Payment Date <span class="required">*</span></label>
@@ -88,7 +88,7 @@
 
                     <div class="form-group">
                         <label>Contact Number <span class="required">*</span></label>
-                        <input type="tel" id="contactNumber" placeholder="+63-912-345-6789" required>
+                        <input type="tel" id="contactNumber" placeholder="+63" inputmode="numeric" autocomplete="tel" required>
                     </div>
 
                     <div class="form-group">
@@ -119,6 +119,65 @@
 
     </main>
 
+    <div id="tenantRequestDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="tenantRequestModalTitle">
+        <div class="request-details-modal-content">
+            <div class="request-modal-header">
+                <h3 id="tenantRequestModalTitle">Promissory Request Details</h3>
+                <button type="button" class="modal-x-btn" id="tenantModalXBtn" aria-label="Close modal">&times;</button>
+            </div>
+
+            <div class="request-modal-body">
+                <div class="request-detail-row">
+                    <span class="detail-label">Status</span>
+                    <span class="request-status pending" id="tenantModalStatus">Pending Review</span>
+                </div>
+
+                <div class="request-detail-grid">
+                    <div class="detail-box">
+                        <span class="detail-label">Amount Due</span>
+                        <span class="detail-value" id="tenantModalAmount">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Room Number</span>
+                        <span class="detail-value" id="tenantModalRoom">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Contact Number</span>
+                        <span class="detail-value" id="tenantModalContact">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Reason</span>
+                        <span class="detail-value" id="tenantModalReason">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Original Due Date</span>
+                        <span class="detail-value" id="tenantModalOriginalDue">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Proposed Payment Date</span>
+                        <span class="detail-value" id="tenantModalProposedDate">N/A</span>
+                    </div>
+                </div>
+
+                <div class="detail-box detail-box-full">
+                    <span class="detail-label">Detailed Explanation</span>
+                    <p class="detail-text" id="tenantModalExplanation">N/A</p>
+                </div>
+
+                <p class="submitted-line" id="tenantModalSubmittedOn">Submitted on N/A</p>
+            </div>
+
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="tenantModalCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
     <script src="../js/tenant/promissory-request/promissory-request.js"></script>
 </body>
 

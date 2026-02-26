@@ -119,6 +119,14 @@ window.showRecordPaymentModal = function (tenantData) {
         payments.unshift(newPayment); // Add to beginning
         localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
+        // Sync to Firestore for tenant dashboard access
+        if (window.db) {
+            window.db.collection('managed_payments').doc(String(newPayment.id)).set({
+                ...newPayment,
+                tenantEmail: tenantData.email || ''
+            }).catch(err => console.error('Firestore sync error (record payment):', err));
+        }
+
         modal.close();
 
         // Show success notification

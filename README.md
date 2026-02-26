@@ -31,7 +31,7 @@ A modern, intuitive web application designed to streamline the management of boa
 
 With an intuitive user interface and powerful backend capabilities, Quarto serves two main stakeholders:
 - **Administrators** - Manage the property, tenants, finances, and operations
-- **Tenants** - Manage their accounts, payments, and support requests
+- **Tenants** - Manage their accounts, payments, create promissory notes, and support requests
 
 ---
 

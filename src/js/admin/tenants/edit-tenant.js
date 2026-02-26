@@ -25,11 +25,10 @@ window.openEditTenantModal = function (tenantData) {
                     </div>
                     <div class="modal-form-group">
                         <label>Room Number</label>
-                        <select name="room" required>
-                            <option value="101" ${tenantData.room === '101' ? 'selected' : ''}>101</option>
-                            <option value="102" ${tenantData.room === '102' ? 'selected' : ''}>102</option>
-                            <option value="103" ${tenantData.room === '103' ? 'selected' : ''}>103</option>
-                        </select>
+                        <div class="room-autocomplete-wrapper">
+                            <input type="text" name="room" id="editRoomInput" value="${tenantData.room || ''}" placeholder="Select or Type Room..." autocomplete="off" required>
+                            <div class="room-autocomplete-list" id="editRoomAutocompleteList"></div>
+                        </div>
                     </div>
                 </div>
 
@@ -86,10 +85,60 @@ window.openEditTenantModal = function (tenantData) {
     const durationInput = modalOverlay.querySelector('#editLeaseDuration');
     const rentInput = modalOverlay.querySelector('#editMonthlyRent');
     const phoneInput = modalOverlay.querySelector('input[name="phone"]'); // Get phone input
+    const roomInput = modalOverlay.querySelector('#editRoomInput');
+    const roomList = modalOverlay.querySelector('#editRoomAutocompleteList');
+
+    // Dynamic room list from created rooms (rooms module/localStorage)
+    const roomsFromStorage = window.rooms || JSON.parse(localStorage.getItem('quarto_rooms')) || [];
+    if (roomInput && roomList) {
+        const renderRoomList = (filterText = '') => {
+            roomList.innerHTML = '';
+            const filtered = roomsFromStorage.filter(r =>
+                String(r.number || '').toLowerCase().includes(String(filterText).toLowerCase())
+            );
+
+            if (filtered.length === 0) {
+                const noResult = document.createElement('div');
+                noResult.className = 'room-option';
+                noResult.style.color = '#9ca3af';
+                noResult.style.cursor = 'default';
+                noResult.textContent = 'No matching rooms';
+                roomList.appendChild(noResult);
+                return;
+            }
+
+            filtered.forEach(room => {
+                const option = document.createElement('div');
+                option.className = 'room-option';
+                option.innerHTML = `<span>Room ${room.number}</span> <span class="room-status">(${room.status || 'Unknown'})</span>`;
+                option.addEventListener('click', () => {
+                    roomInput.value = room.number; // Persist only room number
+                    roomList.classList.remove('visible');
+                });
+                roomList.appendChild(option);
+            });
+        };
+
+        roomInput.addEventListener('focus', () => {
+            renderRoomList(roomInput.value);
+            roomList.classList.add('visible');
+        });
+
+        roomInput.addEventListener('input', (e) => {
+            renderRoomList(e.target.value);
+            roomList.classList.add('visible');
+        });
+
+        modalOverlay.addEventListener('click', (e) => {
+            if (!roomInput.contains(e.target) && !roomList.contains(e.target)) {
+                roomList.classList.remove('visible');
+            }
+        });
+    }
 
     // Phone number input filtering
     if (phoneInput) {
-        phoneInput.addEventListener('keydown', function(e) {
+        phoneInput.addEventListener('keydown', function (e) {
             // Allow: backspace, delete, tab, escape, enter, arrow keys, home, end
             if (['Backspace', 'Delete', 'Tab', 'Escape', 'Enter', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) ||
                 // Allow Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+Z
@@ -103,7 +152,7 @@ window.openEditTenantModal = function (tenantData) {
                 e.preventDefault();
             }
         });
-        phoneInput.addEventListener('input', function(e) {
+        phoneInput.addEventListener('input', function (e) {
             this.value = this.value.replace(/[^0-9]/g, ''); // Allow only digits
         });
     }
@@ -172,8 +221,18 @@ function saveTenantChanges(updatedTenant) {
         tenants[index] = updatedTenant;
         localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
 
+        // Sync to Firestore for tenant dashboard access
+        if (window.db) {
+            window.db.collection('managed_tenants').doc(String(updatedTenant.id)).set(updatedTenant)
+                .catch(err => console.error('Firestore sync error (edit tenant):', err));
+        }
+
+        syncTenantStatusToPayments(updatedTenant);
+
         // Refresh Table
-        if (typeof window.renderTenantsTable === 'function') {
+        if (typeof window.reloadTenantsTable === 'function') {
+            window.reloadTenantsTable();
+        } else if (typeof window.renderTenantsTable === 'function') {
             window.tenants = tenants;
             window.renderTenantsTable();
         }
@@ -183,4 +242,71 @@ function saveTenantChanges(updatedTenant) {
             window.showNotification("Tenant updated successfully!", "success");
         }
     }
+}
+
+function syncTenantStatusToPayments(updatedTenant) {
+    const normalizedEmail = String(updatedTenant.email || '').trim().toLowerCase();
+    const normalizedName = String(updatedTenant.fullName || '').trim().toLowerCase();
+    const normalizedRoom = String(updatedTenant.room || '').trim().toLowerCase();
+
+    // LocalStorage sync
+    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
+    let touchedLocal = false;
+
+    const updatedPayments = payments.map(payment => {
+        const byTenantId = String(payment.tenantId ?? '') === String(updatedTenant.id);
+        const byEmail = normalizedEmail && String(payment.tenantEmail || '').trim().toLowerCase() === normalizedEmail;
+        const byNameRoom = normalizedName && normalizedRoom &&
+            String(payment.tenant || '').trim().toLowerCase() === normalizedName &&
+            String(payment.room || '').trim().toLowerCase() === normalizedRoom;
+
+        const isMatchingTenantPayment = byTenantId || byEmail || byNameRoom;
+        const isDownpayment = String(payment.type || '').trim().toLowerCase() === 'downpayment';
+        const isAutoSeeded = String(payment.notes || '').toLowerCase().includes('auto-created on tenant registration');
+
+        if (isMatchingTenantPayment && (isDownpayment || isAutoSeeded)) {
+            touchedLocal = true;
+            return {
+                ...payment,
+                status: updatedTenant.status,
+                paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : payment.paidOn
+            };
+        }
+
+        return payment;
+    });
+
+    if (touchedLocal) {
+        localStorage.setItem('quarto_payments', JSON.stringify(updatedPayments));
+    }
+
+    // Firestore sync
+    if (!window.db) return;
+    window.db.collection('managed_payments').get()
+        .then(snapshot => {
+            const updateTasks = [];
+            snapshot.docs.forEach(doc => {
+                const payment = doc.data() || {};
+                const byTenantId = String(payment.tenantId ?? '') === String(updatedTenant.id);
+                const byEmail = normalizedEmail && String(payment.tenantEmail || '').trim().toLowerCase() === normalizedEmail;
+                const byNameRoom = normalizedName && normalizedRoom &&
+                    String(payment.tenant || '').trim().toLowerCase() === normalizedName &&
+                    String(payment.room || '').trim().toLowerCase() === normalizedRoom;
+                const isMatchingTenantPayment = byTenantId || byEmail || byNameRoom;
+                const isDownpayment = String(payment.type || '').trim().toLowerCase() === 'downpayment';
+                const isAutoSeeded = String(payment.notes || '').toLowerCase().includes('auto-created on tenant registration');
+
+                if (isMatchingTenantPayment && (isDownpayment || isAutoSeeded)) {
+                    updateTasks.push(
+                        doc.ref.set({
+                            ...payment,
+                            status: updatedTenant.status,
+                            paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : payment.paidOn
+                        })
+                    );
+                }
+            });
+            return Promise.all(updateTasks);
+        })
+        .catch(err => console.error('Firestore sync error (status->payments):', err));
 }

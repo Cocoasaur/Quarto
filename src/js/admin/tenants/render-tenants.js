@@ -4,14 +4,36 @@
  */
 
 // 1. DATA INITIALIZATION
-window.tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+window.tenants = [];
+
+async function loadTenantsData() {
+    // Prefer Firestore as the source of truth.
+    if (window.db) {
+        try {
+            const snapshot = await window.db.collection('managed_tenants').get();
+            const firestoreTenants = snapshot.docs.map(doc => ({ ...doc.data(), _docId: doc.id }));
+
+            // Keep newest first for duplicate records.
+            firestoreTenants.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+            window.tenants = firestoreTenants;
+            localStorage.setItem('quarto_tenants', JSON.stringify(firestoreTenants));
+            return;
+        } catch (err) {
+            console.error('Failed to load tenants from Firestore. Falling back to localStorage.', err);
+            if (typeof window.showNotification === 'function') {
+                window.showNotification('Could not load tenants from Firestore. Showing local cache.', 'error');
+            }
+        }
+    }
+
+    window.tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+}
 
 // 2. TABLE RENDERING
 window.renderTenantsTable = function () {
     const tableBody = document.getElementById('tenantsTableBody');
     if (!tableBody) return;
 
-    window.tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
     tableBody.innerHTML = '';
 
     if (window.tenants.length === 0) {
@@ -45,6 +67,11 @@ window.renderTenantsTable = function () {
     });
 };
 
-document.addEventListener('DOMContentLoaded', () => {
+window.reloadTenantsTable = async function () {
+    await loadTenantsData();
     window.renderTenantsTable();
+};
+
+document.addEventListener('DOMContentLoaded', async () => {
+    await window.reloadTenantsTable();
 });

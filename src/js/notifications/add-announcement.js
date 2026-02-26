@@ -123,6 +123,12 @@ function handleSendAnnouncement(form, modal) {
     announcements.unshift(announcement);
     localStorage.setItem('quarto_announcements', JSON.stringify(announcements));
 
+    // Sync to Firestore for tenant dashboard access
+    if (window.db) {
+        window.db.collection('managed_announcements').doc(String(announcement.id)).set(announcement)
+            .catch(err => console.error('Firestore sync error (add announcement):', err));
+    }
+
     // Show confirmation and close
     if (window.showNotification) {
         window.showNotification('Announcement scheduled successfully!', 'success');

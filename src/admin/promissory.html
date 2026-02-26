@@ -52,11 +52,75 @@
 
         <div class="promissory-requests-container">
             <h2 class="container-title">Promissory Note Requests</h2>
-            <h3 class="container-template">Promissory note requests here</h3>
-            <!-- Need Backend Implementation -->
+            <h3 class="container-template" id="adminPromissoryEmpty">No promissory note requests found.</h3>
+            <div class="promissory-requests-list" id="adminPromissoryList"></div>
         </div>
     </main>
 
+    <div id="adminRequestDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="adminRequestModalTitle">
+        <div class="request-details-modal-content">
+            <div class="request-modal-header tenant-header">
+                <div>
+                    <h3 id="adminRequestModalTitle" class="tenant-heading">Promissory Request Details</h3>
+                    <p class="tenant-email" id="adminModalTenantEmail">N/A</p>
+                </div>
+                <div class="request-modal-header-actions">
+                    <span class="tenant-name" id="adminModalTenantName">Unknown Tenant</span>
+                    <button type="button" class="modal-x-btn" id="adminModalXBtn" aria-label="Close modal">&times;</button>
+                </div>
+            </div>
+
+            <div class="request-modal-body">
+                <div class="request-detail-row">
+                    <span class="detail-label">Status</span>
+                    <span class="request-status pending" id="adminModalStatus">Pending Review</span>
+                </div>
+
+                <div class="request-detail-grid">
+                    <div class="detail-box">
+                        <span class="detail-label">Room Number</span>
+                        <span class="detail-value" id="adminModalRoom">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Contact Number</span>
+                        <span class="detail-value" id="adminModalContact">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Amount Due</span>
+                        <span class="detail-value" id="adminModalAmount">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Reason</span>
+                        <span class="detail-value" id="adminModalReason">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Original Due Date</span>
+                        <span class="detail-value" id="adminModalOriginalDue">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Proposed Payment Date</span>
+                        <span class="detail-value" id="adminModalProposedDate">N/A</span>
+                    </div>
+                </div>
+
+                <div class="detail-box detail-box-full">
+                    <span class="detail-label">Detailed Explanation</span>
+                    <p class="detail-text" id="adminModalExplanation">N/A</p>
+                </div>
+
+                <p class="submitted-line" id="adminModalSubmittedOn">Submitted on N/A</p>
+            </div>
+
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="adminModalCloseBtn">Close</button>
+                <button type="button" class="btn btn-danger" id="adminModalRejectBtn">Reject</button>
+                <button type="button" class="btn btn-success" id="adminModalApproveBtn">Approve</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="../js/admin/promissory/promissory.js"></script>
 </body>
 
 </html>

@@ -22,8 +22,8 @@ function updateRoomFilterOptions() {
     const roomFilter = document.getElementById('filterRoom');
     if (!roomFilter) return;
 
-    // Get current tenants from localStorage
-    const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    // Get current tenants from in-memory state first (synced from Firestore in render-tenants.js)
+    const tenants = window.tenants || JSON.parse(localStorage.getItem('quarto_tenants')) || [];
 
     // Extract unique room numbers and sort them
     const uniqueRooms = [...new Set(tenants.map(t => t.room))].filter(room => room).sort();

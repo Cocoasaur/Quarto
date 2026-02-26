@@ -326,3 +326,264 @@
         /* Increase to prevent overlap */
     }
 }
+
+/* ============================================
+   RECENT PAYMENTS LIST
+   ============================================ */
+
+.payment-list {
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.payment-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 16px;
+    border-bottom: 1px solid #f0f0f0;
+    transition: background-color 0.15s ease;
+}
+
+.payment-item:last-child {
+    border-bottom: none;
+}
+
+.payment-item:hover {
+    background-color: #f9fafb;
+}
+
+.payment-item-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.payment-item-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.payment-item-icon.paid {
+    background: #d1fae5;
+}
+
+.payment-item-icon.active {
+    background: #d1fae5;
+}
+
+.payment-item-icon.pending {
+    background: #fef3c7;
+}
+
+.payment-item-icon.overdue {
+    background: #fee2e2;
+}
+
+.payment-item-details {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.payment-item-type {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-dark);
+}
+
+.payment-item-date {
+    font-size: 12px;
+    color: var(--text-gray);
+}
+
+.payment-item-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+}
+
+.payment-item-amount {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-dark);
+}
+
+.payment-item-status {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.payment-item-status.paid {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.payment-item-status.active {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.payment-item-status.pending {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.payment-item-status.overdue {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+/* ============================================
+   ANNOUNCEMENTS LIST
+   ============================================ */
+
+.announcement-list {
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.announcement-item {
+    padding: 14px 16px;
+    border-left: 3px solid #e5e7eb;
+    margin-bottom: 12px;
+    border-radius: 0 8px 8px 0;
+    background: #f9fafb;
+    transition: background-color 0.15s ease;
+}
+
+.announcement-item:hover {
+    background: #f3f4f6;
+}
+
+.announcement-item.high {
+    border-left-color: #ef4444;
+}
+
+.announcement-item.medium {
+    border-left-color: #f59e0b;
+}
+
+.announcement-item.low {
+    border-left-color: #10b981;
+}
+
+.announcement-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.announcement-type-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 10px;
+    border-radius: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.announcement-type-badge.payment {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.announcement-type-badge.lease {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.announcement-type-badge.maintenance {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.announcement-type-badge.general {
+    background: #e0e7ff;
+    color: #3730a3;
+}
+
+.announcement-date {
+    font-size: 12px;
+    color: var(--text-gray);
+}
+
+.announcement-subject {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin-bottom: 4px;
+}
+
+.announcement-message {
+    font-size: 13px;
+    color: var(--text-gray);
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* ============================================
+   EMPTY & LOADING STATES
+   ============================================ */
+
+.empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    color: var(--text-gray);
+    text-align: center;
+}
+
+.empty-icon {
+    font-size: 32px;
+    margin-bottom: 10px;
+    opacity: 0.6;
+}
+
+.empty-state p {
+    font-size: 14px;
+    color: var(--text-gray);
+}
+
+.loading-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    color: var(--text-gray);
+}
+
+.loading-spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid #e5e7eb;
+    border-top: 3px solid var(--primary-blue, #005a8d);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin-bottom: 10px;
+}
+
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}

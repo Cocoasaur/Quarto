@@ -15,7 +15,7 @@ window.showAddTenantModal = function () {
         <form id="addTenantForm" autocomplete="off">
             <div class="modal-form-section">
                 <div class="modal-form-group">
-                    <label>Full Name (Surname, First Name, MI)</label>
+                    <label>Full Name (First Name, MI, Surname)</label>
                     <input type="text" name="fullName" placeholder="Full Name" required>
                 </div>
                 <div class="modal-form-group">
@@ -41,8 +41,8 @@ window.showAddTenantModal = function () {
                         <input type="date" name="checkin" id="checkinDate" required>
                     </div>
                     <div class="modal-form-group">
-                        <label>Lease End</label>
-                        <input type="date" name="leaseEnd" id="leaseEndDate" required>
+                        <label>Lease End <span style="color:#64748b;font-size:12px;">(Optional)</span></label>
+                        <input type="date" name="leaseEnd" id="leaseEndDate">
                     </div>
                     <div class="modal-form-group">
                         <label>Lease Duration</label>
@@ -159,7 +159,7 @@ window.showAddTenantModal = function () {
 
     // Phone number input filtering
     if (phoneInput) {
-        phoneInput.addEventListener('keydown', function(e) {
+        phoneInput.addEventListener('keydown', function (e) {
             // Allow: backspace, delete, tab, escape, enter, arrow keys, home, end
             if (['Backspace', 'Delete', 'Tab', 'Escape', 'Enter', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) ||
                 // Allow Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+Z
@@ -173,16 +173,21 @@ window.showAddTenantModal = function () {
                 e.preventDefault();
             }
         });
-        phoneInput.addEventListener('input', function(e) {
+        phoneInput.addEventListener('input', function (e) {
             this.value = this.value.replace(/[^0-9]/g, ''); // Allow only digits
         });
     }
 
     function calculateDuration() {
+        if (!checkinInput.value || !leaseEndInput.value) {
+            durationInput.value = '';
+            return;
+        }
+
         const checkin = new Date(checkinInput.value);
         const leaseEnd = new Date(leaseEndInput.value);
 
-        if (checkinInput.value && leaseEndInput.value && leaseEnd > checkin) {
+        if (leaseEnd > checkin) {
             const diffTime = Math.abs(leaseEnd - checkin);
             const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
             durationInput.value = `${diffDays} Days`;
@@ -219,11 +224,28 @@ window.showAddTenantModal = function () {
             phoneInput.classList.remove('error-highlight');
         }
 
+        // Lease end is optional, but if provided it must be after check-in.
+        if (leaseEndInput.value && checkinInput.value) {
+            const checkinDate = new Date(checkinInput.value);
+            const leaseEndDate = new Date(leaseEndInput.value);
+            if (leaseEndDate <= checkinDate) {
+                if (window.showNotification) window.showNotification("Lease end must be after check-in date.", "error");
+                else alert("Lease end must be after check-in date.");
+                leaseEndInput.classList.add('error-highlight');
+                return;
+            } else {
+                leaseEndInput.classList.remove('error-highlight');
+            }
+        } else {
+            leaseEndInput.classList.remove('error-highlight');
+        }
+
         window.showGlobalConfirmation(
             'Confirmation',
             'You are about to add this tenant',
             () => {
                 const formData = new FormData(this);
+                const tenantStatus = formData.get('status');
                 const newTenant = {
                     id: Date.now(),
                     fullName: formData.get('fullName'),
@@ -233,14 +255,49 @@ window.showAddTenantModal = function () {
                     checkin: formData.get('checkin'),
                     leaseEnd: formData.get('leaseEnd'),
                     duration: formData.get('duration'),
-                    status: formData.get('status'),
+                    status: tenantStatus,
                     rent: formData.get('rent')
                 };
 
                 window.tenants.push(newTenant);
                 localStorage.setItem('quarto_tenants', JSON.stringify(window.tenants));
 
-                window.renderTenantsTable();
+                // Create an initial payment history entry for new tenants.
+                // "Active" means downpayment already settled, otherwise mark as "Pending".
+                const initialPaymentStatus = tenantStatus === 'Active' ? 'Active' : 'Pending';
+                const initialPayment = {
+                    id: newTenant.id + 1,
+                    tenantId: newTenant.id,
+                    tenant: newTenant.fullName,
+                    tenantEmail: newTenant.email || '',
+                    room: newTenant.room,
+                    type: 'Downpayment',
+                    method: 'N/A',
+                    amount: parseFloat(newTenant.rent || 0),
+                    dueDate: newTenant.checkin || new Date().toISOString().split('T')[0],
+                    paidOn: initialPaymentStatus === 'Active' ? (newTenant.checkin || new Date().toISOString().split('T')[0]) : '',
+                    status: initialPaymentStatus,
+                    notes: 'Auto-created on tenant registration.'
+                };
+
+                const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
+                payments.unshift(initialPayment);
+                localStorage.setItem('quarto_payments', JSON.stringify(payments));
+
+                // Sync to Firestore for tenant dashboard access
+                if (window.db) {
+                    window.db.collection('managed_tenants').doc(String(newTenant.id)).set(newTenant)
+                        .catch(err => console.error('Firestore sync error (add tenant):', err));
+
+                    window.db.collection('managed_payments').doc(String(initialPayment.id)).set(initialPayment)
+                        .catch(err => console.error('Firestore sync error (initial payment):', err));
+                }
+
+                if (typeof window.reloadTenantsTable === 'function') {
+                    window.reloadTenantsTable();
+                } else {
+                    window.renderTenantsTable();
+                }
                 modal.close();
                 if (window.showNotification) window.showNotification("Tenant added successfully!", "success");
             }

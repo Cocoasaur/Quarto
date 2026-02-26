@@ -21,15 +21,34 @@ function getChartData(dataType, period) {
     }
 }
 
+function parseDateValue(value) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function getPaymentDate(payment) {
+    // Prefer explicit payment date, then due date, then id-as-timestamp fallback.
+    return (
+        parseDateValue(payment?.paidOn) ||
+        parseDateValue(payment?.dueDate) ||
+        parseDateValue(payment?.createdAt) ||
+        parseDateValue(payment?.timestamp) ||
+        parseDateValue(payment?.id)
+    );
+}
+
 function getRevenueData(period, payments) {
     const now = new Date();
     let labels, data;
+    const paymentList = Array.isArray(payments) ? payments : [];
 
     if (period === 'year') {
         labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         data = Array(12).fill(0);
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate.getFullYear() === now.getFullYear()) {
                 const month = paymentDate.getMonth();
                 data[month] += parseFloat(p.amount || 0);
@@ -40,8 +59,9 @@ function getRevenueData(period, payments) {
         labels = weeksInMonth.map((_, i) => `W${i + 1}`);
         data = Array(weeksInMonth.length).fill(0);
         
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate.getFullYear() === now.getFullYear() && paymentDate.getMonth() === now.getMonth()) {
                 const weekIndex = Math.floor((paymentDate.getDate() - 1) / 7);
                 if(data[weekIndex] !== undefined) data[weekIndex] += parseFloat(p.amount || 0);
@@ -60,8 +80,9 @@ function getRevenueData(period, payments) {
         endOfWeek.setDate(startOfWeek.getDate() + 6);
         endOfWeek.setHours(23, 59, 59, 999);
         
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate >= startOfWeek && paymentDate <= endOfWeek) {
                 data[paymentDate.getDay()] += parseFloat(p.amount || 0);
             }
@@ -73,69 +94,54 @@ function getRevenueData(period, payments) {
 
 
 function getOccupancyData(period, tenants, totalRooms) {
-    const now = new Date();
-    let labels, data;
+    const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
+    const normalizeRoom = (value) => String(value || '').trim().toLowerCase();
+    const rooms = (window.dashboardData && Array.isArray(window.dashboardData.rooms)) ? window.dashboardData.rooms : [];
+    const tenantList = Array.isArray(tenants) ? tenants : [];
 
-    if (period === 'year') {
-        labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        data = Array(12).fill(0);
-        if (totalRooms > 0) {
-            for(let i=0; i < 12; i++){
-                if(i > now.getMonth() && now.getFullYear() === new Date().getFullYear()) continue; // Don't project future
-                const endOfMonth = new Date(now.getFullYear(), i + 1, 0);
-                let monthlyActiveTenants = 0;
-                tenants.forEach(t => {
-                    const checkin = new Date(t.checkin);
-                    const leaseEnd = t.leaseEnd ? new Date(t.leaseEnd) : null;
-                    if(t.status === 'Active' && checkin <= endOfMonth && (!leaseEnd || leaseEnd >= endOfMonth) ){
-                        monthlyActiveTenants++;
-                    }
-                });
-                data[i] = (monthlyActiveTenants / totalRooms) * 100;
-            }
-        }
-    } else if (period === 'month') {
-        const weeksInMonth = getWeeksInMonth(now.getFullYear(), now.getMonth());
-        labels = weeksInMonth.map((_, i) => `W${i + 1}`);
-        data = Array(weeksInMonth.length).fill(0);
-        if (totalRooms > 0) {
-            weeksInMonth.forEach((week, weekIndex) => {
-                let activeCount = 0;
-                tenants.forEach(t => {
-                    const checkin = new Date(t.checkin);
-                    const leaseEnd = t.leaseEnd ? new Date(t.leaseEnd) : null;
-                    if(t.status === 'Active' && checkin <= week.end && (!leaseEnd || leaseEnd >= week.start) ){
-                        activeCount++;
-                    }
-                });
-                data[weekIndex] = (activeCount / totalRooms) * 100;
-            });
-        }
-    } else { // week
-        labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-        data = Array(7).fill(0);
-        if (totalRooms > 0) {
-            for(let i=0; i<7; i++){
-                const day = new Date();
-                day.setDate(now.getDate() - now.getDay() + i);
-                day.setHours(23, 59, 59, 999);
-                
-                let occupiedCount = 0;
-                tenants.forEach(t => {
-                    const checkin = new Date(t.checkin);
-                    const leaseEnd = t.leaseEnd ? new Date(t.leaseEnd) : null;
-                    if(t.status === 'Active' && checkin <= day && (!leaseEnd || leaseEnd >= day)){
-                         occupiedCount++;
-                    }
-                });
-                data[i] = (occupiedCount / totalRooms) * 100;
-            }
-        }
+    let occupiedCount = 0;
+    let resolvedTotalRooms = totalRooms || rooms.length || 0;
+
+    if (rooms.length > 0) {
+        const assignedRoomSet = new Set(
+            tenantList
+                .filter(t => {
+                    const tenantStatus = normalizeStatus(t?.status);
+                    return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+                })
+                .map(t => normalizeRoom(t?.room))
+                .filter(Boolean)
+        );
+
+        occupiedCount = rooms.filter((room) => {
+            const roomKey = normalizeRoom(room?.number);
+            const byRoomStatus = normalizeStatus(room?.status) === 'occupied';
+            const byAssignedTenant = roomKey && assignedRoomSet.has(roomKey);
+            return byRoomStatus || byAssignedTenant;
+        }).length;
+        resolvedTotalRooms = rooms.length;
+    } else if (tenantList.length > 0) {
+        const uniqueAssignedRooms = new Set(
+            tenantList
+                .filter(t => {
+                    const tenantStatus = normalizeStatus(t?.status);
+                    return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+                })
+                .map(t => normalizeRoom(t?.room))
+                .filter(Boolean)
+        );
+        occupiedCount = uniqueAssignedRooms.size;
+        resolvedTotalRooms = Math.max(totalRooms || 0, occupiedCount);
     }
-    
-    const finalData = data.map(d => Math.min(d, 100));
-    const allZero = finalData.every(item => item === 0);
-    return { labels, data: finalData, allZero };
+
+    const currentOccupancyRate = resolvedTotalRooms > 0 ? (occupiedCount / resolvedTotalRooms) * 100 : 0;
+    let labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    if (period === 'month') labels = getWeeksInMonth(new Date().getFullYear(), new Date().getMonth()).map((_, i) => `W${i + 1}`);
+    if (period === 'year') labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const data = Array(labels.length).fill(Math.min(currentOccupancyRate, 100));
+    const allZero = data.every(item => item === 0);
+    return { labels, data, allZero };
 }
 
 function getPaymentCountData(period, payments) {
@@ -146,11 +152,14 @@ function getPaymentCountData(period, payments) {
     const now = new Date();
     let labels, data;
 
+    const paymentList = Array.isArray(payments) ? payments : [];
+
     if (period === 'year') {
         labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         data = Array(12).fill(0);
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate.getFullYear() === now.getFullYear()) {
                 data[paymentDate.getMonth()]++;
             }
@@ -159,8 +168,9 @@ function getPaymentCountData(period, payments) {
         const weeksInMonth = getWeeksInMonth(now.getFullYear(), now.getMonth());
         labels = weeksInMonth.map((_, i) => `W${i + 1}`);
         data = Array(weeksInMonth.length).fill(0);
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate.getFullYear() === now.getFullYear() && paymentDate.getMonth() === now.getMonth()) {
                 const weekIndex = Math.floor((paymentDate.getDate() - 1) / 7);
                 if(data[weekIndex] !== undefined) data[weekIndex]++;
@@ -178,8 +188,9 @@ function getPaymentCountData(period, payments) {
         endOfWeek.setDate(startOfWeek.getDate() + 6);
         endOfWeek.setHours(23, 59, 59, 999);
 
-        payments.forEach(p => {
-            const paymentDate = new Date(p.paidOn);
+        paymentList.forEach(p => {
+            const paymentDate = getPaymentDate(p);
+            if (!paymentDate) return;
             if (paymentDate >= startOfWeek && paymentDate <= endOfWeek) {
                 data[paymentDate.getDay()]++;
             }

@@ -41,8 +41,15 @@ window.renderRoomCards = function (searchTerm = '', filterStatus = 'all') {
 
 function countTenantsInRoom(roomNumber, tenants) {
     if (!roomNumber) return 0;
-    // Assuming tenant.room is the linking field
-    return tenants.filter(t => t.room === roomNumber && t.status === 'Active').length;
+    const normalizedRoom = String(roomNumber).trim().toLowerCase();
+    return tenants.filter(t => {
+        const tenantRoom = String(t.room || '').trim().toLowerCase();
+        const tenantStatus = String(t.status || '').trim().toLowerCase();
+        const isSameRoom = tenantRoom === normalizedRoom;
+        // Count any currently assigned tenant, not only "Active".
+        const isCurrentAssignment = tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+        return isSameRoom && isCurrentAssignment;
+    }).length;
 }
 
 function createRoomCardElement(room, tenantCount) {

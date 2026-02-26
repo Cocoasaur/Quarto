@@ -7,7 +7,7 @@
 // Override the skeleton function from add-tenants.js
 window.viewTenant = function (row) {
     const tenantId = row.getAttribute('data-id');
-    const storedTenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    const storedTenants = window.tenants || JSON.parse(localStorage.getItem('quarto_tenants')) || [];
     const tenantData = storedTenants.find(t => t.id == tenantId);
 
     if (tenantData) {

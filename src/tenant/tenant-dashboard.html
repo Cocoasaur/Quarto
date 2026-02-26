@@ -25,17 +25,17 @@
         <div class="stats-grid">
             <div class="stat-card" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: white;">
                 <div class="stat-title">Rooms Number</div>
-                <div class="stat-value">---</div> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="tenantRoomNumber">...</div>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #059669 0%, #047857 100%); color: white;">
                 <div class="stat-title">Payment Status</div>
-                <div class="stat-value">Paid</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Last Payment: mm/dd/yyyy</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="tenantPaymentStatus">...</div>
+                <span class="stat-badge" id="tenantLastPayment">Last Payment: ---</span>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white;">
                 <div class="stat-title">Next Due</div>
-                <div class="stat-value">mm/dd/yyyy</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Last Payment: mm/dd/yyyy</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="tenantNextDue">...</div>
+                <span class="stat-badge" id="tenantNextDueLastPayment">Last Payment: ---</span>
             </div>
         </div>
 
@@ -44,7 +44,7 @@
                 <div class="update-card">
                     <h3>Recent Payments</h3>
                     <div id="recentPayments" class="payment-list">
-                        <!-- Populated by JS -->
+                        <!-- Populated by tenant-dashboard.js -->
                     </div>
                 </div>
             </div>
@@ -53,7 +53,7 @@
                 <div class="update-card">
                     <h3>Announcements</h3>
                     <div id="announcements" class="announcement-list">
-                        <!-- Populated by JS -->
+                        <!-- Populated by tenant-dashboard.js -->
                     </div>
                 </div>
             </div>
@@ -66,6 +66,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
     <script src="../js/firebase-config.js"></script>
+    <script src="../js/tenant/tenant-dashboard/tenant-dashboard.js"></script>
 </body>
 
 </html>
