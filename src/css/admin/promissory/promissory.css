@@ -286,6 +286,20 @@
     color: #0f4c81;
 }
 
+.btn-admin-delete {
+    border: 1px solid #fecaca;
+    background: #fff;
+    color: #dc2626;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-admin-delete:hover {
+    background: #fef2f2;
+}
+
 .request-details-modal {
     position: fixed;
     inset: 0;
@@ -434,6 +448,17 @@
     background: #16a34a;
     border-color: #16a34a;
     color: #fff;
+}
+
+.admin-confirm-content {
+    max-width: 520px;
+}
+
+.confirm-message {
+    margin: 0;
+    color: #334155;
+    font-size: 15px;
+    line-height: 1.6;
 }
 
 body.modal-open {

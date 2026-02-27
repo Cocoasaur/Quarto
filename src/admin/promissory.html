@@ -116,6 +116,24 @@
                 <button type="button" class="btn btn-secondary" id="adminModalCloseBtn">Close</button>
                 <button type="button" class="btn btn-danger" id="adminModalRejectBtn">Reject</button>
                 <button type="button" class="btn btn-success" id="adminModalApproveBtn">Approve</button>
+                <button type="button" class="btn btn-danger" id="adminModalDeleteBtn">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="adminActionConfirmModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="adminConfirmTitle">
+        <div class="request-details-modal-content admin-confirm-content">
+            <div class="request-modal-header">
+                <h3 id="adminConfirmTitle">Confirm Action</h3>
+                <button type="button" class="modal-x-btn" id="adminConfirmXBtn" aria-label="Close modal">&times;</button>
+            </div>
+            <div class="request-modal-body">
+                <p class="confirm-message" id="adminConfirmMessage">Please confirm this action.</p>
+            </div>
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="adminConfirmCancelBtn">Cancel</button>
+                <button type="button" class="btn btn-danger" id="adminConfirmSubmitBtn">Confirm</button>
             </div>
         </div>
     </div>

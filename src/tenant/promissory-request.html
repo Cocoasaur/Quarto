@@ -103,7 +103,7 @@
                     <div class="form-actions">
                         <button type="button" class="btn btn-secondary" onclick="resetForm()">Clear
                             Form</button>
-                        <button type="submit" class="btn btn-primary">Submit Request</button>
+                        <button type="submit" class="btn btn-primary" id="submitRequestBtn">Submit Request</button>
                     </div>
                 </form>
             </div>
@@ -170,6 +170,32 @@
 
             <div class="request-modal-footer">
                 <button type="button" class="btn btn-secondary" id="tenantModalCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="submitConfirmModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="submitConfirmTitle">
+        <div class="request-details-modal-content submit-confirm-content">
+            <div class="request-modal-header">
+                <h3 id="submitConfirmTitle">Confirm Submission</h3>
+                <button type="button" class="modal-x-btn" id="submitConfirmXBtn" aria-label="Close modal">&times;</button>
+            </div>
+
+            <div class="request-modal-body">
+                <p class="confirm-message" id="submitConfirmMessage">
+                    You are about to submit this promissory request. Please confirm before proceeding.
+                </p>
+                <div class="confirm-summary">
+                    <p><strong>Amount Due:</strong> <span id="confirmAmount">N/A</span></p>
+                    <p><strong>Proposed Payment Date:</strong> <span id="confirmProposedDate">N/A</span></p>
+                    <p><strong>Room Number:</strong> <span id="confirmRoom">N/A</span></p>
+                </div>
+            </div>
+
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="submitConfirmCancelBtn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="submitConfirmSubmitBtn">Confirm Submit</button>
             </div>
         </div>
     </div>

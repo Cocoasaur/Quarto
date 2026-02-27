@@ -242,6 +242,7 @@ function resetForm() {
     if (form) {
         form.reset();
     }
+    initAutoFillRoomNumber();
 }
 
 function updateRequestCount() {
@@ -331,15 +332,28 @@ function closeDetailsModal() {
 
 function openSubmitConfirmModal(requestData) {
     const modal = document.getElementById('submitConfirmModal');
-    if (!modal) return;
+    if (!modal) {
+        // Safety fallback: don't block submission if modal markup is missing.
+        pendingRequestData = requestData;
+        finalizePromissorySubmission();
+        return;
+    }
 
     pendingRequestData = requestData;
     isSubmitConfirmOpen = true;
 
+    const titleEl = document.getElementById('submitConfirmTitle');
+    const messageEl = document.getElementById('submitConfirmMessage');
+    const submitBtn = document.getElementById('submitConfirmSubmitBtn');
     const amountEl = document.getElementById('confirmAmount');
     const proposedEl = document.getElementById('confirmProposedDate');
     const roomEl = document.getElementById('confirmRoom');
 
+    if (titleEl) titleEl.textContent = 'Confirm Submission';
+    if (messageEl) {
+        messageEl.textContent = 'You are about to submit this promissory request. Please confirm before proceeding.';
+    }
+    if (submitBtn) submitBtn.textContent = 'Confirm Submit';
     if (amountEl) amountEl.textContent = requestData.dueAmount || 'N/A';
     if (proposedEl) proposedEl.textContent = formatDate(requestData.proposedDate);
     if (roomEl) roomEl.textContent = requestData.roomNumber || 'N/A';
@@ -369,9 +383,7 @@ function finalizePromissorySubmission() {
     updateRequestCount();
     renderRequests();
 
-    alert('Promissory note request submitted successfully! Your request is now pending review.');
     resetForm();
-
     closeSubmitConfirmModal();
 
     const myRequestsBtn = document.getElementById('myRequestsTabBtn');
@@ -433,7 +445,8 @@ function handleSubmit(e) {
         explanation,
         contactNumber,
         status: 'pending',
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
     };
 
     openSubmitConfirmModal(requestData);

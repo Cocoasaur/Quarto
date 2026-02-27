@@ -367,6 +367,13 @@
     gap: 10px;
 }
 
+.request-actions-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
 .request-status {
     padding: 6px 12px;
     border-radius: 4px;
@@ -408,6 +415,26 @@
     border-color: #0284c7;
     color: #0284c7;
     box-shadow: 0 4px 10px rgba(2, 132, 199, 0.12);
+}
+
+.btn-card-action {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-card-action.btn-edit {
+    color: #0369a1;
+    border-color: #bae6fd;
+}
+
+.btn-card-action.btn-delete {
+    color: #b91c1c;
+    border-color: #fecaca;
 }
 
 .request-details-modal {
@@ -750,6 +777,10 @@ body.modal-open {
         align-items: center;
     }
 
+    .request-actions-row {
+        justify-content: flex-start;
+    }
+
     .request-title {
         font-size: 15px;
     }
@@ -882,6 +913,10 @@ body.modal-open {
     .request-card-side {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .request-actions-row {
+        width: 100%;
     }
 
     .request-title {
