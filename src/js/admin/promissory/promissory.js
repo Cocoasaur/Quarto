@@ -1,434 +1,492 @@
 /**
- * Admin Promissory Requests module.
+ * Admin Promissory Requests (Firestore)
+ *
+ * Requires:
+ *  - firebase compat scripts loaded
+ *  - ../js/firebase-config.js sets:
+ *      window.auth = firebase.auth();
+ *      window.db   = firebase.firestore();
+ *
+ * Collections:
+ *  - promissory_request
+ *  - tenants (doc id = tenant uid)
  */
-
-const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
 
 let allRequests = [];
 let filteredRequests = [];
 let activeRequestId = null;
 let pendingActionConfirm = null;
+let unsubscribePromissory = null;
 
-function formatDate(dateString) {
-    if (!dateString) return 'N/A';
-    const date = new Date(dateString);
-    if (Number.isNaN(date.getTime())) return 'N/A';
-    return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-    });
+/* --------------------------
+   Helpers
+-------------------------- */
+
+function formatDateFromAny(value) {
+  if (!value) return "N/A";
+
+  // Firestore Timestamp
+  if (value && typeof value.toDate === "function") {
+    return value.toDate().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  // ISO string / date string
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "N/A";
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
 function formatStatusLabel(status) {
-    const labels = {
-        pending: 'Pending Review',
-        approved: 'Approved',
-        rejected: 'Rejected'
-    };
-    return labels[status] || 'Pending Review';
+  const labels = { pending: "Pending Review", approved: "Approved", rejected: "Rejected" };
+  return labels[status] || "Pending Review";
 }
 
 function parseAmount(amountRaw) {
-    if (!amountRaw) return 0;
-    const normalized = String(amountRaw).replace(/[^\d.-]/g, '');
-    const amount = Number(normalized);
-    return Number.isFinite(amount) ? amount : 0;
+  if (amountRaw === null || amountRaw === undefined) return 0;
+  if (typeof amountRaw === "number") return Number.isFinite(amountRaw) ? amountRaw : 0;
+  const normalized = String(amountRaw).replace(/[^\d.-]/g, "");
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : 0;
 }
 
 function formatCurrency(amount) {
-    return `₱${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  const n = Number.isFinite(amount) ? amount : 0;
+  return `₱${n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
-function getStoredRequests() {
+function safeText(v, fallback = "N/A") {
+  const s = String(v ?? "").trim();
+  return s ? s : fallback;
+}
+
+function formatReasonCategory(reasonRaw) {
+  const reason = String(reasonRaw || "").trim().toLowerCase();
+  const labels = {
+    financial: "Financial Difficulty",
+    medical: "Medical Emergency",
+    family: "Family Emergency",
+    employment: "Employment Issue",
+    other: "Other"
+  };
+
+  if (labels[reason]) return labels[reason];
+  return safeText(reasonRaw, "N/A");
+}
+
+function formatTermsAcknowledgement(termsCondition) {
+  if (termsCondition === true) return "Agreed";
+  if (termsCondition === false) return "Not Agreed";
+  return "N/A";
+}
+
+/* --------------------------
+   Firestore: fetch tenants for display
+-------------------------- */
+
+async function attachTenantInfoToRequests(requests) {
+  // collect unique tenantIDs
+  const ids = [...new Set(requests.map(r => r.tenantID).filter(Boolean))];
+  if (ids.length === 0) return requests;
+
+  const tenantMap = new Map();
+
+  // fetch in parallel (simple approach)
+  await Promise.all(ids.map(async (uid) => {
     try {
-        const requests = JSON.parse(localStorage.getItem(PROMISSORY_STORAGE_KEY)) || [];
-        return Array.isArray(requests) ? requests : [];
-    } catch (error) {
-        console.error('Failed to parse promissory requests from storage.', error);
-        return [];
+      const snap = await window.db.collection("tenants").doc(uid).get();
+      if (snap.exists) {
+        tenantMap.set(uid, snap.data());
+      }
+    } catch (e) {
+      console.warn("Tenant fetch failed for uid:", uid, e);
     }
+  }));
+
+  return requests.map(r => {
+    const t = tenantMap.get(r.tenantID) || {};
+    // adapt to your tenant field names
+    const fullName =
+      t.fullName ||
+      [t.firstName, t.lastName].filter(Boolean).join(" ") ||
+      t.name ||
+      "";
+
+    return {
+      ...r,
+      tenantName: fullName || r.tenantName || "Unknown Tenant",
+      tenantEmail: t.email || r.tenantEmail || "N/A",
+    };
+  });
 }
 
-function saveRequests(requests) {
-    localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(requests));
-}
-
-function loadRequests() {
-    const normalizedRequests = getStoredRequests().map((request, index) => ({
-        ...request,
-        id: request.id || `PR-LEGACY-${request.timestamp || 'old'}-${index}`,
-        status: request.status || 'pending'
-    }));
-
-    allRequests = normalizedRequests
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-    saveRequests(allRequests);
-}
+/* --------------------------
+   UI: stats, rendering, filtering
+-------------------------- */
 
 function updateStats() {
-    const pending = allRequests.filter(request => request.status === 'pending').length;
-    const approved = allRequests.filter(request => request.status === 'approved').length;
-    const rejected = allRequests.filter(request => request.status === 'rejected').length;
+  const pending = allRequests.filter(r => r.status === "pending").length;
+  const approved = allRequests.filter(r => r.status === "approved").length;
+  const rejected = allRequests.filter(r => r.status === "rejected").length;
 
-    const totalAmount = allRequests.reduce((sum, request) => {
-        if (request.status !== 'approved') return sum;
-        return sum + parseAmount(request.dueAmount);
-    }, 0);
+  const totalAmount = allRequests.reduce((sum, r) => {
+    if (r.status !== "approved") return sum;
+    return sum + parseAmount(r.dueAmount);
+  }, 0);
 
-    const pendingEl = document.getElementById('pendingCount');
-    const approvedEl = document.getElementById('approvedCount');
-    const rejectedEl = document.getElementById('rejectedCount');
-    const totalAmountEl = document.getElementById('totalAmount');
-
-    if (pendingEl) pendingEl.textContent = pending;
-    if (approvedEl) approvedEl.textContent = approved;
-    if (rejectedEl) rejectedEl.textContent = rejected;
-    if (totalAmountEl) totalAmountEl.textContent = formatCurrency(totalAmount);
+  document.getElementById("pendingCount").textContent = String(pending);
+  document.getElementById("approvedCount").textContent = String(approved);
+  document.getElementById("rejectedCount").textContent = String(rejected);
+  document.getElementById("totalAmount").textContent = formatCurrency(totalAmount);
 }
 
 function createRequestCard(request) {
-    return `
-        <article class="admin-request-card" data-request-id="${request.id}">
-            <div class="tenant-pill">${(request.tenantName || 'T').charAt(0).toUpperCase()}</div>
+  return `
+    <article class="admin-request-card" data-request-id="${request.id}">
+      <div class="tenant-pill">${safeText(request.tenantName, "T").charAt(0).toUpperCase()}</div>
 
-            <div class="admin-request-main">
-                <h3 class="tenant-name">${request.tenantName || 'Unknown Tenant'}</h3>
-                <p class="tenant-email">${request.tenantEmail || 'N/A'}</p>
-            </div>
+      <div class="admin-request-main">
+        <h3 class="tenant-name">${safeText(request.tenantName, "Unknown Tenant")}</h3>
+        <p class="tenant-email">${safeText(request.tenantEmail, "N/A")}</p>
+      </div>
 
-            <div class="admin-request-meta">
-                <p><span>Room:</span> ${request.roomNumber || 'N/A'}</p>
-                <p><span>Submitted:</span> ${formatDate(request.timestamp)}</p>
-            </div>
+      <div class="admin-request-meta">
+        <p><span>Room:</span> ${safeText(request.roomNumber, "N/A")}</p>
+        <p><span>Submitted:</span> ${formatDateFromAny(request.createdAt || request.timestamp)}</p>
+      </div>
 
-            <div class="admin-request-status-wrap">
-                <span class="request-status ${request.status}">${formatStatusLabel(request.status)}</span>
-            </div>
+      <div class="admin-request-status-wrap">
+        <span class="request-status ${request.status}">${formatStatusLabel(request.status)}</span>
+      </div>
 
-            <div class="admin-request-actions">
-                <button type="button" class="btn-view-details" data-action="view-details" data-request-id="${request.id}">View Full Details</button>
-                <button type="button" class="btn-admin-delete" data-action="delete-request" data-request-id="${request.id}">Delete</button>
-            </div>
-        </article>
-    `;
+      <div class="admin-request-actions">
+        <button type="button" class="btn-view-details" data-action="view-details" data-request-id="${request.id}">
+          View Full Details
+        </button>
+        <button type="button" class="btn-admin-delete" data-action="delete-request" data-request-id="${request.id}">
+          Delete
+        </button>
+      </div>
+    </article>
+  `;
 }
 
 function renderRequests() {
-    const list = document.getElementById('adminPromissoryList');
-    const empty = document.getElementById('adminPromissoryEmpty');
-    const container = document.querySelector('.promissory-requests-container');
+  const list = document.getElementById("adminPromissoryList");
+  const empty = document.getElementById("adminPromissoryEmpty");
+  const container = document.querySelector(".promissory-requests-container");
+  if (!list || !empty || !container) return;
 
-    if (!list || !empty || !container) return;
+  if (filteredRequests.length === 0) {
+    list.innerHTML = "";
+    empty.style.display = "block";
+    container.classList.remove("has-content");
+    return;
+  }
 
-    if (filteredRequests.length === 0) {
-        list.innerHTML = '';
-        empty.style.display = 'block';
-        container.classList.remove('has-content');
-        return;
-    }
-
-    list.innerHTML = filteredRequests.map(createRequestCard).join('');
-    empty.style.display = 'none';
-    container.classList.add('has-content');
+  list.innerHTML = filteredRequests.map(createRequestCard).join("");
+  empty.style.display = "none";
+  container.classList.add("has-content");
 }
 
 function applyFilters() {
-    const query = (document.getElementById('searchRequests')?.value || '').trim().toLowerCase();
-    const statusFilter = document.getElementById('filterStatus')?.value || 'all';
+  const q = (document.getElementById("searchRequests")?.value || "").trim().toLowerCase();
+  const statusFilter = document.getElementById("filterStatus")?.value || "all";
 
-    filteredRequests = allRequests.filter((request) => {
-        const matchesStatus = statusFilter === 'all' || request.status === statusFilter;
+  filteredRequests = allRequests.filter((r) => {
+    const matchesStatus = statusFilter === "all" || r.status === statusFilter;
+    if (!matchesStatus) return false;
 
-        if (!matchesStatus) return false;
+    if (!q) return true;
 
-        if (!query) return true;
+    const haystack = [
+      r.tenantName,
+      r.tenantEmail,
+      r.roomNumber,
+      r.reasonCategory,
+      r.status
+    ].join(" ").toLowerCase();
 
-        const haystack = [
-            request.tenantName,
-            request.tenantEmail,
-            request.roomNumber
-        ].join(' ').toLowerCase();
+    return haystack.includes(q);
+  });
 
-        return haystack.includes(query);
-    });
-
-    renderRequests();
+  renderRequests();
 }
 
-function getRequestById(requestId) {
-    return allRequests.find(request => request.id === requestId);
+function getRequestById(id) {
+  return allRequests.find(r => r.id === id);
 }
+
+/* --------------------------
+   Modal open/close
+-------------------------- */
 
 function openDetailsModal(requestId) {
-    const request = getRequestById(requestId);
-    const modal = document.getElementById('adminRequestDetailsModal');
-    if (!request || !modal) return;
+  const request = getRequestById(requestId);
+  const modal = document.getElementById("adminRequestDetailsModal");
+  if (!request || !modal) return;
 
-    activeRequestId = requestId;
+  activeRequestId = requestId;
 
-    document.getElementById('adminModalTenantName').textContent = request.tenantName || 'Unknown Tenant';
-    document.getElementById('adminModalTenantEmail').textContent = request.tenantEmail || 'N/A';
+  document.getElementById("adminModalTenantName").textContent = safeText(request.tenantName, "Unknown Tenant");
+  document.getElementById("adminModalTenantEmail").textContent = safeText(request.tenantEmail, "N/A");
 
-    const statusEl = document.getElementById('adminModalStatus');
-    statusEl.textContent = formatStatusLabel(request.status);
-    statusEl.className = `request-status ${request.status}`;
+  const statusEl = document.getElementById("adminModalStatus");
+  statusEl.textContent = formatStatusLabel(request.status);
+  statusEl.className = `request-status ${request.status}`;
 
-    document.getElementById('adminModalRoom').textContent = request.roomNumber || 'N/A';
-    document.getElementById('adminModalContact').textContent = request.contactNumber || 'N/A';
-    document.getElementById('adminModalAmount').textContent = request.dueAmount || 'N/A';
-    document.getElementById('adminModalReason').textContent = request.reasonCategoryLabel || request.reasonCategory || 'N/A';
-    document.getElementById('adminModalOriginalDue').textContent = formatDate(request.originalDueDate);
-    document.getElementById('adminModalProposedDate').textContent = formatDate(request.proposedDate);
-    document.getElementById('adminModalExplanation').textContent = request.explanation || 'N/A';
-    document.getElementById('adminModalSubmittedOn').textContent = `Submitted on ${formatDate(request.timestamp)}`;
+  document.getElementById("adminModalRoom").textContent = safeText(request.roomNumber, "N/A");
+  document.getElementById("adminModalContact").textContent = safeText(request.contactNumber, "N/A");
+  document.getElementById("adminModalAmount").textContent = request.dueAmount ?? "N/A";
+  document.getElementById("adminModalReason").textContent =
+    formatReasonCategory(request.reasonCategoryLabel || request.reasonCategory);
+  document.getElementById("adminModalTermsCondition").textContent =
+    formatTermsAcknowledgement(request.termsCondition);
 
-    const rejectBtn = document.getElementById('adminModalRejectBtn');
-    const approveBtn = document.getElementById('adminModalApproveBtn');
+  document.getElementById("adminModalOriginalDue").textContent = formatDateFromAny(request.originalDueDate);
+  document.getElementById("adminModalProposedDate").textContent = formatDateFromAny(request.proposedDate);
 
-    if (request.status === 'approved') {
-        approveBtn.disabled = true;
-        rejectBtn.disabled = false;
-    } else if (request.status === 'rejected') {
-        rejectBtn.disabled = true;
-        approveBtn.disabled = false;
-    } else {
-        rejectBtn.disabled = false;
-        approveBtn.disabled = false;
-    }
+  // You used both spellings earlier; support both:
+  const explanation =
+    request.detailedExplanation ||
+    request.detailedExplaination ||
+    request.explanation ||
+    "N/A";
 
-    modal.classList.add('active');
-    document.body.classList.add('modal-open');
+  document.getElementById("adminModalExplanation").textContent = safeText(explanation, "N/A");
+
+  const submittedOn = request.createdAt || request.timestamp || "";
+  document.getElementById("adminModalSubmittedOn").textContent =
+    `Submitted on ${formatDateFromAny(submittedOn)}`;
+
+  // disable buttons based on status
+  const rejectBtn = document.getElementById("adminModalRejectBtn");
+  const approveBtn = document.getElementById("adminModalApproveBtn");
+
+  if (request.status === "approved") {
+    approveBtn.disabled = true;
+    rejectBtn.disabled = false;
+  } else if (request.status === "rejected") {
+    rejectBtn.disabled = true;
+    approveBtn.disabled = false;
+  } else {
+    rejectBtn.disabled = false;
+    approveBtn.disabled = false;
+  }
+
+  modal.classList.add("active");
+  document.body.classList.add("modal-open");
 }
 
 function closeDetailsModal() {
-    const modal = document.getElementById('adminRequestDetailsModal');
-    if (!modal) return;
+  const modal = document.getElementById("adminRequestDetailsModal");
+  if (!modal) return;
 
-    activeRequestId = null;
-    modal.classList.remove('active');
-    document.body.classList.remove('modal-open');
+  activeRequestId = null;
+  modal.classList.remove("active");
+  document.body.classList.remove("modal-open");
 }
 
-function updateRequestStatus(nextStatus) {
-    if (!activeRequestId) return;
+/* --------------------------
+   Firestore writes: approve/reject/delete
+-------------------------- */
 
-    const requestIndex = allRequests.findIndex(request => request.id === activeRequestId);
-    if (requestIndex < 0) return;
-
-    allRequests[requestIndex] = {
-        ...allRequests[requestIndex],
-        status: nextStatus,
-        reviewedAt: new Date().toISOString()
-    };
-
-    saveRequests(allRequests);
-    updateStats();
-    applyFilters();
-    openDetailsModal(activeRequestId);
+async function updateRequestStatusFirestore(requestId, nextStatus) {
+  await window.db.collection("promissory_request").doc(requestId).update({
+    status: nextStatus,
+    reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
+  });
 }
 
-function deleteRequest(requestId) {
-    const requestIndex = allRequests.findIndex(request => request.id === requestId);
-    if (requestIndex < 0) return;
-
-    allRequests.splice(requestIndex, 1);
-    saveRequests(allRequests);
-    updateStats();
-    applyFilters();
-
-    if (activeRequestId === requestId) {
-        closeDetailsModal();
-    }
+async function deleteRequestFirestore(requestId) {
+  await window.db.collection("promissory_request").doc(requestId).delete();
 }
 
 function openActionConfirmModal({ title, message, confirmText, onConfirm }) {
-    const modal = document.getElementById('adminActionConfirmModal');
-    if (!modal) {
-        // Safe fallback for environments with stale HTML.
-        onConfirm();
-        return;
-    }
+  const modal = document.getElementById("adminActionConfirmModal");
+  if (!modal) {
+    onConfirm();
+    return;
+  }
 
-    pendingActionConfirm = onConfirm;
+  pendingActionConfirm = onConfirm;
 
-    const titleEl = document.getElementById('adminConfirmTitle');
-    const messageEl = document.getElementById('adminConfirmMessage');
-    const confirmBtn = document.getElementById('adminConfirmSubmitBtn');
+  document.getElementById("adminConfirmTitle").textContent = title;
+  document.getElementById("adminConfirmMessage").textContent = message;
+  document.getElementById("adminConfirmSubmitBtn").textContent = confirmText;
 
-    if (titleEl) titleEl.textContent = title;
-    if (messageEl) messageEl.textContent = message;
-    if (confirmBtn) confirmBtn.textContent = confirmText;
-
-    modal.classList.add('active');
-    document.body.classList.add('modal-open');
+  modal.classList.add("active");
+  document.body.classList.add("modal-open");
 }
 
 function closeActionConfirmModal() {
-    const modal = document.getElementById('adminActionConfirmModal');
-    if (!modal) return;
+  const modal = document.getElementById("adminActionConfirmModal");
+  if (!modal) return;
 
-    pendingActionConfirm = null;
-    modal.classList.remove('active');
-    document.body.classList.remove('modal-open');
+  pendingActionConfirm = null;
+  modal.classList.remove("active");
+  document.body.classList.remove("modal-open");
 }
 
-function finalizeActionConfirm() {
-    if (typeof pendingActionConfirm === 'function') {
-        pendingActionConfirm();
+async function finalizeActionConfirm() {
+  try {
+    if (typeof pendingActionConfirm === "function") {
+      await pendingActionConfirm();
     }
+  } catch (e) {
+    console.error("Action failed:", e);
+    alert("Action failed. Check console + Firestore rules.");
+  } finally {
     closeActionConfirmModal();
+  }
 }
 
-function refreshRequestsFromStorage() {
-    const previousActiveRequestId = activeRequestId;
-    loadRequests();
+/* --------------------------
+   Listener
+-------------------------- */
+
+function startPromissoryListener() {
+  if (typeof unsubscribePromissory === "function") unsubscribePromissory();
+
+  // order by createdAt if present; fallback if some docs missing createdAt:
+  const ref = window.db.collection("promissory_request").orderBy("createdAt", "desc");
+
+  unsubscribePromissory = ref.onSnapshot(async (snap) => {
+    const base = snap.docs.map(d => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        ...data,
+        status: (data.status || "pending").toLowerCase(),
+      };
+    });
+
+    // attach tenant names/emails
+    const withTenants = await attachTenantInfoToRequests(base);
+
+    allRequests = withTenants;
     updateStats();
     applyFilters();
-
-    if (!previousActiveRequestId) return;
-
-    const stillExists = getRequestById(previousActiveRequestId);
-    if (stillExists) {
-        openDetailsModal(previousActiveRequestId);
-    } else {
-        closeDetailsModal();
-    }
+  }, (err) => {
+    console.error("onSnapshot error:", err);
+    alert("Failed to load promissory requests. Check console + Firestore rules.");
+  });
 }
+
+/* --------------------------
+   Events
+-------------------------- */
 
 function bindEvents() {
-    const list = document.getElementById('adminPromissoryList');
-    if (list) {
-        list.addEventListener('click', (event) => {
-            const button = event.target.closest('[data-action="view-details"]');
-            if (button) {
-                openDetailsModal(button.dataset.requestId);
-                return;
-            }
+  const list = document.getElementById("adminPromissoryList");
+  if (list) {
+    list.addEventListener("click", (event) => {
+      const viewBtn = event.target.closest('[data-action="view-details"]');
+      if (viewBtn) {
+        openDetailsModal(viewBtn.dataset.requestId);
+        return;
+      }
 
-            const deleteButton = event.target.closest('[data-action="delete-request"]');
-            if (deleteButton) {
-                const requestId = deleteButton.dataset.requestId;
-                openActionConfirmModal({
-                    title: 'Delete Request',
-                    message: 'This will permanently remove the promissory request record. Continue?',
-                    confirmText: 'Delete Request',
-                    onConfirm: () => deleteRequest(requestId)
-                });
-            }
+      const deleteBtn = event.target.closest('[data-action="delete-request"]');
+      if (deleteBtn) {
+        const requestId = deleteBtn.dataset.requestId;
+        openActionConfirmModal({
+          title: "Delete Request",
+          message: "This will permanently remove the promissory request record. Continue?",
+          confirmText: "Delete Request",
+          onConfirm: async () => {
+            await deleteRequestFirestore(requestId);
+            if (activeRequestId === requestId) closeDetailsModal();
+          }
         });
-    }
-
-    const searchInput = document.getElementById('searchRequests');
-    const statusSelect = document.getElementById('filterStatus');
-
-    if (searchInput) searchInput.addEventListener('input', applyFilters);
-    if (statusSelect) statusSelect.addEventListener('change', applyFilters);
-
-    const closeBtn = document.getElementById('adminModalCloseBtn');
-    const xBtn = document.getElementById('adminModalXBtn');
-    const rejectBtn = document.getElementById('adminModalRejectBtn');
-    const approveBtn = document.getElementById('adminModalApproveBtn');
-    const deleteBtn = document.getElementById('adminModalDeleteBtn');
-    const overlay = document.getElementById('adminRequestDetailsModal');
-    const confirmOverlay = document.getElementById('adminActionConfirmModal');
-    const confirmCancelBtn = document.getElementById('adminConfirmCancelBtn');
-    const confirmSubmitBtn = document.getElementById('adminConfirmSubmitBtn');
-    const confirmXBtn = document.getElementById('adminConfirmXBtn');
-
-    if (closeBtn) closeBtn.addEventListener('click', closeDetailsModal);
-    if (xBtn) xBtn.addEventListener('click', closeDetailsModal);
-    if (rejectBtn) {
-        rejectBtn.addEventListener('click', () => {
-            const requestId = activeRequestId;
-            if (!requestId) return;
-            openActionConfirmModal({
-                title: 'Reject Request',
-                message: 'Are you sure you want to reject this promissory request?',
-                confirmText: 'Reject',
-                onConfirm: () => {
-                    activeRequestId = requestId;
-                    updateRequestStatus('rejected');
-                }
-            });
-        });
-    }
-    if (approveBtn) {
-        approveBtn.addEventListener('click', () => {
-            const requestId = activeRequestId;
-            if (!requestId) return;
-            openActionConfirmModal({
-                title: 'Approve Request',
-                message: 'Are you sure you want to approve this promissory request?',
-                confirmText: 'Approve',
-                onConfirm: () => {
-                    activeRequestId = requestId;
-                    updateRequestStatus('approved');
-                }
-            });
-        });
-    }
-    if (deleteBtn) {
-        deleteBtn.addEventListener('click', () => {
-            const requestId = activeRequestId;
-            if (!requestId) return;
-            openActionConfirmModal({
-                title: 'Delete Request',
-                message: 'This will permanently remove this request. Continue?',
-                confirmText: 'Delete Request',
-                onConfirm: () => deleteRequest(requestId)
-            });
-        });
-    }
-
-    if (overlay) {
-        overlay.addEventListener('click', (event) => {
-            if (event.target === overlay) {
-                closeDetailsModal();
-            }
-        });
-    }
-    if (confirmCancelBtn) confirmCancelBtn.addEventListener('click', closeActionConfirmModal);
-    if (confirmXBtn) confirmXBtn.addEventListener('click', closeActionConfirmModal);
-    if (confirmSubmitBtn) confirmSubmitBtn.addEventListener('click', finalizeActionConfirm);
-    if (confirmOverlay) {
-        confirmOverlay.addEventListener('click', (event) => {
-            if (event.target === confirmOverlay) {
-                closeActionConfirmModal();
-            }
-        });
-    }
-
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && activeRequestId) {
-            closeDetailsModal();
-        }
-        if (event.key === 'Escape' && pendingActionConfirm) {
-            closeActionConfirmModal();
-        }
+      }
     });
+  }
+
+  document.getElementById("searchRequests")?.addEventListener("input", applyFilters);
+  document.getElementById("filterStatus")?.addEventListener("change", applyFilters);
+
+  document.getElementById("adminModalXBtn")?.addEventListener("click", closeDetailsModal);
+
+  const overlay = document.getElementById("adminRequestDetailsModal");
+  overlay?.addEventListener("click", (e) => { if (e.target === overlay) closeDetailsModal(); });
+
+  // Approve/Reject/Delete in modal
+  document.getElementById("adminModalRejectBtn")?.addEventListener("click", () => {
+    const id = activeRequestId;
+    if (!id) return;
+
+    openActionConfirmModal({
+      title: "Reject Request",
+      message: "Are you sure you want to reject this promissory request?",
+      confirmText: "Reject",
+      onConfirm: async () => {
+        await updateRequestStatusFirestore(id, "rejected");
+        openDetailsModal(id);
+      }
+    });
+  });
+
+  document.getElementById("adminModalApproveBtn")?.addEventListener("click", () => {
+    const id = activeRequestId;
+    if (!id) return;
+
+    openActionConfirmModal({
+      title: "Approve Request",
+      message: "Are you sure you want to approve this promissory request?",
+      confirmText: "Approve",
+      onConfirm: async () => {
+        await updateRequestStatusFirestore(id, "approved");
+        closeDetailsModal();
+      }
+    });
+  });
+
+  document.getElementById("adminModalDeleteBtn")?.addEventListener("click", () => {
+    const id = activeRequestId;
+    if (!id) return;
+
+    openActionConfirmModal({
+      title: "Delete Request",
+      message: "This will permanently remove this request. Continue?",
+      confirmText: "Delete Request",
+      onConfirm: async () => {
+        await deleteRequestFirestore(id);
+        closeDetailsModal();
+      }
+    });
+  });
+
+  // confirm modal buttons
+  document.getElementById("adminConfirmCancelBtn")?.addEventListener("click", closeActionConfirmModal);
+  document.getElementById("adminConfirmXBtn")?.addEventListener("click", closeActionConfirmModal);
+  document.getElementById("adminConfirmSubmitBtn")?.addEventListener("click", finalizeActionConfirm);
+
+  const confirmOverlay = document.getElementById("adminActionConfirmModal");
+  confirmOverlay?.addEventListener("click", (e) => { if (e.target === confirmOverlay) closeActionConfirmModal(); });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && activeRequestId) closeDetailsModal();
+    if (event.key === "Escape" && pendingActionConfirm) closeActionConfirmModal();
+  });
 }
+
+/* --------------------------
+   Init
+-------------------------- */
 
 function init() {
-    loadRequests();
-    filteredRequests = [...allRequests];
-    updateStats();
-    renderRequests();
-    bindEvents();
+  if (!window.db) {
+    console.error("window.db missing. Check firebase-config.js");
+    alert("Firebase not initialized. Check firebase-config.js");
+    return;
+  }
 
-    window.addEventListener('storage', (event) => {
-        if (event.key === PROMISSORY_STORAGE_KEY) {
-            refreshRequestsFromStorage();
-        }
-    });
+  bindEvents();
+  filteredRequests = [];
+  renderRequests();
 
-    window.addEventListener('focus', refreshRequestsFromStorage);
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
-            refreshRequestsFromStorage();
-        }
-    });
+  // Start listening immediately (admin page)
+  startPromissoryListener();
 }
 
-document.addEventListener('DOMContentLoaded', init);
+document.addEventListener("DOMContentLoaded", init);

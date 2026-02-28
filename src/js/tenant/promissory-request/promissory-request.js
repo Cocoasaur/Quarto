@@ -1,525 +1,439 @@
 /**
- * Promissory Request - Tenant submit + request history view.
+ * TENANT Promissory Request
+ * - Submit request to Firestore: promissory_request
+ * - My Requests: list cards from Firestore where tenantID == auth.uid
+ * - View Details modal
+ * - Cancel (delete) only if status == "pending"
+ *
+ * Requires:
+ *  - firebase compat scripts loaded
+ *  - ../js/firebase-config.js sets:
+ *      window.auth = firebase.auth();
+ *      window.db = firebase.firestore();
  */
 
-const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
-const CONTACT_LOCAL_DIGITS = 10;
-
-let submittedRequests = [];
+let myRequests = [];
+let unsubscribeMyRequests = null;
 let activeRequestId = null;
-let pendingRequestData = null;
-let isSubmitConfirmOpen = false;
+let usingFallbackMyRequestsQuery = false;
 
-function normalizeText(value) {
-    return String(value || '').trim().toLowerCase();
+/* -----------------------
+   Helpers
+----------------------- */
+
+function safeText(v, fallback = "N/A") {
+  const s = String(v ?? "").trim();
+  return s ? s : fallback;
 }
 
-function formatDate(dateString) {
-    if (!dateString) return 'N/A';
-    const date = new Date(dateString);
-    if (Number.isNaN(date.getTime())) return 'N/A';
+function formatDateFromAny(value) {
+  if (!value) return "N/A";
 
-    return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-    });
+  // Firestore Timestamp
+  if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
+    const d = value.toDate();
+    return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  // ISO/string
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
-function formatStatusLabel(status) {
-    const labels = {
-        pending: 'Pending Review',
-        approved: 'Approved',
-        rejected: 'Rejected'
-    };
-
-    return labels[status] || 'Pending Review';
+function normalizeStatus(s) {
+  return String(s || "pending").toLowerCase();
 }
 
-function getStoredRequests() {
-    try {
-        const requests = JSON.parse(localStorage.getItem(PROMISSORY_STORAGE_KEY)) || [];
-        return Array.isArray(requests) ? requests : [];
-    } catch (error) {
-        console.error('Failed to parse promissory requests from storage.', error);
-        return [];
-    }
+function getSortableTimestamp(value) {
+  if (!value) return 0;
+  if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
+    const d = value.toDate();
+    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
 }
 
-function saveRequests(requests) {
-    localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(requests));
+function normalizeReasonCategoryForStorage(reasonRaw) {
+  const key = String(reasonRaw || "").trim().toLowerCase();
+  const labels = {
+    financial: "Financial Difficulty",
+    medical: "Medical Emergency",
+    family: "Family Emergency",
+    employment: "Employment Issue",
+    other: "Other",
+    "financial difficulty": "Financial Difficulty",
+    "medical emergency": "Medical Emergency",
+    "family emergency": "Family Emergency",
+    "employment issue": "Employment Issue"
+  };
+
+  return labels[key] || "";
 }
 
-function getCurrentUserInfo() {
-    const fallback = {
-        fullName: 'Tenant',
-        email: 'N/A'
-    };
-
-    try {
-        const cachedUser = JSON.parse(localStorage.getItem('quartoUserParams'));
-        if (!cachedUser) return fallback;
-
-        return {
-            fullName: cachedUser.fullName || fallback.fullName,
-            email: cachedUser.email || fallback.email
-        };
-    } catch (error) {
-        console.error('Failed to parse cached user profile.', error);
-        return fallback;
-    }
-}
-
-function setRoomInputValue(roomValue) {
-    const roomInput = document.getElementById('roomNumber');
-    if (!roomInput) return;
-
-    roomInput.value = roomValue || '';
-    roomInput.readOnly = true;
-}
-
-function getRoomFromLocalTenantCache() {
-    const roomInput = document.getElementById('roomNumber');
-    if (!roomInput) return '';
-
-    try {
-        const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-        if (!Array.isArray(tenants) || tenants.length === 0) return '';
-
-        const user = getCurrentUserInfo();
-        const email = normalizeText(user.email);
-        const fullName = normalizeText(user.fullName);
-
-        const matched = tenants.find((tenant) => {
-            const sameEmail = email && normalizeText(tenant.email) === email;
-            const sameName = fullName && normalizeText(tenant.fullName) === fullName;
-            return sameEmail || sameName;
-        });
-
-        return matched?.room || matched?.roomNumber || matched?.roomNo || '';
-    } catch (error) {
-        console.error('Failed to resolve tenant room from local cache.', error);
-        return '';
-    }
-}
-
-async function getRoomFromFirestore() {
-    if (!window.auth || !window.db) return '';
-
-    const user = window.auth.currentUser;
-    if (!user || !user.email) return '';
-
-    try {
-        const snapshot = await window.db.collection('managed_tenants').get();
-        if (snapshot.empty) return '';
-
-        const email = normalizeText(user.email);
-        const tenants = snapshot.docs.map(doc => doc.data());
-        const matched = tenants.find(tenant => normalizeText(tenant.email) === email);
-
-        return matched?.room || matched?.roomNumber || matched?.roomNo || '';
-    } catch (error) {
-        console.error('Failed to resolve tenant room from Firestore.', error);
-        return '';
-    }
-}
-
-async function initAutoFillRoomNumber() {
-    const roomInput = document.getElementById('roomNumber');
-    if (!roomInput) return;
-
-    setRoomInputValue('');
-
-    // Fast fallback first.
-    const cachedRoom = getRoomFromLocalTenantCache();
-    if (cachedRoom) {
-        setRoomInputValue(cachedRoom);
-    }
-
-    // Prefer managed tenant record from Firestore when available.
-    const firestoreRoom = await getRoomFromFirestore();
-    if (firestoreRoom) {
-        setRoomInputValue(firestoreRoom);
-    }
-
-    // Handle delayed auth initialization.
-    if (window.auth) {
-        window.auth.onAuthStateChanged(async (user) => {
-            if (!user) return;
-            const latestRoom = await getRoomFromFirestore();
-            if (latestRoom) {
-                setRoomInputValue(latestRoom);
-            }
-        });
-    }
-}
-
-function extractLocalContactDigits(rawValue) {
-    const digits = String(rawValue || '').replace(/\D/g, '');
-    if (!digits) return '';
-
-    if (digits.startsWith('63')) {
-        return digits.slice(2, 2 + CONTACT_LOCAL_DIGITS);
-    }
-
-    if (digits.startsWith('0')) {
-        return digits.slice(1, 1 + CONTACT_LOCAL_DIGITS);
-    }
-
-    return digits.slice(0, CONTACT_LOCAL_DIGITS);
-}
-
-function formatContactNumber(localDigits) {
-    if (!localDigits) return '';
-
-    const part1 = localDigits.slice(0, 3);
-    const part2 = localDigits.slice(3, 6);
-    const part3 = localDigits.slice(6, 10);
-
-    if (localDigits.length <= 3) return `+63-${part1}`;
-    if (localDigits.length <= 6) return `+63-${part1}-${part2}`;
-    return `+63-${part1}-${part2}-${part3}`;
-}
-
-function isValidContactNumber(value) {
-    const localDigits = extractLocalContactDigits(value);
-    return localDigits.length === CONTACT_LOCAL_DIGITS;
-}
-
-function initContactNumberInput() {
-    const contactInput = document.getElementById('contactNumber');
-    if (!contactInput) return;
-
-    contactInput.addEventListener('keydown', (event) => {
-        const allowedControlKeys = [
-            'Backspace', 'Delete', 'Tab', 'Enter', 'ArrowLeft', 'ArrowRight', 'Home', 'End'
-        ];
-
-        if (allowedControlKeys.includes(event.key)) return;
-        if (event.ctrlKey || event.metaKey) return;
-        if (/^\d$/.test(event.key)) return;
-
-        event.preventDefault();
-    });
-
-    contactInput.addEventListener('input', () => {
-        const localDigits = extractLocalContactDigits(contactInput.value);
-        contactInput.value = formatContactNumber(localDigits);
-    });
-
-    contactInput.addEventListener('paste', (event) => {
-        event.preventDefault();
-        const pastedText = event.clipboardData?.getData('text') || '';
-        const localDigits = extractLocalContactDigits(pastedText);
-        contactInput.value = formatContactNumber(localDigits);
-    });
-}
+/* -----------------------
+   Tabs
+----------------------- */
 
 function switchPromissoryTab(tabName, evt) {
-    const tabContents = document.querySelectorAll('.tab-content');
-    tabContents.forEach(content => content.classList.remove('active'));
+  // Hide all tab contents
+  document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
+  // Remove active class from all tab buttons
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
 
-    const tabButtons = document.querySelectorAll('.tab-btn');
-    tabButtons.forEach(button => button.classList.remove('active'));
+  // Show selected tab
+  const selectedTab = document.getElementById(`${tabName}-tab`);
+  if (!selectedTab) {
+    console.error("Tab not found:", `${tabName}-tab`);
+    return;
+  }
+  selectedTab.classList.add("active");
 
-    const selectedTab = document.getElementById(`${tabName}-tab`);
-    if (selectedTab) {
-        selectedTab.classList.add('active');
-    }
+  // Button active
+  if (evt && evt.currentTarget) evt.currentTarget.classList.add("active");
 
-    if (evt && evt.currentTarget) {
-        evt.currentTarget.classList.add('active');
-    }
-
-    if (tabName === 'my-requests') {
-        loadRequests();
-        renderRequests();
-    }
+  // Render when opening My Requests
+  if (tabName === "my-requests") {
+    renderMyRequests();
+    updateMyRequestBadge();
+  }
 }
-
-function resetForm() {
-    const form = document.getElementById('promissoryForm');
-    if (form) {
-        form.reset();
-    }
-    initAutoFillRoomNumber();
-}
-
-function updateRequestCount() {
-    const badge = document.getElementById('ticketCount');
-    if (badge) {
-        badge.textContent = submittedRequests.length;
-    }
-}
-
-function loadRequests() {
-    const normalizedRequests = getStoredRequests().map((request, index) => ({
-        ...request,
-        id: request.id || `PR-LEGACY-${request.timestamp || 'old'}-${index}`,
-        status: request.status || 'pending'
-    }));
-
-    submittedRequests = normalizedRequests
-        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-    saveRequests(submittedRequests);
-}
-
-function createRequestCard(request) {
-    return `
-        <article class="request-card" data-request-id="${request.id}">
-            <div class="request-card-main">
-                <h3 class="request-title">Promissory Request</h3>
-                <p class="request-date">Submitted ${formatDate(request.timestamp)}</p>
-                <p class="request-meta"><strong>Amount:</strong> ${request.dueAmount || 'N/A'}</p>
-            </div>
-            <div class="request-card-side">
-                <span class="request-status ${request.status}">${formatStatusLabel(request.status)}</span>
-                <button type="button" class="btn-view-details" data-action="view-details" data-request-id="${request.id}">
-                    View Full Details
-                </button>
-            </div>
-        </article>
-    `;
-}
-
-function renderRequests() {
-    const requestsList = document.getElementById('requestsList');
-    if (!requestsList) return;
-
-    if (submittedRequests.length === 0) {
-        requestsList.innerHTML = '<p class="empty-state">No promissory note requests submitted yet.</p>';
-        return;
-    }
-
-    requestsList.innerHTML = submittedRequests.map(createRequestCard).join('');
-}
-
-function getRequestById(requestId) {
-    return submittedRequests.find(request => request.id === requestId);
-}
-
-function openDetailsModal(requestId) {
-    const request = getRequestById(requestId);
-    const modal = document.getElementById('tenantRequestDetailsModal');
-    if (!request || !modal) return;
-
-    activeRequestId = requestId;
-
-    document.getElementById('tenantModalStatus').textContent = formatStatusLabel(request.status);
-    document.getElementById('tenantModalStatus').className = `request-status ${request.status}`;
-    document.getElementById('tenantModalAmount').textContent = request.dueAmount || 'N/A';
-    document.getElementById('tenantModalRoom').textContent = request.roomNumber || 'N/A';
-    document.getElementById('tenantModalContact').textContent = request.contactNumber || 'N/A';
-    document.getElementById('tenantModalReason').textContent = request.reasonCategoryLabel || request.reasonCategory || 'N/A';
-    document.getElementById('tenantModalOriginalDue').textContent = formatDate(request.originalDueDate);
-    document.getElementById('tenantModalProposedDate').textContent = formatDate(request.proposedDate);
-    document.getElementById('tenantModalExplanation').textContent = request.explanation || 'N/A';
-    document.getElementById('tenantModalSubmittedOn').textContent = `Submitted on ${formatDate(request.timestamp)}`;
-
-    modal.classList.add('active');
-    document.body.classList.add('modal-open');
-}
-
-function closeDetailsModal() {
-    const modal = document.getElementById('tenantRequestDetailsModal');
-    if (!modal) return;
-
-    activeRequestId = null;
-    modal.classList.remove('active');
-    document.body.classList.remove('modal-open');
-}
-
-function openSubmitConfirmModal(requestData) {
-    const modal = document.getElementById('submitConfirmModal');
-    if (!modal) {
-        // Safety fallback: don't block submission if modal markup is missing.
-        pendingRequestData = requestData;
-        finalizePromissorySubmission();
-        return;
-    }
-
-    pendingRequestData = requestData;
-    isSubmitConfirmOpen = true;
-
-    const titleEl = document.getElementById('submitConfirmTitle');
-    const messageEl = document.getElementById('submitConfirmMessage');
-    const submitBtn = document.getElementById('submitConfirmSubmitBtn');
-    const amountEl = document.getElementById('confirmAmount');
-    const proposedEl = document.getElementById('confirmProposedDate');
-    const roomEl = document.getElementById('confirmRoom');
-
-    if (titleEl) titleEl.textContent = 'Confirm Submission';
-    if (messageEl) {
-        messageEl.textContent = 'You are about to submit this promissory request. Please confirm before proceeding.';
-    }
-    if (submitBtn) submitBtn.textContent = 'Confirm Submit';
-    if (amountEl) amountEl.textContent = requestData.dueAmount || 'N/A';
-    if (proposedEl) proposedEl.textContent = formatDate(requestData.proposedDate);
-    if (roomEl) roomEl.textContent = requestData.roomNumber || 'N/A';
-
-    modal.classList.add('active');
-    document.body.classList.add('modal-open');
-}
-
-function closeSubmitConfirmModal() {
-    const modal = document.getElementById('submitConfirmModal');
-    if (!modal) return;
-
-    isSubmitConfirmOpen = false;
-    pendingRequestData = null;
-    modal.classList.remove('active');
-    document.body.classList.remove('modal-open');
-}
-
-function finalizePromissorySubmission() {
-    if (!pendingRequestData) return;
-
-    const requests = getStoredRequests();
-    requests.push(pendingRequestData);
-    saveRequests(requests);
-
-    loadRequests();
-    updateRequestCount();
-    renderRequests();
-
-    resetForm();
-    closeSubmitConfirmModal();
-
-    const myRequestsBtn = document.getElementById('myRequestsTabBtn');
-    if (myRequestsBtn) {
-        myRequestsBtn.click();
-    }
-}
-
-function handleSubmit(e) {
-    e.preventDefault();
-
-    const dueAmount = document.getElementById('dueAmount').value.trim();
-    const originalDueDate = document.getElementById('originalDueDate').value;
-    const roomNumber = document.getElementById('roomNumber').value.trim();
-    const proposedDate = document.getElementById('proposedDate').value;
-    const reasonCategory = document.getElementById('reasonCategory').value;
-    const reasonCategoryLabel = document.querySelector('#reasonCategory option:checked')?.textContent || reasonCategory;
-    const explanation = document.getElementById('explanation').value.trim();
-    const contactNumberInput = document.getElementById('contactNumber').value.trim();
-    const contactLocalDigits = extractLocalContactDigits(contactNumberInput);
-    const contactNumber = formatContactNumber(contactLocalDigits);
-    const agreeTerms = document.getElementById('agreeTerms').checked;
-
-    if (!dueAmount || !originalDueDate || !roomNumber || !proposedDate || !reasonCategory || !explanation || !contactNumber || !agreeTerms) {
-        alert('Please fill in all required fields and agree to the terms.');
-        return;
-    }
-
-    if (!roomNumber) {
-        alert('Room number is not assigned yet. Please contact your administrator.');
-        return;
-    }
-
-    if (!isValidContactNumber(contactNumber)) {
-        alert('Please enter a valid contact number with exactly 10 digits after +63 (e.g., +63-912-345-6789).');
-        return;
-    }
-
-    const proposedDateObj = new Date(proposedDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (proposedDateObj <= today) {
-        alert('Proposed payment date must be in the future.');
-        return;
-    }
-
-    const user = getCurrentUserInfo();
-    const requestData = {
-        id: `PR-${Date.now()}`,
-        tenantName: user.fullName,
-        tenantEmail: user.email,
-        dueAmount,
-        originalDueDate,
-        roomNumber,
-        proposedDate,
-        reasonCategory,
-        reasonCategoryLabel,
-        explanation,
-        contactNumber,
-        status: 'pending',
-        timestamp: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-    };
-
-    openSubmitConfirmModal(requestData);
-}
-
-function bindEvents() {
-    const promissoryForm = document.getElementById('promissoryForm');
-    if (promissoryForm) {
-        promissoryForm.addEventListener('submit', handleSubmit);
-    }
-
-    const requestsList = document.getElementById('requestsList');
-    if (requestsList) {
-        requestsList.addEventListener('click', (event) => {
-            const viewBtn = event.target.closest('[data-action="view-details"]');
-            if (!viewBtn) return;
-            openDetailsModal(viewBtn.dataset.requestId);
-        });
-    }
-
-    const closeBtn = document.getElementById('tenantModalCloseBtn');
-    const xBtn = document.getElementById('tenantModalXBtn');
-    const overlay = document.getElementById('tenantRequestDetailsModal');
-    const confirmOverlay = document.getElementById('submitConfirmModal');
-    const confirmCancelBtn = document.getElementById('submitConfirmCancelBtn');
-    const confirmSubmitBtn = document.getElementById('submitConfirmSubmitBtn');
-    const confirmXBtn = document.getElementById('submitConfirmXBtn');
-
-    if (closeBtn) closeBtn.addEventListener('click', closeDetailsModal);
-    if (xBtn) xBtn.addEventListener('click', closeDetailsModal);
-    if (overlay) {
-        overlay.addEventListener('click', (event) => {
-            if (event.target === overlay) {
-                closeDetailsModal();
-            }
-        });
-    }
-    if (confirmCancelBtn) confirmCancelBtn.addEventListener('click', closeSubmitConfirmModal);
-    if (confirmXBtn) confirmXBtn.addEventListener('click', closeSubmitConfirmModal);
-    if (confirmSubmitBtn) confirmSubmitBtn.addEventListener('click', finalizePromissorySubmission);
-    if (confirmOverlay) {
-        confirmOverlay.addEventListener('click', (event) => {
-            if (event.target === confirmOverlay) {
-                closeSubmitConfirmModal();
-            }
-        });
-    }
-
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && activeRequestId) {
-            closeDetailsModal();
-        }
-        if (event.key === 'Escape' && isSubmitConfirmOpen) {
-            closeSubmitConfirmModal();
-        }
-    });
-}
-
-document.addEventListener('DOMContentLoaded', function () {
-    loadRequests();
-    updateRequestCount();
-    renderRequests();
-    bindEvents();
-    initAutoFillRoomNumber();
-    initContactNumberInput();
-
-    const firstTabButton = document.getElementById('submitTabBtn');
-    const firstTabContent = document.getElementById('submit-tab');
-    if (firstTabButton && firstTabContent) {
-        firstTabButton.classList.add('active');
-        firstTabContent.classList.add('active');
-    }
-});
-
 window.switchPromissoryTab = switchPromissoryTab;
-window.resetForm = resetForm;
+
+/* -----------------------
+   Contact input (simple)
+----------------------- */
+
+function initContactNumberInput() {
+  const input = document.getElementById("contactNumber");
+  if (!input) return;
+
+  input.addEventListener("input", () => {
+    // keep digits + +63 formatting lightly (optional)
+    const raw = input.value.replace(/[^\d+]/g, "");
+    input.value = raw;
+  });
+}
+
+/* -----------------------
+   Firestore: listener
+----------------------- */
+
+function startMyRequestsListener(user) {
+  if (!window.db) return;
+
+  if (typeof unsubscribeMyRequests === "function") {
+    unsubscribeMyRequests();
+    unsubscribeMyRequests = null;
+  }
+
+  const bindSortedQuery = () =>
+    window.db
+      .collection("promissory_request")
+      .where("tenantID", "==", user.uid)
+      .orderBy("createdAt", "desc")
+      .onSnapshot(
+        (snap) => {
+          myRequests = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          updateMyRequestBadge();
+          renderMyRequests();
+        },
+        (err) => {
+          const isMissingIndex = err?.code === "failed-precondition";
+          if (isMissingIndex && !usingFallbackMyRequestsQuery) {
+            usingFallbackMyRequestsQuery = true;
+            console.warn("Missing composite index for My Requests query. Falling back to client-side sort.", err);
+            unsubscribeMyRequests = bindFallbackQuery();
+            return;
+          }
+          console.error("My Requests listener error:", err);
+          alert("Failed to load My Requests. Check console (F12) for Firestore index/rules error.");
+        }
+      );
+
+  const bindFallbackQuery = () =>
+    window.db
+      .collection("promissory_request")
+      .where("tenantID", "==", user.uid)
+      .onSnapshot(
+        (snap) => {
+          myRequests = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+          updateMyRequestBadge();
+          renderMyRequests();
+        },
+        (err) => {
+          console.error("My Requests fallback listener error:", err);
+          alert("Failed to load My Requests. Check console (F12) for Firestore rules error.");
+        }
+      );
+
+  usingFallbackMyRequestsQuery = false;
+  unsubscribeMyRequests = bindSortedQuery();
+}
+
+/* -----------------------
+   UI: badge + render cards
+----------------------- */
+
+function updateMyRequestBadge() {
+  const badge = document.getElementById("ticketCount");
+  if (badge) badge.textContent = String(myRequests.length);
+}
+
+function renderMyRequests() {
+  const list = document.getElementById("requestsList");
+  if (!list) return;
+
+  if (!Array.isArray(myRequests) || myRequests.length === 0) {
+    list.innerHTML = `<p class="empty-state">No promissory note requests submitted yet.</p>`;
+    return;
+  }
+
+  list.innerHTML = myRequests
+    .map((r) => {
+      const status = normalizeStatus(r.status);
+      const submittedOn = formatDateFromAny(r.createdAt || r.timestamp);
+
+      const proposed = formatDateFromAny(r.proposedDate);
+      const room = safeText(r.roomNumber);
+
+      const canCancel = status === "pending";
+
+      return `
+        <article class="request-card" data-request-id="${r.id}">
+          <div class="request-header">
+            <div>
+              <p class="request-title">Promissory Request - ₱${safeText(r.dueAmount, "")}</p>
+              <p class="request-date">Submitted ${submittedOn}</p>
+            </div>
+            <span class="request-status ${status}">
+              ${status.charAt(0).toUpperCase() + status.slice(1)}
+            </span>
+          </div>
+
+          <p class="request-details">
+            <strong>Room:</strong> ${room}<br>
+            <strong>Reason:</strong> ${safeText(r.reasonCategory)}<br>
+            <strong>Proposed Date:</strong> ${proposed}
+          </p>
+
+          <div class="request-actions">
+            <button type="button" class="btn-view-details"
+              data-action="view-details" data-request-id="${r.id}">
+              View Full Details
+            </button>
+
+            <button type="button" class="btn btn-danger"
+              data-action="cancel-request" data-request-id="${r.id}"
+              ${canCancel ? "" : "disabled"}>
+              Cancel Request
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+}
+
+/* -----------------------
+   Modal: open/close
+----------------------- */
+
+function openTenantDetailsModal(requestId) {
+  const r = myRequests.find((x) => x.id === requestId);
+  const modal = document.getElementById("tenantRequestDetailsModal");
+  if (!r || !modal) return;
+
+  activeRequestId = requestId;
+
+  const status = normalizeStatus(r.status);
+
+  const statusEl = document.getElementById("tenantModalStatus");
+  statusEl.textContent =
+    status === "pending" ? "Pending Review" : status.charAt(0).toUpperCase() + status.slice(1);
+  statusEl.className = `request-status ${status}`;
+
+  document.getElementById("tenantModalAmount").textContent = safeText(r.dueAmount);
+  document.getElementById("tenantModalRoom").textContent = safeText(r.roomNumber);
+  document.getElementById("tenantModalContact").textContent = safeText(r.contactNumber);
+  document.getElementById("tenantModalReason").textContent = safeText(r.reasonCategory);
+
+  document.getElementById("tenantModalOriginalDue").textContent = formatDateFromAny(r.originalDueDate);
+  document.getElementById("tenantModalProposedDate").textContent = formatDateFromAny(r.proposedDate);
+
+  const explanation =
+    r.detailedExplaination || r.detailedExplanation || r.explanation || "N/A";
+  document.getElementById("tenantModalExplanation").textContent = safeText(explanation);
+
+  document.getElementById("tenantModalSubmittedOn").textContent =
+    `Submitted on ${formatDateFromAny(r.createdAt || r.timestamp)}`;
+
+  modal.classList.add("active");
+  document.body.classList.add("modal-open");
+}
+
+function closeTenantDetailsModal() {
+  const modal = document.getElementById("tenantRequestDetailsModal");
+  if (!modal) return;
+
+  activeRequestId = null;
+  modal.classList.remove("active");
+  document.body.classList.remove("modal-open");
+}
+
+/* -----------------------
+   Cancel request (delete if pending)
+----------------------- */
+
+async function cancelTenantRequest(requestId) {
+  const r = myRequests.find((x) => x.id === requestId);
+  if (!r) return;
+
+  const status = normalizeStatus(r.status);
+  if (status !== "pending") {
+    alert("You can only cancel a pending request. Approved requests can’t be cancelled.");
+    return;
+  }
+
+  const ok = confirm("Cancel this request? This will delete it.");
+  if (!ok) return;
+
+  try {
+    await window.db.collection("promissory_request").doc(requestId).delete();
+    alert("Request cancelled.");
+    if (activeRequestId === requestId) closeTenantDetailsModal();
+  } catch (err) {
+    console.error("Cancel failed:", err);
+    alert("Cancel failed. Check Firestore rules (delete allowed only when status is pending).");
+  }
+}
+
+/* -----------------------
+   Submit (tenant)
+----------------------- */
+
+async function handleSubmit(e) {
+  e.preventDefault();
+
+  if (!window.auth || !window.db) {
+    alert("Firebase not initialized. Check firebase-config.js");
+    return;
+  }
+
+  const user = window.auth.currentUser;
+  if (!user) {
+    alert("You must be logged in to submit a promissory request.");
+    return;
+  }
+
+  const dueAmountRaw = document.getElementById("dueAmount")?.value?.trim() ?? "";
+  const originalDueDateRaw = document.getElementById("originalDueDate")?.value ?? "";
+  const roomNumber = document.getElementById("roomNumber")?.value?.trim() ?? "";
+  const proposedDateRaw = document.getElementById("proposedDate")?.value ?? "";
+  const reasonCategoryRaw = document.getElementById("reasonCategory")?.value ?? "";
+  const reasonCategory = normalizeReasonCategoryForStorage(reasonCategoryRaw);
+  const explanation = document.getElementById("explanation")?.value?.trim() ?? "";
+  const contactNumber = document.getElementById("contactNumber")?.value?.trim() ?? "";
+  const agreeTerms = document.getElementById("agreeTerms")?.checked ?? false;
+
+  if (!dueAmountRaw || !originalDueDateRaw || !roomNumber || !proposedDateRaw || !reasonCategory || !explanation || !contactNumber || !agreeTerms) {
+    alert("Please fill in all required fields and agree to the terms.");
+    return;
+  }
+
+  const dueAmount = Number(dueAmountRaw);
+  if (!Number.isFinite(dueAmount) || dueAmount <= 0) {
+    alert("Please enter a valid due amount.");
+    return;
+  }
+
+  // Proposed date must be in the future
+  const proposed = new Date(proposedDateRaw);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (proposed <= today) {
+    alert("Proposed payment date must be in the future.");
+    return;
+  }
+
+  try {
+    await window.db.collection("promissory_request").add({
+      tenantID: user.uid, // ✅ Approach A: string UID
+
+      dueAmount,
+      originalDueDate: firebase.firestore.Timestamp.fromDate(new Date(originalDueDateRaw)),
+      proposedDate: firebase.firestore.Timestamp.fromDate(new Date(proposedDateRaw)),
+      roomNumber,
+      reasonCategory,
+      contactNumber,
+      termsCondition: Boolean(agreeTerms),
+
+      // Keep spelling that matches your existing collection:
+      detailedExplaination: explanation,
+
+      status: "pending",
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    });
+
+    alert("Promissory request submitted successfully!");
+    document.getElementById("promissoryForm")?.reset();
+
+    // Optional: go to My Requests tab after submit
+    document.getElementById("myRequestsTabBtn")?.click();
+  } catch (err) {
+    console.error("Submit failed:", err);
+    alert("Submit failed. Check console (F12) for Firestore rules/index errors.");
+  }
+}
+
+/* -----------------------
+   Init
+----------------------- */
+
+document.addEventListener("DOMContentLoaded", function () {
+  // Wire submit
+  document.getElementById("promissoryForm")?.addEventListener("submit", handleSubmit);
+
+  initContactNumberInput();
+
+  // Wire My Requests click handlers (View/Cancel)
+  document.getElementById("requestsList")?.addEventListener("click", (e) => {
+    const viewBtn = e.target.closest('[data-action="view-details"]');
+    if (viewBtn) {
+      openTenantDetailsModal(viewBtn.dataset.requestId);
+      return;
+    }
+
+    const cancelBtn = e.target.closest('[data-action="cancel-request"]');
+    if (cancelBtn) {
+      cancelTenantRequest(cancelBtn.dataset.requestId);
+      return;
+    }
+  });
+
+  // Modal close
+  document.getElementById("tenantModalCloseBtn")?.addEventListener("click", closeTenantDetailsModal);
+  document.getElementById("tenantModalXBtn")?.addEventListener("click", closeTenantDetailsModal);
+
+  const overlay = document.getElementById("tenantRequestDetailsModal");
+  overlay?.addEventListener("click", (evt) => {
+    if (evt.target === overlay) closeTenantDetailsModal();
+  });
+
+  // Auth
+  if (window.auth && window.db) {
+    window.auth.onAuthStateChanged((user) => {
+      if (user) {
+        startMyRequestsListener(user);
+      } else {
+        myRequests = [];
+        updateMyRequestBadge();
+        renderMyRequests();
+      }
+    });
+  } else {
+    console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
+  }
+});
