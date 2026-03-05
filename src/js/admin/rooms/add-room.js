@@ -25,9 +25,7 @@ window.showAddRoomModal = function () {
                         <label>Room Type</label>
                         <select name="roomType" required>
                             <option value="Single">Single</option>
-                            <option value="Double">Double</option>
-                            <option value="Shared">Shared</option>
-                            <option value="Suite">Suite</option>
+                            <option value="Bedspacer">Bedspacer</option>
                         </select>
                     </div>
                 </div>
@@ -37,13 +35,6 @@ window.showAddRoomModal = function () {
                     <div class="modal-form-group">
                         <label>Floor</label>
                         <input type="text" name="floor" placeholder="Floor (e.g., 1st Floor)" required>
-                    </div>
-                    <div class="modal-form-group">
-                        <label>Monthly Rent (auto decimal)</label>
-                        <div class="input-with-prefix">
-                            <span class="input-prefix">₱</span>
-                            <input type="number" name="monthlyRent" placeholder="Monthly Rent" step="0.01" required>
-                        </div>
                     </div>
                 </div>
 
@@ -193,7 +184,6 @@ window.showAddRoomModal = function () {
             number: roomNumber,
             type: formData.get('roomType'),
             floor: formData.get('floor'),
-            rate: formData.get('monthlyRent'),
             status: formData.get('availability') === 'Vacant' ? 'Available' : 'Occupied',
             amenities: selectedAmenities,
             capacity: 1 // Default or derived from type

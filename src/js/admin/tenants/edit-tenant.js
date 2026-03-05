@@ -38,8 +38,8 @@ window.openEditTenantModal = function (tenantData) {
                         <input type="date" name="checkin" id="editCheckinDate" value="${tenantData.checkin}" required>
                     </div>
                     <div class="modal-form-group">
-                        <label>Lease End</label>
-                        <input type="date" name="leaseEnd" id="editLeaseEndDate" value="${tenantData.leaseEnd}" required>
+                        <label>Lease End <span style="color:#64748b;font-size:12px;">(Optional)</span></label>
+                        <input type="date" name="leaseEnd" id="editLeaseEndDate" value="${tenantData.leaseEnd}">
                     </div>
                     <div class="modal-form-group">
                         <label>Lease Duration</label>
@@ -266,10 +266,12 @@ function syncTenantStatusToPayments(updatedTenant) {
 
         if (isMatchingTenantPayment && (isDownpayment || isAutoSeeded)) {
             touchedLocal = true;
+            const newPaymentStatus = updatedTenant.status === 'Active' ? 'Paid' : updatedTenant.status;
+
             return {
                 ...payment,
-                status: updatedTenant.status,
-                paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : payment.paidOn
+                status: newPaymentStatus,
+                paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : ''
             };
         }
 
@@ -297,11 +299,12 @@ function syncTenantStatusToPayments(updatedTenant) {
                 const isAutoSeeded = String(payment.notes || '').toLowerCase().includes('auto-created on tenant registration');
 
                 if (isMatchingTenantPayment && (isDownpayment || isAutoSeeded)) {
+                    const newPaymentStatus = updatedTenant.status === 'Active' ? 'Paid' : updatedTenant.status;
                     updateTasks.push(
                         doc.ref.set({
                             ...payment,
-                            status: updatedTenant.status,
-                            paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : payment.paidOn
+                            status: newPaymentStatus,
+                            paidOn: updatedTenant.status === 'Active' ? (payment.paidOn || updatedTenant.checkin || new Date().toISOString().split('T')[0]) : ''
                         })
                     );
                 }

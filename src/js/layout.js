@@ -4,7 +4,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const isAdmin = window.location.pathname.includes('/admin/');
 
     // Constants
-    const LAYOUT_VERSION = '1.1'; // Increment to force cache clear
+    const LAYOUT_VERSION = '1.2'; // Increment to force cache clear
     const SB_CACHE_KEY = 'quarto_sidebar_html';
     const TB_CACHE_KEY = 'quarto_topbar_html';
     const VER_CACHE_KEY = 'quarto_layout_version';
@@ -48,7 +48,8 @@ document.addEventListener("DOMContentLoaded", async () => {
                 { name: 'My Payments', icon: '💰', link: 'my-payments.html' },
                 { name: 'Tickets', icon: '🎫', link: 'support-tickets.html' },
                 { name: 'Promissory Request', icon: '✉️', link: 'promissory-request.html' },
-                { name: 'Status', icon: '📝', link: 'status.html' }
+                { name: 'Status', icon: '📝', link: 'status.html' },
+                { name: 'Announcements', icon: '📢', link: 'announcements.html' }
             ]
         },
         {

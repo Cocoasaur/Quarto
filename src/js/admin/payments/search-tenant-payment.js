@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /**
  * Filters the payments table based on search text and status dropdown.
+ * Column layout: [0]Tenant [1]Room [2]Type [3]Amount [4]Due Date [5]Paid On [6]Status [7]Actions
  */
 function filterPayments() {
     const searchText = document.getElementById('searchPayments').value.toLowerCase();
@@ -27,19 +28,16 @@ function filterPayments() {
     const rows = tableBody.getElementsByTagName('tr');
 
     for (const row of rows) {
-        // Skip any non-data rows (e.g., "No payments found")
-        if (row.cells.length < 7) continue;
+        // Skip any non-data rows (e.g., "No payments found" colspan row)
+        if (row.cells.length < 8) continue;
 
         const tenantName = row.cells[0].textContent.toLowerCase();
-        const status = row.cells[5].textContent.toLowerCase();
+        const roomName = row.cells[1].textContent.toLowerCase();
+        const statusText = row.cells[6].textContent.trim().toLowerCase();
 
-        const matchesSearch = tenantName.includes(searchText);
-        const matchesStatus = (selectedStatus === 'all-tenants' || status === selectedStatus);
+        const matchesSearch = tenantName.includes(searchText) || roomName.includes(searchText);
+        const matchesStatus = (selectedStatus === 'all-tenants' || statusText === selectedStatus);
 
-        if (matchesSearch && matchesStatus) {
-            row.style.display = '';
-        } else {
-            row.style.display = 'none';
-        }
+        row.style.display = (matchesSearch && matchesStatus) ? '' : 'none';
     }
 }

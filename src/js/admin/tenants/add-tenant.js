@@ -262,9 +262,14 @@ window.showAddTenantModal = function () {
                 window.tenants.push(newTenant);
                 localStorage.setItem('quarto_tenants', JSON.stringify(window.tenants));
 
-                // Create an initial payment history entry for new tenants.
-                // "Active" means downpayment already settled, otherwise mark as "Pending".
-                const initialPaymentStatus = tenantStatus === 'Active' ? 'Active' : 'Pending';
+                // Create an initial downpayment entry for the new tenant.
+                // Always starts as Pending — admin marks it paid via the ✅ button,
+                // which then auto-generates the first Monthly Rent entry.
+                // Map tenant status to payment status
+                const isPaidStatus = tenantStatus === 'Active';
+                const todayStr = new Date().toISOString().split('T')[0];
+                const paymentStatusStr = isPaidStatus ? 'Paid' : tenantStatus;
+
                 const initialPayment = {
                     id: newTenant.id + 1,
                     tenantId: newTenant.id,
@@ -274,14 +279,40 @@ window.showAddTenantModal = function () {
                     type: 'Downpayment',
                     method: 'N/A',
                     amount: parseFloat(newTenant.rent || 0),
-                    dueDate: newTenant.checkin || new Date().toISOString().split('T')[0],
-                    paidOn: initialPaymentStatus === 'Active' ? (newTenant.checkin || new Date().toISOString().split('T')[0]) : '',
-                    status: initialPaymentStatus,
+                    dueDate: newTenant.checkin || todayStr,
+                    paidOn: isPaidStatus ? todayStr : '',
+                    status: paymentStatusStr,
                     notes: 'Auto-created on tenant registration.'
                 };
 
                 const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
                 payments.unshift(initialPayment);
+
+                // If marked Active (Paid) immediately, generate the next month's rent as Pending
+                let nextPayment = null;
+                if (isPaidStatus) {
+                    const checkinDateObj = new Date((newTenant.checkin || todayStr) + 'T00:00:00');
+                    // Add 1 month logic (like in payment-actions.js)
+                    const day = checkinDateObj.getDate();
+                    checkinDateObj.setMonth(checkinDateObj.getMonth() + 1);
+                    if (checkinDateObj.getDate() < day) checkinDateObj.setDate(0);
+
+                    nextPayment = {
+                        id: newTenant.id + 2,
+                        tenantId: newTenant.id,
+                        tenant: newTenant.fullName,
+                        tenantEmail: newTenant.email || '',
+                        room: newTenant.room,
+                        type: 'Monthly Rent',
+                        method: 'N/A',
+                        amount: parseFloat(newTenant.rent || 0),
+                        dueDate: checkinDateObj.toISOString().split('T')[0],
+                        paidOn: '',
+                        status: 'Pending',
+                        notes: 'Auto-generated monthly rent.'
+                    };
+                    payments.unshift(nextPayment);
+                }
                 localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
                 // Sync to Firestore for tenant dashboard access
@@ -291,6 +322,11 @@ window.showAddTenantModal = function () {
 
                     window.db.collection('managed_payments').doc(String(initialPayment.id)).set(initialPayment)
                         .catch(err => console.error('Firestore sync error (initial payment):', err));
+
+                    if (nextPayment) {
+                        window.db.collection('managed_payments').doc(String(nextPayment.id)).set(nextPayment)
+                            .catch(err => console.error('Firestore sync error (next payment):', err));
+                    }
                 }
 
                 if (typeof window.reloadTenantsTable === 'function') {

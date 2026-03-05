@@ -9,7 +9,7 @@ window.editRoom = function (roomId) {
 
     if (!room) {
         console.error("Room not found for editing:", roomId);
-        if(window.showNotification) window.showNotification("Could not find room to edit.", "error");
+        if (window.showNotification) window.showNotification("Could not find room to edit.", "error");
         return;
     }
 
@@ -34,9 +34,7 @@ window.editRoom = function (roomId) {
                         <label>Room Type</label>
                         <select name="roomType" required>
                             <option value="Single" ${room.type === 'Single' ? 'selected' : ''}>Single</option>
-                            <option value="Double" ${room.type === 'Double' ? 'selected' : ''}>Double</option>
-                            <option value="Shared" ${room.type === 'Shared' ? 'selected' : ''}>Shared</option>
-                            <option value="Suite" ${room.type === 'Suite' ? 'selected' : ''}>Suite</option>
+                            <option value="Bedspacer" ${room.type === 'Bedspacer' ? 'selected' : ''}>Bedspacer</option>
                         </select>
                     </div>
                 </div>
@@ -46,13 +44,6 @@ window.editRoom = function (roomId) {
                     <div class="modal-form-group">
                         <label>Floor</label>
                         <input type="text" name="floor" value="${room.floor || ''}" required>
-                    </div>
-                    <div class="modal-form-group">
-                        <label>Monthly Rent (auto decimal)</label>
-                        <div class="input-with-prefix">
-                            <span class="input-prefix">₱</span>
-                            <input type="number" name="monthlyRent" value="${room.rate}" step="0.01" required>
-                        </div>
                     </div>
                 </div>
 
@@ -177,7 +168,7 @@ window.editRoom = function (roomId) {
                 errorMsg.textContent = `Room ${roomNumber} already exists!`;
                 roomInput.parentNode.appendChild(errorMsg);
             }
-            roomInput.addEventListener('input', function() {
+            roomInput.addEventListener('input', function () {
                 this.classList.remove('input-error');
                 const msg = this.parentNode.querySelector('.input-error-message');
                 if (msg) msg.remove();
@@ -195,12 +186,11 @@ window.editRoom = function (roomId) {
             number: roomNumber,
             type: formData.get('roomType'),
             floor: formData.get('floor'),
-            rate: formData.get('monthlyRent'),
             status: formData.get('status'),
             amenities: selectedAmenities,
             capacity: room.capacity || 1 // Preserve capacity or default
         };
-        
+
         // Find index and update
         const idx = window.rooms.findIndex(r => r.id == roomId);
         if (idx !== -1) {

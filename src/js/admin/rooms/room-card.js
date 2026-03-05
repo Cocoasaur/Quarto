@@ -56,8 +56,6 @@ function createRoomCardElement(room, tenantCount) {
     const card = document.createElement('div');
     card.className = 'room-card';
 
-    // Format currency
-    const rate = parseFloat(room.rate || 0).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' });
 
     // Amenities (display first 3 as pills, or just placeholders if data structure varies)
     // room.amenities is likely an array of strings e.g. ["AC", "WiFi"] from add-room.js
@@ -94,10 +92,6 @@ function createRoomCardElement(room, tenantCount) {
             <div class="room-info-row">
                 <span class="room-info-label">Floor:</span>
                 <span class="room-info-value">${room.floor || '1st Floor'}</span>
-            </div>
-            <div class="room-info-row">
-                <span class="room-info-label">Rent:</span>
-                <span class="room-info-value">${rate}/month</span>
             </div>
             <div class="room-info-row">
                 <span class="room-info-label">Tenant:</span>

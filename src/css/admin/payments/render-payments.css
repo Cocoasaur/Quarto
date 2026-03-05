@@ -10,11 +10,9 @@
 .data-table .actions {
     display: flex;
     flex-wrap: wrap;
-    /* Allows items to wrap to the next line */
     gap: 6px;
     justify-content: flex-start;
     width: 30px;
-    /* Adjust this width so only two buttons fit per row */
 }
 
 .data-table .actions .btn-sm {
@@ -22,6 +20,81 @@
     font-size: 0.85rem;
     line-height: 1.2;
     flex: 0 1 calc(50% - 4px);
-    /* Forces buttons to take up roughly half the width */
     text-align: center;
+}
+
+/* ─── Payment View Modal ─────────────────────────────────────── */
+.payment-view-modal {
+    padding: 4px 0;
+}
+
+.pvm-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 16px;
+}
+
+.pvm-status-badge {
+    font-size: 0.8rem;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-weight: 600;
+    white-space: nowrap;
+    align-self: center;
+}
+
+.pvm-divider {
+    height: 1px;
+    background: #e5e7eb;
+    margin: 16px 0;
+}
+
+.pvm-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 24px;
+}
+
+.pvm-info-block {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.pvm-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #9ca3af;
+    font-weight: 600;
+}
+
+.pvm-value {
+    font-size: 0.95rem;
+    color: #1f2937;
+    font-weight: 500;
+}
+
+.pvm-name {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #111827;
+}
+
+.pvm-amount {
+    font-size: 1rem;
+    font-weight: 700;
+    color: #059669;
+}
+
+.pvm-notes-block {
+    margin-top: 4px;
+}
+
+.pvm-notes {
+    font-size: 0.88rem;
+    color: #6b7280;
+    font-style: italic;
+    line-height: 1.5;
 }

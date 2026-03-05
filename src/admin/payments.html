@@ -23,8 +23,6 @@
                 </p>
             </div>
             <div class="header-actions">
-                <button class="btn-secondary" id="clearPaymentsBtn" onclick="window.clearAllPayments()">Clear
-                    All Payments</button>
                 <button class="btn-primary" id="addPaymentBtn">+ Add Payment</button>
             </div>
         </div>
@@ -32,23 +30,23 @@
         <div class="stats-grid">
             <div class="stat-card" style="background: linear-gradient(135deg, #059669 0%, #047857 100%); color: white;">
                 <div class="stat-title">Total Revenue</div>
-                <div class="stat-value">₱---</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Increased by 12.5%</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="statTotalRevenue">₱0.00</div>
+                <span class="stat-badge" id="badgeTotalRevenue"></span>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white;">
                 <div class="stat-title">Pending Payments</div>
-                <div class="stat-value">-</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Increased by 12.5%</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="statPendingPayments">₱0.00</div>
+                <span class="stat-badge" id="badgePendingPayments"></span>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); color: white;">
                 <div class="stat-title">Overdue Amount</div>
-                <div class="stat-value">-</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Increased by 0.5%</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="statOverdueAmount">₱0.00</div>
+                <span class="stat-badge" id="badgeOverdueAmount"></span>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: white;">
                 <div class="stat-title">Total Transactions</div>
-                <div class="stat-value">-</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">New</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="statTotalTransactions">0</div>
+                <span class="stat-badge" id="badgeTotalTransactions"></span>
             </div>
         </div>
 
@@ -86,6 +84,7 @@
 
     <script src="../js/components/modal.js"></script>
     <script src="../js/admin/payments/add-payment.js"></script>
+    <script src="../js/admin/payments/payment-actions.js"></script>
     <script src="../js/admin/payments/render-payments.js"></script>
     <script src="../js/admin/payments/search-tenant-payment.js"></script>
 </body>

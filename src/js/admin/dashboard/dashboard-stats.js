@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
 function getCurrentStats() {
     const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
     const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
+    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
     const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
     const normalizeRoom = (value) => String(value || '').trim().toLowerCase();
     const isCurrentTenantAssignment = (tenant) => {
@@ -64,12 +65,15 @@ function getCurrentStats() {
 
     return {
         monthlyRevenue: tenants
-            .filter(tenant => tenant.status === 'Active')
-            .reduce((sum, tenant) => sum + parseFloat(tenant.rent || 0), 0),
+            .filter(tenant => normalizeStatus(tenant.status) === 'active')
+            .reduce((sum, tenant) => sum + parseFloat(String(tenant.rent || '0').replace(/,/g, '')), 0),
         occupiedRooms: occupiedRooms,
         totalRooms: rooms.length > 0 ? rooms.length : occupiedRooms,
-        pendingPayments: tenants.filter(tenant => tenant.status === 'Overdue').length,
-        maintenanceIssues: rooms.filter(room => normalizeStatus(room.status) === 'maintenance').length,
+        pendingPayments: payments.filter(p => normalizeStatus(p.status) === 'pending').length,
+        maintenanceIssues: rooms.filter(room => {
+            const status = normalizeStatus(room.status);
+            return status === 'maintenance' || status === 'under maintenance';
+        }).length,
         timestamp: new Date().toISOString()
     };
 }
@@ -78,18 +82,18 @@ function getCurrentStats() {
 function updateDashboardStats() {
     // Get the baseline from the last time the page was loaded.
     const previousStats = JSON.parse(localStorage.getItem('quarto_dashboard_stats')) || {};
-    
+
     // Calculate the most current stats.
     const currentStats = getCurrentStats();
 
     updateStatCard('monthlyRevenue', `₱${currentStats.monthlyRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, calculatePercentageChange(previousStats.monthlyRevenue, currentStats.monthlyRevenue));
-    
+
     const prevOccupancyRatio = (previousStats.totalRooms > 0) ? (previousStats.occupiedRooms / previousStats.totalRooms) : 0;
     const currentOccupancyRatio = (currentStats.totalRooms > 0) ? (currentStats.occupiedRooms / currentStats.totalRooms) : 0;
     updateStatCard('roomsOccupied', `${currentStats.occupiedRooms}/${currentStats.totalRooms}`, calculatePercentageChange(prevOccupancyRatio, currentOccupancyRatio, true));
 
     updateStatCard('pendingPayments', currentStats.pendingPayments, calculatePercentageChange(previousStats.pendingPayments, currentStats.pendingPayments));
-    
+
     updateStatCard('maintenanceIssues', currentStats.maintenanceIssues, calculatePercentageChange(previousStats.maintenanceIssues, currentStats.maintenanceIssues));
 
     // Expose data for charts
@@ -98,9 +102,9 @@ function updateDashboardStats() {
         rooms: JSON.parse(localStorage.getItem('quarto_rooms')) || [],
         payments: JSON.parse(localStorage.getItem('quarto_payments')) || []
     };
-    
+
     // Trigger chart update if charts are initialized
-    if(window.updateAllCharts) {
+    if (window.updateAllCharts) {
         window.updateAllCharts();
     }
 
@@ -139,10 +143,10 @@ function calculatePercentageChange(previous, current, isRatio = false) {
     if (previous === current) {
         return { text: 'No change', direction: 'neutral' };
     }
-    
+
     if (previous === 0) {
         if (current > 0) {
-            return { text: 'Increased', direction: 'increase' }; 
+            return { text: 'Increased', direction: 'increase' };
         }
         return { text: 'No change', direction: 'neutral' };
     }

@@ -44,16 +44,24 @@ window.renderTenantsTable = function () {
     // Sort tenants by ID in descending order (newest first)
     window.tenants.sort((a, b) => b.id - a.id);
 
+    // Get all payments to lookup due dates
+    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
+
     window.tenants.forEach((tenant) => {
         const row = document.createElement('tr');
         row.setAttribute('data-id', tenant.id);
 
         const formattedRent = parseFloat(tenant.rent).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+        // Find current pending/overdue payment for this tenant to show due date
+        const currentPayment = payments.find(p => p.tenantId == tenant.id && (p.status === 'Pending' || p.status === 'Overdue'));
+        const dueDateDisplay = currentPayment && currentPayment.dueDate ? currentPayment.dueDate : '—';
+
         row.innerHTML = `
             <td>${tenant.fullName}</td>
             <td>${tenant.room || 'N/A'}</td>
             <td>₱${formattedRent}</td>
+            <td>${dueDateDisplay}</td>
             <td><span class="status-badge ${tenant.status.toLowerCase()}">${tenant.status}</span></td>
             <td>
                 <div class="actions">

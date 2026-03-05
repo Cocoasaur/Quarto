@@ -13,9 +13,10 @@ document.addEventListener('DOMContentLoaded', () => {
 function openAnnouncementModal() {
     const formHtml = `
         <form id="announcementForm" class="announcement-form-section">
-            <div class="modal-form-group">
-                <label>To</label>
-                <input type="text" name="recipient" placeholder="Recipients; All Tenants '@all' or Tenant '@ tenantname'" required>
+            <div class="modal-form-group position-relative" style="position: relative;">
+                <label>To <span style="font-size: 11px; color:#6b7280; font-weight:normal;">(Use @ to mention a tenant or @all)</span></label>
+                <input type="text" name="recipient" id="announcementRecipient" placeholder="@all or @tenant_name" autocomplete="off" required>
+                <div id="adminMentionDropdown" class="mention-dropdown" style="display:none; position: absolute; top: 100%; left: 0; right: 0; background: white; border: 1px solid #e5e7eb; border-radius: 6px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); z-index: 50; max-height: 150px; overflow-y: auto;"></div>
             </div>
             
             <div class="modal-form-group">
@@ -23,6 +24,11 @@ function openAnnouncementModal() {
                 <input type="text" name="subject" placeholder="Subject" required>
             </div>
             
+            <div class="modal-form-group">
+                <label>Message Content</label>
+                <textarea name="message" placeholder="Message here..." required></textarea>
+            </div>
+
             <div class="modal-form-group">
                 <label>Notice Type</label>
                 <select name="noticeType" placeholder="Payment, Lease, Maintenance, General" required>
@@ -33,15 +39,10 @@ function openAnnouncementModal() {
                 </select>
             </div>
             
-            <div class="modal-form-group">
-                <label>Message Content</label>
-                <textarea name="message" placeholder="Message here..." required></textarea>
-            </div>
-            
             <div class="modal-form-row">
                 <div class="modal-form-group">
-                    <label>Schedule Send</label>
-                    <input type="date" name="scheduleDate" required>
+                    <label>Schedule Send <span style="color:#64748b;font-size:12px;">(Optional)</span></label>
+                    <input type="date" name="scheduleDate">
                 </div>
                 <div class="modal-form-group">
                     <label>Priority</label>
@@ -51,16 +52,6 @@ function openAnnouncementModal() {
                         <option value="Low">Low</option>
                     </select>
                 </div>
-            </div>
-            
-            <div class="modal-form-group">
-                <label>Delivery Method:</label>
-                <div class="delivery-method-group">
-                    <button type="button" class="delivery-btn" data-value="Email">Email</button>
-                    <button type="button" class="delivery-btn" data-value="SMS">SMS</button>
-                    <button type="button" class="delivery-btn active" data-value="Both">Both</button>
-                </div>
-                <input type="hidden" name="deliveryMethod" id="deliveryMethodInput" value="Both">
             </div>
         </form>
     `;
@@ -75,7 +66,35 @@ function openAnnouncementModal() {
         onConfirm: () => {
             const form = document.getElementById('announcementForm');
             if (form && form.checkValidity()) {
-                handleSendAnnouncement(form, modal);
+                const recipient = form.elements['recipient'].value.trim();
+                if (!recipient.startsWith('@')) {
+                    if (window.showNotification) {
+                        window.showNotification('Recipient must start with @', 'error');
+                    } else if (typeof Modal !== 'undefined') {
+                        new Modal({ title: 'Error', content: '<p style="text-align:center; padding: 20px 0;">Recipient must start with @</p>', width: 'small', cancelText: 'OK', showCloseButton: false }).open();
+                    } else { alert('Recipient must start with @'); }
+                    return;
+                }
+
+                if (window.showGlobalConfirmation) {
+                    window.showGlobalConfirmation('Confirm Send', 'Are you sure you want to send this announcement?', () => {
+                        handleSendAnnouncement(form, modal);
+                    });
+                } else if (typeof Modal !== 'undefined') {
+                    const sendModal = new Modal({
+                        title: 'Confirm Send',
+                        content: '<p style="margin: 0; color: #374151;">Are you sure you want to send this announcement?</p>',
+                        width: 'small',
+                        showCloseButton: false,
+                        confirmText: 'Send',
+                        cancelText: 'Cancel',
+                        onConfirm: () => {
+                            handleSendAnnouncement(form, modal);
+                            sendModal.close();
+                        }
+                    });
+                    sendModal.open();
+                }
             } else {
                 form.reportValidity();
             }
@@ -91,20 +110,81 @@ function openAnnouncementModal() {
         cancelBtn.classList.add('cancel-announcement');
     }
 
-    const deliveryBtns = modalOverlay.querySelectorAll('.delivery-btn');
-    const deliveryInput = modalOverlay.querySelector('#deliveryMethodInput');
+    // Setup Mentions Autocomplete
+    setTimeout(setupAdminMentionsAutocomplete, 100);
+}
 
-    deliveryBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            deliveryBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            deliveryInput.value = btn.getAttribute('data-value');
-        });
+function setupAdminMentionsAutocomplete() {
+    const input = document.getElementById('announcementRecipient');
+    const dropdown = document.getElementById('adminMentionDropdown');
+    if (!input || !dropdown) return;
+
+    // Build lists
+    const special = [{ id: 'all', name: 'All Tenants', email: 'all' }];
+    const tenantsData = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    const allOptions = [...special, ...tenantsData];
+
+    input.addEventListener('input', (e) => {
+        const val = e.target.value;
+        if (val.startsWith('@')) {
+            const search = val.substring(1).toLowerCase();
+            const matches = allOptions.filter(t =>
+                (t.name && t.name.toLowerCase().includes(search)) ||
+                (t.email && t.email.toLowerCase().includes(search)) ||
+                (typeof t === 'string' && t.toLowerCase().includes(search)) ||
+                (t.id === 'all' && 'all tenants'.includes(search))
+            );
+
+            if (matches.length > 0) {
+                dropdown.innerHTML = matches.map(m => `
+                    <div class="mention-item" style="padding: 10px 15px; cursor: pointer; border-bottom: 1px solid #f3f4f6;" onclick="selectAdminMention('@${m.name === 'All Tenants' ? 'all' : (m.name || m)}')">
+                        <strong>${m.name || m}</strong> ${m.email && m.id !== 'all' ? `<span style="font-size:11px; color:#6b7280;">(${m.email})</span>` : ''}
+                    </div>
+                `).join('');
+                dropdown.style.display = 'block';
+            } else {
+                dropdown.style.display = 'none';
+            }
+        } else {
+            dropdown.style.display = 'none';
+        }
+    });
+
+    window.selectAdminMention = function (name) {
+        input.value = name;
+        dropdown.style.display = 'none';
+        input.focus();
+    };
+
+    // Close on click outside
+    document.addEventListener('click', (e) => {
+        if (e.target !== input && !dropdown.contains(e.target)) {
+            dropdown.style.display = 'none';
+        }
     });
 }
 
-function handleSendAnnouncement(form, modal) {
+async function handleSendAnnouncement(form, modal) {
     const formData = new FormData(form);
+
+    // Fetch the logged-in admin's real name from Firestore
+    let postedByName = 'Admin';
+    if (window.auth && window.db) {
+        const user = window.auth.currentUser;
+        if (user) {
+            try {
+                const doc = await window.db.collection('admins').doc(user.uid).get();
+                if (doc.exists) {
+                    const d = doc.data();
+                    const full = [(d.firstName || '').trim(), (d.lastName || '').trim()].filter(Boolean).join(' ');
+                    if (full) postedByName = full;
+                }
+            } catch (e) {
+                console.warn('Could not fetch admin name:', e);
+            }
+        }
+    }
+
     const announcement = {
         id: Date.now(),
         recipient: formData.get('recipient'),
@@ -113,9 +193,9 @@ function handleSendAnnouncement(form, modal) {
         message: formData.get('message'),
         scheduleDate: formData.get('scheduleDate'),
         priority: formData.get('priority'),
-        deliveryMethod: formData.get('deliveryMethod'),
         timestamp: new Date().toISOString(),
-        status: 'Scheduled'
+        status: 'Scheduled',
+        postedByName
     };
 
     // Store in localStorage for now
@@ -132,8 +212,17 @@ function handleSendAnnouncement(form, modal) {
     // Show confirmation and close
     if (window.showNotification) {
         window.showNotification('Announcement scheduled successfully!', 'success');
+    } else if (typeof Modal !== 'undefined') {
+        new Modal({
+            title: 'Success',
+            content: '<p style="text-align:center; padding: 20px 0;">Announcement scheduled successfully!</p>',
+            width: 'small',
+            cancelText: 'OK',
+            showCloseButton: false
+        }).open();
     } else {
-        alert('Announcement scheduled successfully!');
+        // Fallback for absolutely no modal system
+        console.log('Announcement scheduled successfully');
     }
 
     modal.close();
