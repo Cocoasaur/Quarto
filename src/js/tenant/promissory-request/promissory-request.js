@@ -16,6 +16,7 @@ let myRequests = [];
 let unsubscribeMyRequests = null;
 let activeRequestId = null;
 let usingFallbackMyRequestsQuery = false;
+let myRequestsDateFilter = { from: "", to: "" };
 
 /* -----------------------
    Helpers
@@ -52,6 +53,78 @@ function getSortableTimestamp(value) {
   }
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function parseDateInputToTimestamp(dateValue, endOfDay = false) {
+  if (!dateValue) return null;
+
+  const d = new Date(`${dateValue}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return null;
+
+  if (endOfDay) d.setHours(23, 59, 59, 999);
+  return d.getTime();
+}
+
+function isDateRangeInvalid() {
+  if (!myRequestsDateFilter.from || !myRequestsDateFilter.to) return false;
+
+  const fromTs = parseDateInputToTimestamp(myRequestsDateFilter.from);
+  const toTs = parseDateInputToTimestamp(myRequestsDateFilter.to, true);
+  if (fromTs === null || toTs === null) return false;
+
+  return fromTs > toTs;
+}
+
+function getFilteredMyRequests() {
+  const hasFrom = Boolean(myRequestsDateFilter.from);
+  const hasTo = Boolean(myRequestsDateFilter.to);
+
+  if (!hasFrom && !hasTo) return myRequests;
+
+  const fromTs = hasFrom ? parseDateInputToTimestamp(myRequestsDateFilter.from) : null;
+  const toTs = hasTo ? parseDateInputToTimestamp(myRequestsDateFilter.to, true) : null;
+
+  return myRequests.filter((r) => {
+    const submittedTs = getSortableTimestamp(r.createdAt || r.timestamp);
+    if (!submittedTs) return false;
+
+    if (fromTs !== null && submittedTs < fromTs) return false;
+    if (toTs !== null && submittedTs > toTs) return false;
+    return true;
+  });
+}
+
+function formatDateFilterRangeLabel() {
+  const from = myRequestsDateFilter.from ? formatDateFromAny(myRequestsDateFilter.from) : "";
+  const to = myRequestsDateFilter.to ? formatDateFromAny(myRequestsDateFilter.to) : "";
+
+  if (from && to) return `from ${from} to ${to}`;
+  if (from) return `from ${from}`;
+  if (to) return `up to ${to}`;
+  return "";
+}
+
+function applyMyRequestDateFilterFromUI() {
+  const fromInput = document.getElementById("requestDateFrom");
+  const toInput = document.getElementById("requestDateTo");
+
+  myRequestsDateFilter = {
+    from: fromInput?.value || "",
+    to: toInput?.value || "",
+  };
+
+  renderMyRequests();
+}
+
+function clearMyRequestDateFilter() {
+  const fromInput = document.getElementById("requestDateFrom");
+  const toInput = document.getElementById("requestDateTo");
+
+  if (fromInput) fromInput.value = "";
+  if (toInput) toInput.value = "";
+
+  myRequestsDateFilter = { from: "", to: "" };
+  renderMyRequests();
 }
 
 function normalizeReasonCategoryForStorage(reasonRaw) {
@@ -191,7 +264,20 @@ function renderMyRequests() {
     return;
   }
 
-  list.innerHTML = myRequests
+  if (isDateRangeInvalid()) {
+    list.innerHTML = `<p class="empty-state">Invalid date range. "From Date" must be earlier than or equal to "To Date".</p>`;
+    return;
+  }
+
+  const requestsToRender = getFilteredMyRequests();
+
+  if (requestsToRender.length === 0) {
+    const rangeLabel = formatDateFilterRangeLabel();
+    list.innerHTML = `<p class="empty-state">No promissory requests found ${rangeLabel ? `${rangeLabel}.` : "for the selected date."}</p>`;
+    return;
+  }
+
+  list.innerHTML = requestsToRender
     .map((r) => {
       const status = normalizeStatus(r.status);
       const submittedOn = formatDateFromAny(r.createdAt || r.timestamp);
@@ -235,6 +321,18 @@ function renderMyRequests() {
       `;
     })
     .join("");
+}
+
+function bindMyRequestDateFilter() {
+  const fromInput = document.getElementById("requestDateFrom");
+  const toInput = document.getElementById("requestDateTo");
+  const clearBtn = document.getElementById("clearRequestDateFilter");
+
+  fromInput?.addEventListener("change", applyMyRequestDateFilterFromUI);
+  fromInput?.addEventListener("input", applyMyRequestDateFilterFromUI);
+  toInput?.addEventListener("change", applyMyRequestDateFilterFromUI);
+  toInput?.addEventListener("input", applyMyRequestDateFilterFromUI);
+  clearBtn?.addEventListener("click", clearMyRequestDateFilter);
 }
 
 /* -----------------------
@@ -281,6 +379,26 @@ function closeTenantDetailsModal() {
   activeRequestId = null;
   modal.classList.remove("active");
   document.body.classList.remove("modal-open");
+}
+
+function openSubmitSuccessModal() {
+  const modal = document.getElementById("submitSuccessModal");
+  if (!modal) {
+    document.getElementById("myRequestsTabBtn")?.click();
+    return;
+  }
+
+  modal.classList.add("active");
+  document.body.classList.add("modal-open");
+}
+
+function closeSubmitSuccessModal() {
+  const modal = document.getElementById("submitSuccessModal");
+  if (modal) {
+    modal.classList.remove("active");
+  }
+  document.body.classList.remove("modal-open");
+  document.getElementById("myRequestsTabBtn")?.click();
 }
 
 /* -----------------------
@@ -377,11 +495,8 @@ async function handleSubmit(e) {
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     });
 
-    alert("Promissory request submitted successfully!");
     document.getElementById("promissoryForm")?.reset();
-
-    // Optional: go to My Requests tab after submit
-    document.getElementById("myRequestsTabBtn")?.click();
+    openSubmitSuccessModal();
   } catch (err) {
     console.error("Submit failed:", err);
     alert("Submit failed. Check console (F12) for Firestore rules/index errors.");
@@ -397,6 +512,7 @@ document.addEventListener("DOMContentLoaded", function () {
   document.getElementById("promissoryForm")?.addEventListener("submit", handleSubmit);
 
   initContactNumberInput();
+  bindMyRequestDateFilter();
 
   // Wire My Requests click handlers (View/Cancel)
   document.getElementById("requestsList")?.addEventListener("click", (e) => {
@@ -416,6 +532,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // Modal close
   document.getElementById("tenantModalCloseBtn")?.addEventListener("click", closeTenantDetailsModal);
   document.getElementById("tenantModalXBtn")?.addEventListener("click", closeTenantDetailsModal);
+  document.getElementById("submitSuccessContinueBtn")?.addEventListener("click", closeSubmitSuccessModal);
 
   const overlay = document.getElementById("tenantRequestDetailsModal");
   overlay?.addEventListener("click", (evt) => {

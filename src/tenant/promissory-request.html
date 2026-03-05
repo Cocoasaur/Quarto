@@ -29,7 +29,7 @@
                 </button>
                 <button class="tab-btn" id="myRequestsTabBtn" onclick="switchPromissoryTab('my-requests', event)">
                     <span>🎫 My Requests</span>
-                    <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
+                    <span class="tab-badge" id="ticketCount">0</span> <!-- TAB BADGE IMPLEMENTED -->
                 </button>
             </div>
 
@@ -110,8 +110,19 @@
 
             <div class="tab-content" id="my-requests-tab">
                 <h2 style="margin-bottom: 20px;">My Promissory Note Requests</h2>
+                <div class="my-requests-search" role="search" aria-label="Search promissory requests by date">
+                    <div class="search-date-group">
+                        <label for="requestDateFrom">From Date</label>
+                        <input type="date" id="requestDateFrom" aria-label="Filter requests from date">
+                    </div>
+                    <div class="search-date-group">
+                        <label for="requestDateTo">To Date</label>
+                        <input type="date" id="requestDateTo" aria-label="Filter requests to date">
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-search-clear" id="clearRequestDateFilter">Clear</button>
+                </div>
                 <div id="requestsList" class="requests-list">
-                    <!-- Requests will be populated by JavaScript -->
+                    <!-- Refer to promissory_request.js -->
 
                 </div>
             </div>
@@ -174,32 +185,21 @@
         </div>
     </div>
 
-    <div id="submitConfirmModal" class="request-details-modal" role="dialog" aria-modal="true"
-        aria-labelledby="submitConfirmTitle">
+    <div id="submitSuccessModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="submitSuccessTitle">
         <div class="request-details-modal-content submit-confirm-content">
             <div class="request-modal-header">
-                <h3 id="submitConfirmTitle">Confirm Submission</h3>
-                <button type="button" class="modal-x-btn" id="submitConfirmXBtn" aria-label="Close modal">&times;</button>
+                <h3 id="submitSuccessTitle">Promissory Request Submitted</h3>
             </div>
-
             <div class="request-modal-body">
-                <p class="confirm-message" id="submitConfirmMessage">
-                    You are about to submit this promissory request. Please confirm before proceeding.
-                </p>
-                <div class="confirm-summary">
-                    <p><strong>Amount Due:</strong> <span id="confirmAmount">N/A</span></p>
-                    <p><strong>Proposed Payment Date:</strong> <span id="confirmProposedDate">N/A</span></p>
-                    <p><strong>Room Number:</strong> <span id="confirmRoom">N/A</span></p>
-                </div>
+                <p class="confirm-message">Your request has been submitted successfully.</p>
             </div>
-
             <div class="request-modal-footer">
-                <button type="button" class="btn btn-secondary" id="submitConfirmCancelBtn">Cancel</button>
-                <button type="button" class="btn btn-primary" id="submitConfirmSubmitBtn">Confirm Submit</button>
+                <button type="button" class="btn btn-primary" id="submitSuccessContinueBtn">Continue</button>
             </div>
         </div>
     </div>
-
+    <!--Firestore Configuration-->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>

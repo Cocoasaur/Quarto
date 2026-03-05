@@ -23,12 +23,12 @@
 
         <div class="tabs-container">
             <div class="tabs-header">
-                <button class="tab-btn active" onclick="switchTab('submit')">
+                <button class="tab-btn active" id="submitTicketTabBtn" onclick="switchTicketTab('submit', event)">
                     <span>+ Submit New Ticket</span>
                 </button>
-                <button class="tab-btn" onclick="switchTab('my-tickets')">
-                    <span>🎫 My Tickets</span>
-                    <span class="tab-badge" id="ticketCount">0</span> <!-- Needs Backend Implementation-->
+                <button class="tab-btn" id="myTicketsTabBtn" onclick="switchTicketTab('my-tickets', event)">
+                    <span>My Tickets</span>
+                    <span class="tab-badge" id="ticketCount">0</span>
                 </button>
             </div>
 
@@ -38,11 +38,11 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Subject</label>
-                            <input type="text" placeholder="Brief description of your concern" required>
+                            <input type="text" id="ticketSubject" placeholder="Brief description of your concern" required>
                         </div>
                         <div class="form-group">
                             <label>Category</label>
-                            <select required aria-label="options">
+                            <select id="ticketCategory" required aria-label="ticketCategory">
                                 <option value="">Select a category</option>
                                 <option value="maintenance">Maintenance</option>
                                 <option value="electrical">Electrical</option>
@@ -55,7 +55,7 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Priority Level</label>
-                            <select required aria-label="options">
+                            <select id="ticketPriority" required aria-label="ticketPriority">
                                 <option value="">Select a priority level</option>
                                 <option value="low">Low</option>
                                 <option value="medium">Medium</option>
@@ -64,47 +64,117 @@
                         </div>
                         <div class="form-group">
                             <label>Room Number</label>
-                            <input type="text" placeholder="Room number" required>
+                            <input type="text" id="ticketRoomNumber" placeholder="Room number" required>
                         </div>
                     </div>
 
                     <div class="form-row">
                         <div class="form-group">
                             <label>Contact Number</label>
-                            <input type="tel" placeholder="Contact number" required>
+                            <input type="tel" id="ticketContactNumber" placeholder="Contact number" required>
                         </div>
                         <div class="form-group">
                             <label>Email Address</label>
-                            <input type="email" placeholder="Email address" required>
+                            <input type="email" id="ticketEmailAddress" placeholder="Email address" required>
                         </div>
                     </div>
 
                     <div class="form-group">
                         <label>Detailed Description</label>
-                        <textarea rows="5" placeholder="Please provide detailed information about your concern..."
+                        <textarea id="ticketDetailedDescription" rows="5" placeholder="Please provide detailed information about your concern..."
                             required></textarea>
                     </div>
 
                     <div class="form-actions">
-                        <button type="submit" class="btn-submit">Submit Ticket</button>
+                        <button type="button" class="btn btn-secondary" id="clearTicketFormBtn">Clear Form</button>
+                        <button type="submit" class="btn btn-primary" id="submitTicketBtn">Submit Ticket</button>
                     </div>
                 </form>
             </div>
 
-            <!-- My Tickets Tab (Sample) -->
             <div class="tab-content" id="my-tickets-tab">
                 <h2 style="margin-bottom: 20px;">My Tickets</h2>
-                <div class="tickets-list">
-                    <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this
-                        time
-                    </p>
-
+                <div id="ticketsList" class="tickets-list">
+                    <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this time</p>
                 </div>
-
             </div>
-
+        </div>
     </main>
 
+    <div id="tenantTicketDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="tenantTicketModalTitle">
+        <div class="request-details-modal-content">
+            <div class="request-modal-header">
+                <h3 id="tenantTicketModalTitle">Ticket Details</h3>
+                <button type="button" class="modal-x-btn" id="ticketModalXBtn" aria-label="Close modal">&times;</button>
+            </div>
+
+            <div class="request-modal-body">
+                <div class="request-detail-row">
+                    <span class="detail-label">Status</span>
+                    <span class="ticket-status pending" id="tenantTicketModalStatus">Pending</span>
+                </div>
+
+                <div class="request-detail-grid">
+                    <div class="detail-box">
+                        <span class="detail-label">Subject</span>
+                        <span class="detail-value" id="tenantTicketModalSubject">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Category</span>
+                        <span class="detail-value" id="tenantTicketModalCategory">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Priority</span>
+                        <span class="detail-value" id="tenantTicketModalPriority">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Room Number</span>
+                        <span class="detail-value" id="tenantTicketModalRoom">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Contact Number</span>
+                        <span class="detail-value" id="tenantTicketModalContact">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Email Address</span>
+                        <span class="detail-value" id="tenantTicketModalEmail">N/A</span>
+                    </div>
+                </div>
+
+                <div class="detail-box detail-box-full">
+                    <span class="detail-label">Detailed Description</span>
+                    <p class="detail-text" id="tenantTicketModalDescription">N/A</p>
+                </div>
+
+                <p class="submitted-line" id="tenantTicketModalSubmittedOn">Submitted on N/A</p>
+            </div>
+
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="ticketModalCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="ticketSubmitSuccessModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="ticketSubmitSuccessTitle">
+        <div class="request-details-modal-content submit-success-content">
+            <div class="request-modal-header">
+                <h3 id="ticketSubmitSuccessTitle">Ticket Submitted</h3>
+            </div>
+            <div class="request-modal-body">
+                <p class="confirm-message">Your ticket has been submitted successfully.</p>
+            </div>
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-primary" id="ticketSubmitSuccessContinueBtn">Continue</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
     <script src="../js/tenant/support-tickets/support-tickets.js"></script>
 </body>
 
