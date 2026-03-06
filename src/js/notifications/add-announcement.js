@@ -30,7 +30,7 @@ function openAnnouncementModal() {
             </div>
 
             <div class="modal-form-group">
-                <label>Notice Type</label>
+                <label>Category</label>
                 <select name="noticeType" placeholder="Payment, Lease, Maintenance, General" required>
                     <option value="Payment">Payment</option>
                     <option value="Lease">Lease</option>
@@ -185,11 +185,16 @@ async function handleSendAnnouncement(form, modal) {
         }
     }
 
+    const selectedCategory = formData.get('noticeType') || 'General';
+
     const announcement = {
         id: Date.now(),
         recipient: formData.get('recipient'),
         subject: formData.get('subject'),
-        noticeType: formData.get('noticeType'),
+        // Keep admin-selected category for admin Inbox log.
+        category: selectedCategory,
+        // Tenant Inbox delivery is forced to General.
+        noticeType: 'General',
         message: formData.get('message'),
         scheduleDate: formData.get('scheduleDate'),
         priority: formData.get('priority'),
@@ -227,7 +232,7 @@ async function handleSendAnnouncement(form, modal) {
 
     modal.close();
 
-    // Refresh table if the function exists
+    // Refresh admin Inbox announcements if the renderer is available.
     if (window.renderAnnouncements) {
         window.renderAnnouncements();
     }

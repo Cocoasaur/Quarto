@@ -1,353 +1,1084 @@
-/* ============================================
-   QUARTO - NOTIFICATIONS MANAGEMENT
-   Ready for backend integration
-   ============================================ */
+(function () {
+    const VALID_TABS = new Set(['announcements', 'tickets', 'promissory-notes', 'pending-approvals']);
+    const TICKETS_STORAGE_KEY = 'quarto_tickets';
+    const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
+    const INBOX_REFRESH_INTERVAL_MS = 3000;
 
-// Module-level cache for the logged-in admin's real name
-let currentAdminName = null;
-
-async function fetchAndCacheAdminName() {
-    if (currentAdminName) return currentAdminName;
-    if (!window.auth || !window.db) return null;
-    const user = window.auth.currentUser;
-    if (!user) return null;
-    try {
-        const doc = await window.db.collection('admins').doc(user.uid).get();
-        if (doc.exists) {
-            const d = doc.data();
-            const full = [(d.firstName || '').trim(), (d.lastName || '').trim()].filter(Boolean).join(' ');
-            if (full) currentAdminName = full;
-        }
-    } catch (e) {
-        console.warn('Could not fetch admin name:', e);
-    }
-    return currentAdminName;
-}
-
-function switchTab(tabName) {
-    // Remove active class from all tabs and content
-    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
-
-    // Add active class to clicked tab and corresponding content
-    if (event) event.target.classList.add('active');
-    document.getElementById(`${tabName}-tab`).classList.add('active');
-}
-
-// --- Unified Render Logic ---
-function generateItemHTML(item, isTenant) {
-    if (isTenant) {
-        const typeCls = (item.noticeType || 'general').toLowerCase();
-        const displayType = item.noticeType || 'Message';
-        return `
-        <div class="notification-item low">
-            <div class="notification-info">
-                <div class="notification-header">
-                    <span class="type-badge ${typeCls}">${displayType}</span>
-                    <span style="font-size: 11px; color: #6b7280;">${formatDate((item.timestamp || '').split('T')[0])}</span>
-                </div>
-                <h3>${item.subject}</h3>
-                <p>${item.message}</p>
-                <div class="notification-meta" style="justify-content: space-between; align-items: center; display: flex;">
-                    <div>
-                        <span style="display:block; margin-bottom: 4px; font-weight: 500; color: #4b5563;">From: ${item.senderName || item.sender || 'Tenant'} (Tenant)</span>
-                    </div>
-                </div>
-            </div>
-            <div class="notification-actions">
-                <button class="btn-icon" onclick="deleteAdminMessage(${item.id})">🗑️</button>
-            </div>
-        </div>
-        <!-- Replies Container -->
-        <div class="replies-container" style="padding: 16px 20px; background: #fafafa; border-radius: 0 0 12px 12px; border: 1px solid #e5e7eb; border-top: none;">
-            ${renderReplies(item.id)}
-            <div style="margin-top: 12px;">
-                <button class="btn-primary" style="padding: 6px 12px; font-size: 13px;" onclick="openAdminReplyModal(${item.id}, '${(item.subject || '').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')">Reply</button>
-            </div>
-        </div>
-        </div>`;
-    } else {
-        const prioCls = (item.priority || 'low').toLowerCase();
-        const typeCls = (item.noticeType || 'general').toLowerCase();
-        const displayType = item.noticeType || 'General';
-        const displayPrio = item.priority || 'Low';
-        return `
-        <div class="notification-item ${prioCls}">
-            <div class="notification-info">
-                <div class="notification-header">
-                    <span class="type-badge ${typeCls}">${displayType}</span>
-                    <span class="priority-label">${displayPrio} Priority</span>
-                </div>
-                <h3>${item.subject}</h3>
-                <p>${item.message}</p>
-                <div class="notification-meta">
-                    <span>To: ${item.recipient}</span> • 
-                    <span>Scheduled: ${item.scheduleDate ? formatDate(item.scheduleDate) : 'Not Set'}</span>
-                </div>
-            </div>
-            <div class="notification-actions">
-                <button class="btn-icon" onclick="deleteAnnouncement(${item.id})">🗑️</button>
-            </div>
-        </div>
-        <!-- Replies Container -->
-        <div class="replies-container" style="padding: 16px 20px; background: #fafafa; border-radius: 0 0 12px 12px; border: 1px solid #e5e7eb; border-top: none;">
-            ${renderReplies(item.id)}
-            <div style="margin-top: 12px;">
-                <button class="btn-primary" style="padding: 6px 12px; font-size: 13px;" onclick="openAdminReplyModal(${item.id}, '${(item.subject || '').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')">Reply</button>
-            </div>
-        </div>
-        </div>`;
-    }
-}
-
-function renderReplies(parentId) {
-    const replies = JSON.parse(localStorage.getItem('quarto_replies')) || [];
-    const thread = replies.filter(r => r.parentId === parentId).sort((a, b) => a.id - b.id);
-
-    if (thread.length === 0) return '';
-
-    return thread.map(r => {
-        const isAdmin = r.senderRole === 'Admin';
-        const bg = isAdmin ? '#eff6ff' : '#ffffff';
-        const border = isAdmin ? '#3b82f6' : '#d1d5db';
-        const text = isAdmin ? '#1d4ed8' : '#374151';
-        const displayName = isAdmin
-            ? `${r.senderName || 'Admin'} (Admin)`
-            : `${r.senderName || r.sender || 'Tenant'} (Tenant)`;
-        return `
-        <div class="reply-item" style="margin-left: 20px; padding: 12px; background: ${bg}; border-radius: 8px; margin-bottom: 8px; border-left: 3px solid ${border}; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-            <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-                <strong style="font-size: 13px; color: ${text};">${displayName}</strong>
-                <span style="font-size: 11px; color: #9ca3af;">${formatDateString(r.timestamp)}</span>
-            </div>
-            <p style="font-size: 13px; color: #4b5563; margin: 0 0 8px 0;">${r.message}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 8px;">
-                ${isAdmin ?
-                `<button style="font-size: 11px; padding: 4px 8px; border: none; background: #ef4444; color: white; border-radius: 4px; cursor: pointer;" onclick="deleteReply(${r.id})">Delete</button>`
-                : ''}
-            </div>
-        </div>
-    `}).join('');
-}
-
-window.deleteReply = function (replyId) {
-    if (typeof Modal === 'undefined') return;
-
-    const confirmModal = new Modal({
-        title: 'Delete Reply',
-        content: '<p style="margin: 0; color: #374151;">Are you sure you want to delete this reply?</p>',
-        width: 'small',
-        showCloseButton: false,
-        confirmText: 'Delete',
-        cancelText: 'Cancel',
-        onConfirm: () => {
-            let replies = JSON.parse(localStorage.getItem('quarto_replies')) || [];
-            replies = replies.filter(r => r.id !== replyId);
-            localStorage.setItem('quarto_replies', JSON.stringify(replies));
-            renderAllTabs();
-            confirmModal.close();
-        }
-    });
-
-    // Style confirm button as danger
-    setTimeout(() => {
-        const confirmBtn = confirmModal.overlay.querySelector('.confirm-action');
-        if (confirmBtn) confirmBtn.style.backgroundColor = '#ef4444';
-    }, 0);
-
-    confirmModal.open();
-};
-
-window.openAdminReplyModal = function (parentId, subject) {
-    if (typeof Modal === 'undefined') return;
-
-    const safeSubject = subject.replace(/"/g, '&quot;');
-    const modal = new Modal({
-        title: 'Reply',
-        content: `
-            <form id="adminReplyForm" class="announcement-form-section">
-                <div class="modal-form-group">
-                    <label>Replying to</label>
-                    <input type="text" value="${safeSubject}" disabled style="background:#f3f4f6;">
-                </div>
-                <div class="modal-form-group">
-                    <label>Message</label>
-                    <textarea name="replyMessage" placeholder="Type your reply here..." required rows="4"></textarea>
-                </div>
-            </form>`,
-        width: 'medium',
-        showCloseButton: false,
-        confirmText: 'Send Reply',
-        cancelText: 'Cancel',
-        onConfirm: async () => {
-            const form = document.getElementById('adminReplyForm');
-            if (form && form.checkValidity()) {
-                // Fetch admin name (uses cache after first call)
-                await fetchAndCacheAdminName();
-                const reply = {
-                    id: Date.now(),
-                    parentId: parentId,
-                    subject: `Re: ${subject}`,
-                    message: form.elements['replyMessage'].value,
-                    sender: 'Admin',
-                    senderName: currentAdminName || 'Admin',
-                    senderRole: 'Admin',
-                    timestamp: new Date().toISOString()
-                };
-                const replies = JSON.parse(localStorage.getItem('quarto_replies')) || [];
-                replies.push(reply);
-                localStorage.setItem('quarto_replies', JSON.stringify(replies));
-
-                if (typeof window.showNotification === 'function') {
-                    window.showNotification('Reply posted successfully!', 'success');
-                } else if (typeof window.showNotificationOrAlert === 'function') {
-                    window.showNotificationOrAlert('Reply posted successfully!', 'success');
-                }
-
-                renderAllTabs();
-                modal.close();
-            } else {
-                form.reportValidity();
-            }
-        }
-    });
-    modal.open();
-};
-
-function formatDateString(iso) {
-    try {
-        const options = { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' };
-        return new Date(iso).toLocaleString('en-US', options);
-    } catch (e) { return iso; }
-}
-
-window.renderAllTabs = function () {
-    const announcements = JSON.parse(localStorage.getItem('quarto_announcements')) || [];
-    const messages = JSON.parse(localStorage.getItem('quarto_admin_messages')) || [];
-
-    const isIssue = type => ['maintenance', 'issue'].includes((type || '').toLowerCase());
-    const isBilling = type => (type || '').toLowerCase() === 'payment';
-    const isOther = type => !isIssue(type) && !isBilling(type);
-
-    const annGeneral = [...announcements].sort((a, b) => (b.id || 0) - (a.id || 0));
-    const msgGeneral = messages.filter(m => isOther(m.noticeType));
-
-    const annIssues = announcements.filter(a => isIssue(a.noticeType));
-    const msgIssues = messages.filter(m => isIssue(m.noticeType));
-
-    const annBilling = announcements.filter(a => isBilling(a.noticeType));
-    const msgBilling = messages.filter(m => isBilling(m.noticeType));
-
-    const issuesCombined = [
-        ...annIssues.map(a => ({ ...a, _isTenant: false })),
-        ...msgIssues.map(m => ({ ...m, _isTenant: true }))
-    ].sort((a, b) => (b.id || 0) - (a.id || 0));
-
-    const billingCombined = [
-        ...annBilling.map(a => ({ ...a, _isTenant: false })),
-        ...msgBilling.map(m => ({ ...m, _isTenant: true }))
-    ].sort((a, b) => (b.id || 0) - (a.id || 0));
-
-    const renderToContainer = (selector, list, emptyMsg, isTenantOnly = null) => {
-        const container = document.querySelector(selector);
-        if (!container) return;
-        if (list.length === 0) {
-            container.innerHTML = `<p style="text-align: center; padding: 40px; color: #6b7280;">${emptyMsg}</p>`;
-            return;
-        }
-        container.innerHTML = list.map(item => {
-            const isTenant = isTenantOnly !== null ? isTenantOnly : item._isTenant;
-            return generateItemHTML(item, isTenant);
-        }).join('');
+    const state = {
+        activeTab: 'announcements',
+        tickets: [],
+        promissory: [],
+        activePromissoryId: null,
+        activeAnnouncementId: null,
+        activeTicketId: null,
+        pendingActionConfirm: null,
+        refreshIntervalId: null,
     };
 
-    renderToContainer('#announcement-tab .notifications-list', annGeneral, 'No announcement at this time', false);
-    renderToContainer('#messages-tab .notifications-list', msgGeneral, 'No messages at this time', true);
-    renderToContainer('#issues-tab .notifications-list', issuesCombined, 'No issue reports at this time', null);
-    renderToContainer('#billing-tab .notifications-list', billingCombined, 'No billing notices at this time', null);
-};
-
-// Aliases for compatibility with other scripts
-window.renderAnnouncements = window.renderAllTabs;
-window.renderAdminMessages = window.renderAllTabs;
-
-window.deleteAnnouncement = function (id) {
-    if (typeof Modal === 'undefined') return;
-
-    const confirmModal = new Modal({
-        title: 'Delete Announcement',
-        content: '<p style="margin: 0; color: #374151;">Are you sure you want to delete this announcement? This action cannot be undone.</p>',
-        width: 'small',
-        showCloseButton: false,
-        confirmText: 'Delete',
-        cancelText: 'Cancel',
-        onConfirm: () => {
-            let announcements = JSON.parse(localStorage.getItem('quarto_announcements')) || [];
-            announcements = announcements.filter(a => a.id !== id);
-            localStorage.setItem('quarto_announcements', JSON.stringify(announcements));
-            window.renderAllTabs();
-            confirmModal.close();
-        }
-    });
-
-    // Style confirm button as danger
-    setTimeout(() => {
-        const confirmBtn = confirmModal.overlay.querySelector('.confirm-action');
-        if (confirmBtn) confirmBtn.style.backgroundColor = '#ef4444';
-    }, 0);
-
-    confirmModal.open();
-};
-
-window.deleteAdminMessage = function (id) {
-    if (typeof Modal === 'undefined') return;
-
-    const confirmModal = new Modal({
-        title: 'Delete Message',
-        content: '<p style="margin: 0; color: #374151;">Are you sure you want to delete this message? This action cannot be undone.</p>',
-        width: 'small',
-        showCloseButton: false,
-        confirmText: 'Delete',
-        cancelText: 'Cancel',
-        onConfirm: () => {
-            let messages = JSON.parse(localStorage.getItem('quarto_admin_messages')) || [];
-            messages = messages.filter(m => m.id !== id);
-            localStorage.setItem('quarto_admin_messages', JSON.stringify(messages));
-            window.renderAllTabs();
-            confirmModal.close();
-        }
-    });
-
-    // Style confirm button as danger
-    setTimeout(() => {
-        const confirmBtn = confirmModal.overlay.querySelector('.confirm-action');
-        if (confirmBtn) confirmBtn.style.backgroundColor = '#ef4444';
-    }, 0);
-
-    confirmModal.open();
-};
-
-function formatDate(dateString) {
-    try {
-        const d = new Date(dateString + 'T00:00:00');
-        if (isNaN(d.getTime())) return dateString;
-        return d.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
-    } catch (e) {
-        return dateString;
+    function safeText(value, fallback = 'N/A') {
+        const text = String(value ?? '').trim();
+        return text || fallback;
     }
-}
 
-// INITIALIZE
-document.addEventListener('DOMContentLoaded', async () => {
-    // Pre-fetch admin name so it's ready before the first reply is sent
-    if (window.auth) {
-        window.auth.onAuthStateChanged(async (user) => {
-            if (user) await fetchAndCacheAdminName();
-            window.renderAllTabs();
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function parseJSONArray(rawValue) {
+        if (!rawValue) return [];
+
+        try {
+            const parsed = JSON.parse(rawValue);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (error) {
+            console.warn('Failed to parse JSON array from localStorage:', error);
+            return [];
+        }
+    }
+
+    function toMillis(value) {
+        if (!value) return 0;
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
+        }
+
+        if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+
+        const dateObj = new Date(value);
+        return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
+    }
+
+    function formatDate(value) {
+        const millis = toMillis(value);
+        if (!millis) return 'N/A';
+
+        try {
+            return new Date(millis).toLocaleDateString('en-PH', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+            });
+        } catch (error) {
+            console.warn('Date formatting failed:', error);
+            return 'N/A';
+        }
+    }
+
+    function formatDateTime(value) {
+        const millis = toMillis(value);
+        if (!millis) return 'N/A';
+
+        try {
+            return new Date(millis).toLocaleString('en-PH', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+            });
+        } catch (error) {
+            console.warn('Date-time formatting failed:', error);
+            return 'N/A';
+        }
+    }
+
+    function parseAmount(value) {
+        if (value === null || value === undefined) return 0;
+        if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+
+        const normalized = String(value).replace(/[^\d.-]/g, '');
+        const amount = Number(normalized);
+        return Number.isFinite(amount) ? amount : 0;
+    }
+
+    function formatCurrency(amount) {
+        const safeAmount = Number.isFinite(amount) ? amount : 0;
+        return `₱${safeAmount.toLocaleString('en-US', {
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 0,
+        })}`;
+    }
+
+    function truncateText(value, maxLength = 180) {
+        const text = String(value || '').trim();
+        if (!text) return '';
+        if (text.length <= maxLength) return text;
+        return `${text.slice(0, maxLength).trim()}...`;
+    }
+
+    function normalizeStatus(status) {
+        return String(status || 'pending').trim().toLowerCase();
+    }
+
+    function formatStatusLabel(status) {
+        const key = normalizeStatus(status);
+        const labels = {
+            pending: 'Pending',
+            approved: 'Approved',
+            rejected: 'Rejected',
+            read: 'Read by Admin',
+            in_progress: 'In Progress',
+            resolved: 'Resolved',
+            cancelled: 'Cancelled',
+            closed: 'Closed',
+            open: 'Open',
+        };
+
+        return labels[key] || (key ? `${key.charAt(0).toUpperCase()}${key.slice(1)}` : 'Pending');
+    }
+
+    function normalizePriority(priority) {
+        const key = String(priority || 'low').trim().toLowerCase();
+        if (['high', 'medium', 'low'].includes(key)) return key;
+        return 'low';
+    }
+
+    function formatPriority(priority) {
+        const key = normalizePriority(priority);
+        return `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+    }
+
+    function buildTenantName(tenantDoc, fallbackName) {
+        const first = String(tenantDoc?.firstName || '').trim();
+        const last = String(tenantDoc?.lastName || '').trim();
+        const fullFromParts = [first, last].filter(Boolean).join(' ').trim();
+        const fullName = String(tenantDoc?.fullName || '').trim();
+        const tenantName = String(fallbackName || tenantDoc?.tenantName || '').trim();
+
+        return fullFromParts || fullName || tenantName || 'Unknown Tenant';
+    }
+
+    function getSearchText() {
+        return (document.getElementById('searchInbox')?.value || '').trim().toLowerCase();
+    }
+
+    function syncBodyModalState() {
+        const hasActiveModal = Boolean(document.querySelector('.request-details-modal.active'));
+        document.body.classList.toggle('modal-open', hasActiveModal);
+    }
+
+    function openOverlayModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (!modal) return;
+        modal.classList.add('active');
+        syncBodyModalState();
+    }
+
+    function closeOverlayModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (!modal) return;
+        modal.classList.remove('active');
+        syncBodyModalState();
+    }
+
+    function getTicketReadKey(ticketId) {
+        return `quarto_ticket_read_${ticketId}`;
+    }
+
+    function getTicketCancelledKey(ticketId) {
+        return `quarto_ticket_cancelled_${ticketId}`;
+    }
+
+    function getPromissoryReadKey(noteId) {
+        return `quarto_promissory_read_${noteId}`;
+    }
+
+    function getPromissoryCancelledKey(noteId) {
+        return `quarto_promissory_cancelled_${noteId}`;
+    }
+
+    function isStorageFlagTrue(storageKey) {
+        return localStorage.getItem(storageKey) === 'true';
+    }
+
+    function getAllTicketsFromStorage() {
+        return parseJSONArray(localStorage.getItem(TICKETS_STORAGE_KEY));
+    }
+
+    function setAllTicketsToStorage(tickets) {
+        localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(tickets));
+    }
+
+    function getAllPromissoryFromStorage() {
+        return parseJSONArray(localStorage.getItem(PROMISSORY_STORAGE_KEY));
+    }
+
+    function setAllPromissoryToStorage(requests) {
+        localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(requests));
+    }
+
+    function getTenantMapById() {
+        const tenants = parseJSONArray(localStorage.getItem('quarto_tenants'));
+        const tenantMap = new Map();
+
+        tenants.forEach((tenant) => {
+            const idCandidates = [tenant.id, tenant.uid, tenant.tenantID, tenant.tenantId]
+                .map((value) => String(value || '').trim())
+                .filter(Boolean);
+
+            idCandidates.forEach((id) => {
+                if (!tenantMap.has(id)) {
+                    tenantMap.set(id, tenant);
+                }
+            });
         });
-    } else {
-        window.renderAllTabs();
+
+        return tenantMap;
     }
-});
 
+    function resolveTicketStatus(ticket) {
+        if (isStorageFlagTrue(getTicketCancelledKey(ticket.id))) return 'cancelled';
+        return normalizeStatus(ticket.status);
+    }
 
+    function resolvePromissoryStatus(request) {
+        if (isStorageFlagTrue(getPromissoryCancelledKey(request.id))) return 'cancelled';
+        return normalizeStatus(request.status);
+    }
+
+    function loadTicketsIntoState() {
+        const tenantMap = getTenantMapById();
+
+        state.tickets = getAllTicketsFromStorage()
+            .map((ticket) => {
+                const id = String(ticket.id || '').trim();
+                if (!id) return null;
+
+                const tenantDoc = tenantMap.get(String(ticket.tenantID || '').trim()) || {};
+                const resolvedStatus = resolveTicketStatus({ ...ticket, id });
+
+                return {
+                    ...ticket,
+                    id,
+                    status: resolvedStatus,
+                    tenantName: buildTenantName(tenantDoc, ticket.tenantName),
+                    tenantEmail: safeText(ticket.tenantEmail || tenantDoc.email, 'N/A'),
+                    roomNumber: safeText(ticket.roomNumber || tenantDoc.roomNumber || tenantDoc.room, 'N/A'),
+                };
+            })
+            .filter(Boolean)
+            .sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+    }
+
+    function loadPromissoryIntoState() {
+        const tenantMap = getTenantMapById();
+
+        state.promissory = getAllPromissoryFromStorage()
+            .map((request) => {
+                const id = String(request.id || '').trim();
+                if (!id) return null;
+
+                const tenantDoc = tenantMap.get(String(request.tenantID || '').trim()) || {};
+                const resolvedStatus = resolvePromissoryStatus({ ...request, id });
+
+                return {
+                    ...request,
+                    id,
+                    status: resolvedStatus,
+                    tenantName: buildTenantName(tenantDoc, request.tenantName),
+                    tenantEmail: safeText(request.tenantEmail || tenantDoc.email, 'N/A'),
+                    roomNumber: safeText(request.roomNumber || tenantDoc.roomNumber || tenantDoc.room, 'N/A'),
+                };
+            })
+            .filter(Boolean)
+            .sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+    }
+
+    function refreshInboxData({ rerender = true } = {}) {
+        loadTicketsIntoState();
+        loadPromissoryIntoState();
+
+        if (state.activeTicketId) {
+            const activeTicket = getTicketById(state.activeTicketId);
+            if (activeTicket) {
+                populateTicketModal(activeTicket);
+            } else {
+                closeTicketDetails();
+            }
+        }
+
+        if (state.activePromissoryId) {
+            const activeRequest = getPromissoryById(state.activePromissoryId);
+            if (activeRequest) {
+                populatePromissoryModal(activeRequest);
+            } else {
+                closePromissoryDetails();
+            }
+        }
+
+        if (rerender) {
+            renderActiveTab();
+        }
+    }
+
+    function renderPendingApprovalsTab() {
+        const cardsContainer = document.getElementById('pendingApprovalsCards');
+        const empty = document.getElementById('pendingApprovalsEmpty');
+        if (!cardsContainer || !empty) return;
+
+        const pendingApprovals = parseJSONArray(localStorage.getItem('quarto_pending_approvals')) || [];
+
+        const filtered = filterBySearch(pendingApprovals, [
+            'fullName',
+            'firstName',
+            'lastName',
+            'email',
+            'phone'
+        ]).sort((a, b) => toMillis(b.registrationDate || b.createdAt) - toMillis(a.registrationDate || a.createdAt));
+
+        if (filtered.length === 0) {
+            cardsContainer.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+
+        empty.style.display = 'none';
+        cardsContainer.innerHTML = filtered
+            .map((item) => {
+                const uid = String(item.uid || '').trim();
+                const email = String(item.email || '').trim();
+                const firstName = String(item.firstName || '').trim();
+                const lastName = String(item.lastName || '').trim();
+                const displayName = [firstName, lastName].filter(Boolean).join(' ') || item.fullName || email || 'Unknown';
+                const submittedDate = formatDateTime(item.registrationDate || item.createdAt);
+
+                return `
+                    <article class="inbox-card inbox-card-pending" data-id="${escapeHtml(uid || email)}">
+                        <div class="inbox-card-header">
+                            <h3 class="inbox-card-title">${escapeHtml(displayName)} - New Registration</h3>
+                            <div class="inbox-badges">
+                                <span class="inbox-pill inbox-pill-status pending">Pending Approval</span>
+                            </div>
+                        </div>
+
+                        <div class="inbox-card-meta">
+                            <span><strong>Email:</strong> ${escapeHtml(safeText(email, 'N/A'))}</span>
+                            <span><strong>Phone:</strong> ${escapeHtml(safeText(item.phone, 'N/A'))}</span>
+                            <span><strong>Submitted:</strong> ${escapeHtml(submittedDate)}</span>
+                        </div>
+
+                        <div class="inbox-card-actions">
+                            <button class="btn-card btn-card-secondary" onclick="window.location.href='tenants.html'">Go to Tenants Page to Manage</button>
+                        </div>
+                    </article>
+                `;
+            })
+            .join('');
+    }
+
+    function shouldRefreshInboxForStorageKey(storageKey) {
+        if (!storageKey) return false;
+
+        return (
+            storageKey === TICKETS_STORAGE_KEY
+            || storageKey === PROMISSORY_STORAGE_KEY
+            || storageKey.startsWith('quarto_ticket_read_')
+            || storageKey.startsWith('quarto_ticket_cancelled_')
+            || storageKey.startsWith('quarto_promissory_read_')
+            || storageKey.startsWith('quarto_promissory_cancelled_')
+        );
+    }
+
+    function getAnnouncementRows() {
+        const announcements = parseJSONArray(localStorage.getItem('quarto_announcements'));
+        const searchText = getSearchText();
+
+        return announcements
+            .filter((item) => {
+                if (!searchText) return true;
+
+                const haystack = [
+                    item.subject,
+                    item.message,
+                    item.recipient,
+                    item.category,
+                    item.noticeType,
+                    item.priority,
+                ]
+                    .map((value) => String(value || '').toLowerCase())
+                    .join(' ');
+
+                return haystack.includes(searchText);
+            })
+            .sort((a, b) => toMillis(b.timestamp || b.scheduleDate || b.id) - toMillis(a.timestamp || a.scheduleDate || a.id));
+    }
+
+    function renderAnnouncementsTab() {
+        const cardsContainer = document.getElementById('announcementsCards');
+        const empty = document.getElementById('announcementsEmpty');
+        if (!cardsContainer || !empty) return;
+
+        const rows = getAnnouncementRows();
+
+        if (rows.length === 0) {
+            cardsContainer.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+
+        empty.style.display = 'none';
+        cardsContainer.innerHTML = rows
+            .map((item) => {
+                const category = safeText(item.category || item.noticeType || 'General', 'General');
+                const priorityKey = normalizePriority(item.priority);
+                const postedDate = formatDateTime(item.timestamp || item.id);
+                const scheduledDate = item.scheduleDate ? formatDate(item.scheduleDate) : 'Not scheduled';
+                const subject = safeText(item.subject, 'Untitled');
+                const message = safeText(item.message, 'N/A');
+                const preview = truncateText(message, 170);
+
+                return `
+                    <article class="inbox-card inbox-card-announcement" data-id="${escapeHtml(String(item.id))}">
+                        <div class="inbox-card-header">
+                            <h3 class="inbox-card-title">${escapeHtml(subject)}</h3>
+                            <div class="inbox-badges">
+                                <span class="inbox-pill inbox-pill-category">${escapeHtml(category)}</span>
+                                <span class="inbox-pill inbox-pill-priority ${escapeHtml(priorityKey)}">${escapeHtml(formatPriority(priorityKey))}</span>
+                            </div>
+                        </div>
+
+                        <p class="inbox-card-message">${escapeHtml(preview)}</p>
+
+                        <div class="inbox-card-meta">
+                            <span><strong>To:</strong> ${escapeHtml(safeText(item.recipient, '@all'))}</span>
+                            <span><strong>Scheduled:</strong> ${escapeHtml(scheduledDate)}</span>
+                            <span><strong>Posted:</strong> ${escapeHtml(postedDate)}</span>
+                        </div>
+
+                        <div class="inbox-card-actions">
+                            <button class="btn-card btn-card-secondary" data-action="view-announcement" data-id="${escapeHtml(String(item.id))}">View</button>
+                            <button class="btn-card btn-card-danger" data-action="delete-announcement" data-id="${escapeHtml(String(item.id))}">Delete</button>
+                        </div>
+                    </article>
+                `;
+            })
+            .join('');
+    }
+
+    function filterBySearch(items, fields) {
+        const searchText = getSearchText();
+        if (!searchText) return items;
+
+        return items.filter((item) => {
+            const haystack = fields.map((field) => String(item[field] || '').toLowerCase()).join(' ');
+            return haystack.includes(searchText);
+        });
+    }
+
+    function renderTicketsTab() {
+        const cardsContainer = document.getElementById('ticketsCards');
+        const empty = document.getElementById('ticketsEmpty');
+        if (!cardsContainer || !empty) return;
+
+        const filtered = filterBySearch(state.tickets, [
+            'tenantName',
+            'roomNumber',
+            'subject',
+            'category',
+            'status',
+            'priority',
+            'detailedDescription',
+        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+
+        if (filtered.length === 0) {
+            cardsContainer.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+
+        empty.style.display = 'none';
+        cardsContainer.innerHTML = filtered
+            .map((ticket) => {
+                const status = normalizeStatus(ticket.status);
+                const priority = normalizePriority(ticket.priority);
+
+                return `
+                    <article class="inbox-card inbox-card-ticket" data-id="${escapeHtml(ticket.id)}">
+                        <div class="inbox-card-header">
+                            <h3 class="inbox-card-title">${escapeHtml(safeText(ticket.subject, 'Untitled Ticket'))}</h3>
+                            <div class="inbox-badges">
+                                <span class="inbox-pill inbox-pill-category">${escapeHtml(safeText(ticket.category, 'N/A'))}</span>
+                                <span class="inbox-pill inbox-pill-priority ${escapeHtml(priority)}">${escapeHtml(formatPriority(priority))}</span>
+                                <span class="inbox-pill inbox-pill-status ${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+                            </div>
+                        </div>
+
+                        <div class="inbox-card-meta">
+                            <span><strong>Tenant:</strong> ${escapeHtml(safeText(ticket.tenantName, 'Unknown Tenant'))}</span>
+                            <span><strong>Room:</strong> ${escapeHtml(safeText(ticket.roomNumber))}</span>
+                            <span><strong>Submitted:</strong> ${escapeHtml(formatDateTime(ticket.createdAt || ticket.timestamp))}</span>
+                        </div>
+
+                        <div class="inbox-card-actions">
+                            <button class="btn-card btn-card-secondary" data-action="view-ticket" data-id="${escapeHtml(ticket.id)}">View</button>
+                            <button class="btn-card btn-card-danger" data-action="delete-ticket" data-id="${escapeHtml(ticket.id)}">Delete</button>
+                        </div>
+                    </article>
+                `;
+            })
+            .join('');
+    }
+
+    function renderPromissoryTab() {
+        const cardsContainer = document.getElementById('promissoryCards');
+        const empty = document.getElementById('promissoryEmpty');
+        if (!cardsContainer || !empty) return;
+
+        const filtered = filterBySearch(state.promissory, [
+            'tenantName',
+            'roomNumber',
+            'dueAmount',
+            'status',
+            'reasonCategory',
+            'detailedExplanation',
+            'detailedExplaination',
+        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+
+        if (filtered.length === 0) {
+            cardsContainer.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+
+        empty.style.display = 'none';
+        cardsContainer.innerHTML = filtered
+            .map((request) => {
+                const status = normalizeStatus(request.status);
+
+                return `
+                    <article class="inbox-card inbox-card-promissory" data-id="${escapeHtml(request.id)}">
+                        <div class="inbox-card-header">
+                            <h3 class="inbox-card-title">${escapeHtml(safeText(request.tenantName, 'Unknown Tenant'))} · Room ${escapeHtml(safeText(request.roomNumber, 'N/A'))}</h3>
+                            <span class="inbox-pill inbox-pill-status ${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+                        </div>
+
+                        <div class="inbox-card-meta">
+                            <span><strong>Current Due Amount:</strong> ${escapeHtml(formatCurrency(parseAmount(request.dueAmount)))}</span>
+                            <span><strong>Original Due Date:</strong> ${escapeHtml(formatDate(request.originalDueDate))}</span>
+                            <span><strong>Proposed Payment Date:</strong> ${escapeHtml(formatDate(request.proposedDate))}</span>
+                            <span><strong>Reason:</strong> ${escapeHtml(safeText(request.reasonCategory, 'N/A'))}</span>
+                            <span><strong>Submitted:</strong> ${escapeHtml(formatDateTime(request.createdAt || request.timestamp))}</span>
+                        </div>
+
+                        <div class="inbox-card-actions">
+                            <button class="btn-card btn-card-secondary" data-action="view-promissory" data-id="${escapeHtml(request.id)}">View</button>
+                            <button class="btn-card btn-card-danger" data-action="delete-promissory" data-id="${escapeHtml(request.id)}">Delete</button>
+                        </div>
+                    </article>
+                `;
+            })
+            .join('');
+    }
+
+    function setActiveTabClasses() {
+        document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach((content) => content.classList.remove('active'));
+
+        const tabIndex = ['announcements', 'tickets', 'promissory-notes', 'pending-approvals'].indexOf(state.activeTab);
+        const tabBtn = document.querySelectorAll('.tabs-header .tab-btn')[tabIndex];
+        if (tabBtn) tabBtn.classList.add('active');
+
+        const tabContent = document.getElementById(`${state.activeTab}-tab`);
+        if (tabContent) tabContent.classList.add('active');
+    }
+
+    function renderActiveTab() {
+        if (state.activeTab === 'announcements') {
+            renderAnnouncementsTab();
+            return;
+        }
+
+        if (state.activeTab === 'tickets') {
+            renderTicketsTab();
+            return;
+        }
+
+        if (state.activeTab === 'pending-approvals') {
+            renderPendingApprovalsTab();
+            return;
+        }
+
+        renderPromissoryTab();
+    }
+
+    function switchInboxTab(tabName, evt) {
+        if (!VALID_TABS.has(tabName)) return;
+
+        state.activeTab = tabName;
+        setActiveTabClasses();
+
+        if (evt?.currentTarget) {
+            document.querySelectorAll('.tabs-header .tab-btn').forEach((btn) => btn.classList.remove('active'));
+            evt.currentTarget.classList.add('active');
+        }
+
+        window.location.hash = tabName;
+        renderActiveTab();
+    }
+    window.switchInboxTab = switchInboxTab;
+
+    function initTabFromHash() {
+        const hash = window.location.hash.replace('#', '');
+        state.activeTab = VALID_TABS.has(hash) ? hash : 'announcements';
+        setActiveTabClasses();
+    }
+
+    function getAnnouncementById(announcementId) {
+        return getAnnouncementRows().find((item) => String(item.id) === String(announcementId));
+    }
+
+    function removeAnnouncementFromLocal(announcementId) {
+        const all = parseJSONArray(localStorage.getItem('quarto_announcements'));
+        const next = all.filter((item) => String(item.id) !== String(announcementId));
+        localStorage.setItem('quarto_announcements', JSON.stringify(next));
+    }
+
+    function deleteAnnouncementEverywhere(announcementId) {
+        removeAnnouncementFromLocal(announcementId);
+        renderAnnouncementsTab();
+    }
+
+    function openAnnouncementDetails(announcementId) {
+        const item = getAnnouncementById(announcementId);
+        if (!item) return;
+
+        state.activeAnnouncementId = String(announcementId);
+
+        document.getElementById('adminAnnouncementModalSubject').textContent = safeText(item.subject, 'Untitled');
+        document.getElementById('adminAnnouncementModalRecipient').textContent = safeText(item.recipient, '@all');
+        document.getElementById('adminAnnouncementModalCategory').textContent = safeText(item.category || item.noticeType || 'General', 'General');
+        document.getElementById('adminAnnouncementModalPriority').textContent = safeText(item.priority, 'Low');
+        document.getElementById('adminAnnouncementModalSchedule').textContent = item.scheduleDate ? formatDate(item.scheduleDate) : 'Not scheduled';
+        document.getElementById('adminAnnouncementModalPosted').textContent = formatDateTime(item.timestamp || item.id);
+        document.getElementById('adminAnnouncementModalMessage').textContent = safeText(item.message, 'N/A');
+
+        openOverlayModal('adminAnnouncementDetailsModal');
+    }
+
+    function closeAnnouncementDetails() {
+        state.activeAnnouncementId = null;
+        closeOverlayModal('adminAnnouncementDetailsModal');
+    }
+
+    function getTicketById(ticketId) {
+        return state.tickets.find((item) => String(item.id) === String(ticketId));
+    }
+
+    function populateTicketModal(ticket) {
+        const detailedDescription = ticket.detailedDescription || ticket.description || 'N/A';
+
+        document.getElementById('adminTicketModalTenantName').textContent = safeText(ticket.tenantName, 'Unknown Tenant');
+        document.getElementById('adminTicketModalRoom').textContent = safeText(ticket.roomNumber, 'N/A');
+        document.getElementById('adminTicketModalSubject').textContent = safeText(ticket.subject, 'Untitled');
+        document.getElementById('adminTicketModalCategory').textContent = safeText(ticket.category, 'N/A');
+        document.getElementById('adminTicketModalPriority').textContent = safeText(ticket.priority, 'Low');
+        document.getElementById('adminTicketModalStatus').textContent = formatStatusLabel(ticket.status);
+        document.getElementById('adminTicketModalSubmittedDate').textContent = formatDateTime(ticket.createdAt || ticket.timestamp);
+        document.getElementById('adminTicketModalContact').textContent = safeText(ticket.contactNumber || ticket.phoneNumber, 'N/A');
+        document.getElementById('adminTicketModalEmail').textContent = safeText(ticket.emailAddress || ticket.email, 'N/A');
+        document.getElementById('adminTicketModalDescription').textContent = safeText(detailedDescription, 'N/A');
+    }
+
+    function openTicketDetails(ticketId) {
+        const ticket = getTicketById(ticketId);
+        if (!ticket) return;
+
+        state.activeTicketId = String(ticketId);
+        localStorage.setItem(getTicketReadKey(ticketId), 'true');
+        refreshInboxData({ rerender: false });
+
+        const refreshed = getTicketById(ticketId);
+        if (!refreshed) return;
+
+        populateTicketModal(refreshed);
+        openOverlayModal('adminTicketDetailsModal');
+        renderTicketsTab();
+    }
+
+    function closeTicketDetails() {
+        state.activeTicketId = null;
+        closeOverlayModal('adminTicketDetailsModal');
+    }
+
+    function deleteTicket(ticketId) {
+        const nextTickets = getAllTicketsFromStorage().filter((ticket) => String(ticket.id) !== String(ticketId));
+        setAllTicketsToStorage(nextTickets);
+
+        localStorage.removeItem(getTicketReadKey(ticketId));
+        localStorage.removeItem(getTicketCancelledKey(ticketId));
+
+        refreshInboxData();
+    }
+
+    function updatePromissoryStatus(requestId, nextStatus) {
+        const allRequests = getAllPromissoryFromStorage();
+        const targetIndex = allRequests.findIndex((request) => String(request.id) === String(requestId));
+        if (targetIndex === -1) return;
+
+        allRequests[targetIndex] = {
+            ...allRequests[targetIndex],
+            status: normalizeStatus(nextStatus),
+            reviewedAt: new Date().toISOString(),
+        };
+
+        setAllPromissoryToStorage(allRequests);
+        localStorage.setItem(getPromissoryReadKey(requestId), 'true');
+
+        refreshInboxData();
+    }
+
+    function deletePromissoryRequest(requestId) {
+        const nextRequests = getAllPromissoryFromStorage().filter((request) => String(request.id) !== String(requestId));
+        setAllPromissoryToStorage(nextRequests);
+
+        localStorage.removeItem(getPromissoryReadKey(requestId));
+        localStorage.removeItem(getPromissoryCancelledKey(requestId));
+
+        refreshInboxData();
+    }
+
+    function getPromissoryById(requestId) {
+        return state.promissory.find((item) => String(item.id) === String(requestId));
+    }
+
+    function populatePromissoryModal(request) {
+        const status = normalizeStatus(request.status);
+        const statusEl = document.getElementById('adminModalStatus');
+        if (statusEl) {
+            statusEl.textContent = formatStatusLabel(status);
+            statusEl.className = `request-status ${status}`;
+        }
+
+        const explanation = request.detailedExplanation || request.detailedExplaination || request.explanation || 'N/A';
+
+        document.getElementById('adminModalTenantName').textContent = safeText(request.tenantName, 'Unknown Tenant');
+        document.getElementById('adminModalTenantEmail').textContent = safeText(request.tenantEmail, 'N/A');
+        document.getElementById('adminModalRoom').textContent = safeText(request.roomNumber, 'N/A');
+        document.getElementById('adminModalContact').textContent = safeText(request.contactNumber, 'N/A');
+        document.getElementById('adminModalAmount').textContent = formatCurrency(parseAmount(request.dueAmount));
+        document.getElementById('adminModalReason').textContent = safeText(request.reasonCategory, 'N/A');
+        document.getElementById('adminModalOriginalDue').textContent = formatDate(request.originalDueDate);
+        document.getElementById('adminModalProposedDate').textContent = formatDate(request.proposedDate);
+
+        const acceptedTerms = request.termsCondition === true || ['true', 'yes', 'agreed'].includes(String(request.termsCondition || '').toLowerCase());
+        document.getElementById('adminModalTermsCondition').textContent = acceptedTerms ? 'Agreed' : 'Not Agreed';
+        document.getElementById('adminModalExplanation').textContent = safeText(explanation, 'N/A');
+        document.getElementById('adminModalSubmittedOn').textContent = `Submitted on ${formatDateTime(request.createdAt || request.timestamp)}`;
+
+        const rejectBtn = document.getElementById('adminModalRejectBtn');
+        const approveBtn = document.getElementById('adminModalApproveBtn');
+
+        const isCancelled = status === 'cancelled';
+
+        if (approveBtn) approveBtn.disabled = status === 'approved' || isCancelled;
+        if (rejectBtn) rejectBtn.disabled = status === 'rejected' || isCancelled;
+    }
+
+    function openPromissoryDetails(requestId) {
+        const request = getPromissoryById(requestId);
+        if (!request) return;
+
+        state.activePromissoryId = String(requestId);
+        localStorage.setItem(getPromissoryReadKey(requestId), 'true');
+        refreshInboxData({ rerender: false });
+
+        const refreshed = getPromissoryById(requestId);
+        if (!refreshed) return;
+
+        populatePromissoryModal(refreshed);
+        openOverlayModal('adminRequestDetailsModal');
+        renderPromissoryTab();
+    }
+
+    function closePromissoryDetails() {
+        state.activePromissoryId = null;
+        closeOverlayModal('adminRequestDetailsModal');
+    }
+
+    function openActionConfirmModal({ title, message, confirmText, confirmKind = 'danger', onConfirm }) {
+        const modal = document.getElementById('adminActionConfirmModal');
+        if (!modal) {
+            onConfirm();
+            return;
+        }
+
+        state.pendingActionConfirm = onConfirm;
+
+        document.getElementById('adminConfirmTitle').textContent = title;
+        document.getElementById('adminConfirmMessage').textContent = message;
+
+        const submitBtn = document.getElementById('adminConfirmSubmitBtn');
+        if (submitBtn) {
+            submitBtn.textContent = confirmText;
+            submitBtn.classList.toggle('btn-success', confirmKind === 'success');
+            submitBtn.classList.toggle('btn-danger', confirmKind !== 'success');
+        }
+
+        openOverlayModal('adminActionConfirmModal');
+    }
+
+    function closeActionConfirmModal() {
+        state.pendingActionConfirm = null;
+        closeOverlayModal('adminActionConfirmModal');
+    }
+
+    async function finalizeActionConfirm() {
+        try {
+            if (typeof state.pendingActionConfirm === 'function') {
+                await state.pendingActionConfirm();
+            }
+        } catch (error) {
+            console.error('Action failed:', error);
+            alert('Action failed. Please try again.');
+        } finally {
+            closeActionConfirmModal();
+        }
+    }
+
+    function bindEvents() {
+        document.getElementById('searchInbox')?.addEventListener('input', renderActiveTab);
+
+        document.getElementById('announcementsCards')?.addEventListener('click', (event) => {
+            const viewBtn = event.target.closest('[data-action="view-announcement"]');
+            if (viewBtn) {
+                openAnnouncementDetails(viewBtn.dataset.id);
+                return;
+            }
+
+            const deleteBtn = event.target.closest('[data-action="delete-announcement"]');
+            if (!deleteBtn) return;
+
+            const id = deleteBtn.dataset.id;
+            openActionConfirmModal({
+                title: 'Delete Announcement',
+                message: 'Delete this announcement from admin and tenant inbox views?',
+                confirmText: 'Delete',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    deleteAnnouncementEverywhere(id);
+                    closeAnnouncementDetails();
+                },
+            });
+        });
+
+        document.getElementById('ticketsCards')?.addEventListener('click', (event) => {
+            const viewBtn = event.target.closest('[data-action="view-ticket"]');
+            if (viewBtn) {
+                openTicketDetails(viewBtn.dataset.id);
+                return;
+            }
+
+            const deleteBtn = event.target.closest('[data-action="delete-ticket"]');
+            if (!deleteBtn) return;
+
+            const id = deleteBtn.dataset.id;
+            openActionConfirmModal({
+                title: 'Delete Ticket',
+                message: 'This will permanently remove the ticket. Continue?',
+                confirmText: 'Delete Ticket',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    deleteTicket(id);
+                    closeTicketDetails();
+                },
+            });
+        });
+
+        document.getElementById('promissoryCards')?.addEventListener('click', (event) => {
+            const viewBtn = event.target.closest('[data-action="view-promissory"]');
+            if (viewBtn) {
+                openPromissoryDetails(viewBtn.dataset.id);
+                return;
+            }
+
+            const deleteBtn = event.target.closest('[data-action="delete-promissory"]');
+            if (!deleteBtn) return;
+
+            const id = deleteBtn.dataset.id;
+            openActionConfirmModal({
+                title: 'Delete Request',
+                message: 'This will permanently remove this promissory request. Continue?',
+                confirmText: 'Delete Request',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    deletePromissoryRequest(id);
+                    closePromissoryDetails();
+                },
+            });
+        });
+
+        document.getElementById('adminAnnouncementModalXBtn')?.addEventListener('click', closeAnnouncementDetails);
+        document.getElementById('adminAnnouncementModalCloseBtn')?.addEventListener('click', closeAnnouncementDetails);
+
+        document.getElementById('adminTicketModalXBtn')?.addEventListener('click', closeTicketDetails);
+        document.getElementById('adminTicketModalCloseBtn')?.addEventListener('click', closeTicketDetails);
+        document.getElementById('adminTicketModalDeleteBtn')?.addEventListener('click', () => {
+            const id = state.activeTicketId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Delete Ticket',
+                message: 'This will permanently remove the ticket. Continue?',
+                confirmText: 'Delete Ticket',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    deleteTicket(id);
+                    closeTicketDetails();
+                },
+            });
+        });
+
+        document.getElementById('adminModalXBtn')?.addEventListener('click', closePromissoryDetails);
+        document.getElementById('adminModalRejectBtn')?.addEventListener('click', () => {
+            const id = state.activePromissoryId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Reject Request',
+                message: 'Are you sure you want to reject this promissory request?',
+                confirmText: 'Reject',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    updatePromissoryStatus(id, 'rejected');
+                    closePromissoryDetails();
+                },
+            });
+        });
+
+        document.getElementById('adminModalApproveBtn')?.addEventListener('click', () => {
+            const id = state.activePromissoryId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Approve Request',
+                message: 'Are you sure you want to approve this promissory request?',
+                confirmText: 'Approve',
+                confirmKind: 'success',
+                onConfirm: () => {
+                    updatePromissoryStatus(id, 'approved');
+                    closePromissoryDetails();
+                },
+            });
+        });
+
+        document.getElementById('adminModalDeleteBtn')?.addEventListener('click', () => {
+            const id = state.activePromissoryId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Delete Request',
+                message: 'This will permanently remove this request. Continue?',
+                confirmText: 'Delete Request',
+                confirmKind: 'danger',
+                onConfirm: () => {
+                    deletePromissoryRequest(id);
+                    closePromissoryDetails();
+                },
+            });
+        });
+
+        document.getElementById('adminConfirmCancelBtn')?.addEventListener('click', closeActionConfirmModal);
+        document.getElementById('adminConfirmXBtn')?.addEventListener('click', closeActionConfirmModal);
+        document.getElementById('adminConfirmSubmitBtn')?.addEventListener('click', finalizeActionConfirm);
+
+        const announcementOverlay = document.getElementById('adminAnnouncementDetailsModal');
+        announcementOverlay?.addEventListener('click', (event) => {
+            if (event.target === announcementOverlay) closeAnnouncementDetails();
+        });
+
+        const ticketOverlay = document.getElementById('adminTicketDetailsModal');
+        ticketOverlay?.addEventListener('click', (event) => {
+            if (event.target === ticketOverlay) closeTicketDetails();
+        });
+
+        const promissoryOverlay = document.getElementById('adminRequestDetailsModal');
+        promissoryOverlay?.addEventListener('click', (event) => {
+            if (event.target === promissoryOverlay) closePromissoryDetails();
+        });
+
+        const confirmOverlay = document.getElementById('adminActionConfirmModal');
+        confirmOverlay?.addEventListener('click', (event) => {
+            if (event.target === confirmOverlay) closeActionConfirmModal();
+        });
+
+        window.addEventListener('hashchange', () => {
+            const hash = window.location.hash.replace('#', '');
+            if (VALID_TABS.has(hash)) {
+                state.activeTab = hash;
+                setActiveTabClasses();
+                renderActiveTab();
+            }
+        });
+
+        window.addEventListener('storage', (event) => {
+            if (event.key === 'quarto_announcements') {
+                renderAnnouncementsTab();
+                return;
+            }
+
+            if (shouldRefreshInboxForStorageKey(event.key)) {
+                refreshInboxData();
+            }
+        });
+
+        window.addEventListener('focus', () => {
+            refreshInboxData();
+            renderAnnouncementsTab();
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            if (state.pendingActionConfirm) {
+                closeActionConfirmModal();
+                return;
+            }
+            if (state.activeTicketId) {
+                closeTicketDetails();
+                return;
+            }
+            if (state.activeAnnouncementId) {
+                closeAnnouncementDetails();
+                return;
+            }
+            if (state.activePromissoryId) {
+                closePromissoryDetails();
+            }
+        });
+    }
+
+    function initPeriodicRefresh() {
+        if (state.refreshIntervalId) {
+            window.clearInterval(state.refreshIntervalId);
+        }
+
+        state.refreshIntervalId = window.setInterval(() => {
+            refreshInboxData({ rerender: state.activeTab !== 'announcements' });
+        }, INBOX_REFRESH_INTERVAL_MS);
+
+        window.addEventListener('beforeunload', () => {
+            if (!state.refreshIntervalId) return;
+            window.clearInterval(state.refreshIntervalId);
+            state.refreshIntervalId = null;
+        });
+    }
+
+    function init() {
+        initTabFromHash();
+        bindEvents();
+        initPeriodicRefresh();
+
+        renderAnnouncementsTab();
+        refreshInboxData({ rerender: false });
+        renderActiveTab();
+    }
+
+    window.renderAnnouncements = renderAnnouncementsTab;
+    document.addEventListener('DOMContentLoaded', init);
+})();

@@ -1,15 +1,19 @@
 /**
- * TENANT Support Tickets
- * - Submit ticket to Firestore: tickets
+ * TENANT Support Tickets (LocalStorage)
+ * - Submit ticket to localStorage: quarto_tickets
  * - My Tickets: list cards where tenantID == auth.uid
  * - View Details modal
- * - Cancel (delete) only when status == "pending"
+ * - Cancel updates localStorage cancellation flag (no delete)
  */
 
+const TICKETS_STORAGE_KEY = "quarto_tickets";
+const TICKET_REFRESH_INTERVAL_MS = 3000;
+
 let myTickets = [];
-let unsubscribeMyTickets = null;
 let activeTicketId = null;
-let usingFallbackMyTicketsQuery = false;
+let activeTenantId = null;
+let ticketRefreshInterval = null;
+let myTicketsDateFilter = { from: "", to: "" };
 
 /* -----------------------
    Helpers
@@ -18,6 +22,18 @@ let usingFallbackMyTicketsQuery = false;
 function safeText(value, fallback = "N/A") {
   const text = String(value ?? "").trim();
   return text ? text : fallback;
+}
+
+function parseJSONArray(rawValue) {
+  if (!rawValue) return [];
+
+  try {
+    const parsed = JSON.parse(rawValue);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.warn("Failed to parse JSON array from localStorage:", error);
+    return [];
+  }
 }
 
 function formatDateFromAny(value) {
@@ -38,12 +54,52 @@ function formatDateFromAny(value) {
 
 function getSortableTimestamp(value) {
   if (!value) return 0;
+
   if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
     const dateFromTimestamp = value.toDate();
     return Number.isNaN(dateFromTimestamp.getTime()) ? 0 : dateFromTimestamp.getTime();
   }
+
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+function parseDateInputToTimestamp(dateValue, endOfDay = false) {
+  if (!dateValue) return null;
+
+  const date = new Date(`${dateValue}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return null;
+
+  if (endOfDay) date.setHours(23, 59, 59, 999);
+  return date.getTime();
+}
+
+function isDateRangeInvalid() {
+  if (!myTicketsDateFilter.from || !myTicketsDateFilter.to) return false;
+
+  const fromTs = parseDateInputToTimestamp(myTicketsDateFilter.from);
+  const toTs = parseDateInputToTimestamp(myTicketsDateFilter.to, true);
+  if (fromTs === null || toTs === null) return false;
+  return fromTs > toTs;
+}
+
+function getFilteredTickets() {
+  const hasFrom = Boolean(myTicketsDateFilter.from);
+  const hasTo = Boolean(myTicketsDateFilter.to);
+
+  if (!hasFrom && !hasTo) return myTickets;
+
+  const fromTs = hasFrom ? parseDateInputToTimestamp(myTicketsDateFilter.from) : null;
+  const toTs = hasTo ? parseDateInputToTimestamp(myTicketsDateFilter.to, true) : null;
+
+  return myTickets.filter((ticket) => {
+    const submittedTs = getSortableTimestamp(ticket.createdAt || ticket.timestamp);
+    if (!submittedTs) return false;
+
+    if (fromTs !== null && submittedTs < fromTs) return false;
+    if (toTs !== null && submittedTs > toTs) return false;
+    return true;
+  });
 }
 
 function normalizeTicketStatus(ticket) {
@@ -92,6 +148,84 @@ function normalizePriorityForStorage(raw) {
   return labels[key] || safeText(raw, "");
 }
 
+function getTicketReadKey(ticketId) {
+  return `quarto_ticket_read_${ticketId}`;
+}
+
+function getTicketCancelledKey(ticketId) {
+  return `quarto_ticket_cancelled_${ticketId}`;
+}
+
+function isStorageFlagTrue(storageKey) {
+  const raw = localStorage.getItem(storageKey);
+  return raw === "true";
+}
+
+function isTicketRead(ticketId) {
+  return isStorageFlagTrue(getTicketReadKey(ticketId));
+}
+
+function isTicketCancelled(ticketId) {
+  return isStorageFlagTrue(getTicketCancelledKey(ticketId));
+}
+
+function getEffectiveTicketStatus(ticket) {
+  if (isTicketCancelled(ticket.id)) return "cancelled";
+  return normalizeTicketStatus(ticket);
+}
+
+function getAllTicketsFromStorage() {
+  return parseJSONArray(localStorage.getItem(TICKETS_STORAGE_KEY));
+}
+
+function setAllTicketsToStorage(tickets) {
+  localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(tickets));
+}
+
+function generateRecordId(prefix) {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+
+  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function refreshMyTicketsFromStorage() {
+  if (!activeTenantId) {
+    myTickets = [];
+    updateTicketCount();
+    renderMyTickets();
+    if (activeTicketId) closeTicketDetailsModal();
+    return;
+  }
+
+  myTickets = getAllTicketsFromStorage()
+    .filter((ticket) => String(ticket.tenantID || "") === String(activeTenantId))
+    .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+
+  updateTicketCount();
+  renderMyTickets();
+
+  if (!activeTicketId) return;
+
+  const activeTicket = myTickets.find((ticket) => String(ticket.id) === String(activeTicketId));
+  if (!activeTicket) {
+    closeTicketDetailsModal();
+    return;
+  }
+
+  updateTicketDetailsModal(activeTicket);
+}
+
+function shouldRefreshForStorageKey(storageKey) {
+  if (!storageKey) return false;
+  return (
+    storageKey === TICKETS_STORAGE_KEY
+    || storageKey.startsWith("quarto_ticket_read_")
+    || storageKey.startsWith("quarto_ticket_cancelled_")
+  );
+}
+
 /* -----------------------
    Tabs
 ----------------------- */
@@ -117,69 +251,10 @@ function switchTicketTab(tabName, evt) {
   }
 
   if (tabName === "my-tickets") {
-    renderMyTickets();
-    updateTicketCount();
+    refreshMyTicketsFromStorage();
   }
 }
 window.switchTicketTab = switchTicketTab;
-
-/* -----------------------
-   Firestore: listener
------------------------ */
-
-function startMyTicketsListener(user) {
-  if (!window.db) return;
-
-  if (typeof unsubscribeMyTickets === "function") {
-    unsubscribeMyTickets();
-    unsubscribeMyTickets = null;
-  }
-
-  const bindSortedQuery = () =>
-    window.db
-      .collection("tickets")
-      .where("tenantID", "==", user.uid)
-      .orderBy("createdAt", "desc")
-      .onSnapshot(
-        (snap) => {
-          myTickets = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-          updateTicketCount();
-          renderMyTickets();
-        },
-        (err) => {
-          const isMissingIndex = err?.code === "failed-precondition";
-          if (isMissingIndex && !usingFallbackMyTicketsQuery) {
-            usingFallbackMyTicketsQuery = true;
-            console.warn("Missing composite index for My Tickets query. Falling back to client-side sort.", err);
-            unsubscribeMyTickets = bindFallbackQuery();
-            return;
-          }
-          console.error("My Tickets listener error:", err);
-          alert("Failed to load My Tickets. Check console (F12) for Firestore index/rules error.");
-        }
-      );
-
-  const bindFallbackQuery = () =>
-    window.db
-      .collection("tickets")
-      .where("tenantID", "==", user.uid)
-      .onSnapshot(
-        (snap) => {
-          myTickets = snap.docs
-            .map((doc) => ({ id: doc.id, ...doc.data() }))
-            .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-          updateTicketCount();
-          renderMyTickets();
-        },
-        (err) => {
-          console.error("My Tickets fallback listener error:", err);
-          alert("Failed to load My Tickets. Check console (F12) for Firestore rules error.");
-        }
-      );
-
-  usingFallbackMyTicketsQuery = false;
-  unsubscribeMyTickets = bindSortedQuery();
-}
 
 /* -----------------------
    UI: badge + cards
@@ -199,11 +274,22 @@ function renderMyTickets() {
     return;
   }
 
-  list.innerHTML = myTickets
+  if (isDateRangeInvalid()) {
+    list.innerHTML = '<p class="empty-state">Invalid date range. \"From Date\" must be earlier than or equal to \"To Date\".</p>';
+    return;
+  }
+
+  const ticketsToRender = getFilteredTickets();
+  if (!ticketsToRender.length) {
+    list.innerHTML = '<p class="empty-state">No tickets found for the selected date range.</p>';
+    return;
+  }
+
+  list.innerHTML = ticketsToRender
     .map((ticket) => {
-      const status = normalizeTicketStatus(ticket);
+      const status = getEffectiveTicketStatus(ticket);
       const submittedOn = formatDateFromAny(ticket.createdAt || ticket.timestamp);
-      const canCancel = status === "pending";
+      const canCancel = status === "pending" && !isTicketRead(ticket.id);
       const statusLabel = formatTicketStatusLabel(status);
 
       return `
@@ -226,9 +312,9 @@ function renderMyTickets() {
             <button type="button" class="btn-view-details" data-action="view-ticket-details" data-ticket-id="${ticket.id}">
               View Full Details
             </button>
-            <button type="button" class="btn btn-danger" data-action="cancel-ticket" data-ticket-id="${ticket.id}" ${canCancel ? "" : "disabled"}>
-              Cancel Ticket
-            </button>
+            ${canCancel
+              ? `<button type="button" class="btn btn-danger" data-action="cancel-ticket" data-ticket-id="${ticket.id}">Cancel Request</button>`
+              : ""}
           </div>
 
           ${canCancel ? "" : '<p class="ticket-note">Cancellation is unavailable once admin has read/reviewed this ticket.</p>'}
@@ -238,31 +324,72 @@ function renderMyTickets() {
     .join("");
 }
 
+function bindMyTicketDateFilter() {
+  const fromInput = document.getElementById("ticketDateFrom");
+  const toInput = document.getElementById("ticketDateTo");
+  const clearBtn = document.getElementById("clearTicketDateFilter");
+
+  const applyDateFilter = () => {
+    myTicketsDateFilter = {
+      from: fromInput?.value || "",
+      to: toInput?.value || "",
+    };
+    renderMyTickets();
+  };
+
+  const clearDateFilter = () => {
+    if (fromInput) fromInput.value = "";
+    if (toInput) toInput.value = "";
+    myTicketsDateFilter = { from: "", to: "" };
+    renderMyTickets();
+  };
+
+  fromInput?.addEventListener("change", applyDateFilter);
+  fromInput?.addEventListener("input", applyDateFilter);
+  toInput?.addEventListener("change", applyDateFilter);
+  toInput?.addEventListener("input", applyDateFilter);
+  clearBtn?.addEventListener("click", clearDateFilter);
+}
+
 /* -----------------------
    Modal: ticket details
 ----------------------- */
 
+function updateTicketDetailsModal(ticket) {
+  const status = getEffectiveTicketStatus(ticket);
+
+  const statusEl = document.getElementById("tenantTicketModalStatus");
+  if (statusEl) {
+    statusEl.textContent = formatTicketStatusLabel(status);
+    statusEl.className = `ticket-status ${status}`;
+  }
+
+  const subjectEl = document.getElementById("tenantTicketModalSubject");
+  const categoryEl = document.getElementById("tenantTicketModalCategory");
+  const priorityEl = document.getElementById("tenantTicketModalPriority");
+  const roomEl = document.getElementById("tenantTicketModalRoom");
+  const contactEl = document.getElementById("tenantTicketModalContact");
+  const emailEl = document.getElementById("tenantTicketModalEmail");
+  const descriptionEl = document.getElementById("tenantTicketModalDescription");
+  const submittedEl = document.getElementById("tenantTicketModalSubmittedOn");
+
+  if (subjectEl) subjectEl.textContent = safeText(ticket.subject);
+  if (categoryEl) categoryEl.textContent = safeText(ticket.category);
+  if (priorityEl) priorityEl.textContent = safeText(ticket.priority);
+  if (roomEl) roomEl.textContent = safeText(ticket.roomNumber);
+  if (contactEl) contactEl.textContent = safeText(ticket.contactNumber);
+  if (emailEl) emailEl.textContent = safeText(ticket.emailAddress);
+  if (descriptionEl) descriptionEl.textContent = safeText(ticket.detailedDescription);
+  if (submittedEl) submittedEl.textContent = `Submitted on ${formatDateFromAny(ticket.createdAt || ticket.timestamp)}`;
+}
+
 function openTicketDetailsModal(ticketId) {
-  const ticket = myTickets.find((item) => item.id === ticketId);
+  const ticket = myTickets.find((item) => String(item.id) === String(ticketId));
   const modal = document.getElementById("tenantTicketDetailsModal");
   if (!ticket || !modal) return;
 
-  activeTicketId = ticketId;
-  const status = normalizeTicketStatus(ticket);
-
-  const statusEl = document.getElementById("tenantTicketModalStatus");
-  statusEl.textContent = formatTicketStatusLabel(status);
-  statusEl.className = `ticket-status ${status}`;
-
-  document.getElementById("tenantTicketModalSubject").textContent = safeText(ticket.subject);
-  document.getElementById("tenantTicketModalCategory").textContent = safeText(ticket.category);
-  document.getElementById("tenantTicketModalPriority").textContent = safeText(ticket.priority);
-  document.getElementById("tenantTicketModalRoom").textContent = safeText(ticket.roomNumber);
-  document.getElementById("tenantTicketModalContact").textContent = safeText(ticket.contactNumber);
-  document.getElementById("tenantTicketModalEmail").textContent = safeText(ticket.emailAddress);
-  document.getElementById("tenantTicketModalDescription").textContent = safeText(ticket.detailedDescription);
-  document.getElementById("tenantTicketModalSubmittedOn").textContent =
-    `Submitted on ${formatDateFromAny(ticket.createdAt || ticket.timestamp)}`;
+  activeTicketId = String(ticketId);
+  updateTicketDetailsModal(ticket);
 
   modal.classList.add("active");
   document.body.classList.add("modal-open");
@@ -305,26 +432,30 @@ function closeTicketSubmitSuccessModal() {
    Ticket actions
 ----------------------- */
 
-async function cancelTenantTicket(ticketId) {
-  const ticket = myTickets.find((item) => item.id === ticketId);
+function cancelTenantTicket(ticketId) {
+  const ticket = myTickets.find((item) => String(item.id) === String(ticketId));
   if (!ticket) return;
 
-  const status = normalizeTicketStatus(ticket);
+  const status = getEffectiveTicketStatus(ticket);
   if (status !== "pending") {
     alert("You can only cancel a pending ticket.");
     return;
   }
 
-  const ok = confirm("Cancel this ticket? This will delete it.");
+  if (isTicketRead(ticketId)) {
+    alert("Cancellation is unavailable once admin has read this ticket.");
+    return;
+  }
+
+  const ok = confirm("Are you sure you want to cancel this ticket? This cannot be undone.");
   if (!ok) return;
 
-  try {
-    await window.db.collection("tickets").doc(ticketId).delete();
-    alert("Ticket cancelled.");
-    if (activeTicketId === ticketId) closeTicketDetailsModal();
-  } catch (err) {
-    console.error("Ticket cancellation failed:", err);
-    alert("Ticket cancellation failed. Check Firestore rules.");
+  localStorage.setItem(getTicketCancelledKey(ticketId), "true");
+  refreshMyTicketsFromStorage();
+
+  if (activeTicketId === String(ticketId)) {
+    const refreshed = myTickets.find((item) => String(item.id) === String(ticketId));
+    if (refreshed) updateTicketDetailsModal(refreshed);
   }
 }
 
@@ -352,11 +483,11 @@ function initContactNumberInput() {
    Submit
 ----------------------- */
 
-async function handleTicketSubmit(event) {
+function handleTicketSubmit(event) {
   event.preventDefault();
 
-  if (!window.auth || !window.db) {
-    alert("Firebase not initialized. Check firebase-config.js");
+  if (!window.auth) {
+    alert("Authentication is not initialized. Check firebase-config.js");
     return;
   }
 
@@ -382,26 +513,54 @@ async function handleTicketSubmit(event) {
     return;
   }
 
-  try {
-    await window.db.collection("tickets").add({
-      tenantID: user.uid,
-      subject,
-      category,
-      priority,
-      roomNumber,
-      contactNumber,
-      emailAddress,
-      detailedDescription,
-      status: "pending",
-      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-    });
+  const timestamp = new Date().toISOString();
+  const newTicket = {
+    id: generateRecordId("ticket"),
+    tenantID: user.uid,
+    tenantName: safeText(user.displayName, user.email || "Unknown Tenant"),
+    tenantEmail: safeText(user.email, emailAddress),
+    subject,
+    category,
+    priority,
+    roomNumber,
+    contactNumber,
+    emailAddress,
+    detailedDescription,
+    status: "pending",
+    createdAt: timestamp,
+    timestamp,
+  };
 
-    clearTicketForm();
-    openTicketSubmitSuccessModal();
-  } catch (err) {
-    console.error("Ticket submit failed:", err);
-    alert("Ticket submit failed. Check console (F12) for Firestore rules/index errors.");
+  const allTickets = getAllTicketsFromStorage();
+  allTickets.push(newTicket);
+  setAllTicketsToStorage(allTickets);
+
+  clearTicketForm();
+  openTicketSubmitSuccessModal();
+  refreshMyTicketsFromStorage();
+}
+
+function setupReactiveTicketRefresh() {
+  window.addEventListener("storage", (event) => {
+    if (shouldRefreshForStorageKey(event.key)) {
+      refreshMyTicketsFromStorage();
+    }
+  });
+
+  window.addEventListener("focus", refreshMyTicketsFromStorage);
+
+  if (ticketRefreshInterval) {
+    clearInterval(ticketRefreshInterval);
   }
+
+  ticketRefreshInterval = window.setInterval(refreshMyTicketsFromStorage, TICKET_REFRESH_INTERVAL_MS);
+
+  window.addEventListener("beforeunload", () => {
+    if (ticketRefreshInterval) {
+      clearInterval(ticketRefreshInterval);
+      ticketRefreshInterval = null;
+    }
+  });
 }
 
 /* -----------------------
@@ -439,22 +598,22 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   initContactNumberInput();
+  bindMyTicketDateFilter();
+  setupReactiveTicketRefresh();
 
-  if (window.auth && window.db) {
+  if (window.auth && typeof window.auth.onAuthStateChanged === "function") {
     window.auth.onAuthStateChanged((user) => {
-      if (user) {
-        const emailInput = document.getElementById("ticketEmailAddress");
-        if (emailInput && !emailInput.value.trim()) {
-          emailInput.value = user.email || "";
-        }
-        startMyTicketsListener(user);
-      } else {
-        myTickets = [];
-        updateTicketCount();
-        renderMyTickets();
+      activeTenantId = user?.uid || null;
+
+      const emailInput = document.getElementById("ticketEmailAddress");
+      if (emailInput && user?.email && !emailInput.value.trim()) {
+        emailInput.value = user.email;
       }
+
+      refreshMyTicketsFromStorage();
     });
   } else {
-    console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
+    console.error("Auth missing. Check that firebase-config.js loads BEFORE this script.");
+    refreshMyTicketsFromStorage();
   }
 });

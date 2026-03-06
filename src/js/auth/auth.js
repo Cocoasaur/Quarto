@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
     /* ===========================
        SHARED HELPERS
        =========================== */
+    const state = window.QuartoState || null;
 
     function showError(field, errorEl, message) {
         if (!field) return;
@@ -36,6 +37,21 @@ document.addEventListener('DOMContentLoaded', () => {
         field.classList.remove('input-error');
         field.classList.add('input-success');
         setTimeout(() => field.classList.remove('input-success'), 1000);
+    }
+
+    function getNamePartsFromProfile(profile) {
+        const firstName = String(profile?.firstName || '').trim();
+        const lastName = String(profile?.lastName || '').trim();
+        return { firstName, lastName };
+    }
+
+    function getTenantDestinationPath(user, tenantProfile) {
+        if (!state) return './waiting-approval.html';
+
+        const approval = state.getApprovalState(user?.uid, user?.email);
+        if (approval === 'rejected') return 'rejected';
+        if (approval === 'approved') return '../tenant/tenant-dashboard.html';
+        return './waiting-approval.html';
     }
 
     /* ===========================
@@ -150,9 +166,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (doc.exists) {
                     // User exists in the selected role collection
                     if (selectedRole === 'admin') {
+                        const { firstName, lastName } = getNamePartsFromProfile(doc.data());
+                        if (state) {
+                            state.setActiveSession({
+                                uid: user.uid,
+                                email: user.email,
+                                role: 'admin',
+                                firstName,
+                                lastName
+                            });
+                        }
                         window.location.href = '../admin/dashboard.html';
                     } else {
-                        window.location.href = '../tenant/tenant-dashboard.html';
+                        const tenantProfile = doc.data() || {};
+                        const destination = getTenantDestinationPath(user, tenantProfile);
+
+                        if (destination === 'rejected') {
+                            if (state) state.clearActiveSession();
+                            await auth.signOut();
+                            throw new Error('Your registration request was rejected by the administrator.');
+                        }
+
+                        if (state) {
+                            const { firstName, lastName } = getNamePartsFromProfile(tenantProfile);
+                            state.setActiveSession({
+                                uid: user.uid,
+                                email: user.email,
+                                role: 'tenant',
+                                firstName,
+                                lastName
+                            });
+                        }
+
+                        window.location.href = destination;
                     }
                 } else {
                     // User not found in the selected collection
@@ -396,6 +442,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const firstName = firstNameInput.value.trim();
                     const lastName = lastNameInput.value.trim();
                     const phone = phoneInput.value.trim();
+                    const nowIso = new Date().toISOString();
 
                     // Create User
                     const userCredential = await auth.createUserWithEmailAndPassword(email, password);
@@ -414,8 +461,30 @@ document.addEventListener('DOMContentLoaded', () => {
                         email: email,
                         phone: phone,
                         role: 'tenant', // Keep role field for consistency if needed, but collection implies role
+                        approvalState: 'pending',
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
+
+                    if (state) {
+                        state.upsertPendingApproval({
+                            uid: user.uid,
+                            firstName,
+                            lastName,
+                            email,
+                            phone,
+                            registrationDate: nowIso.split('T')[0],
+                            createdAt: nowIso
+                        });
+                        state.setApprovalState(user.uid, 'pending', email);
+                        state.upsertTenantProfile(user.uid, {
+                            firstName,
+                            lastName,
+                            email,
+                            phone,
+                            gender: ''
+                        });
+                        state.clearActiveSession();
+                    }
 
                     // Redirect to verification page
                     window.location.href = 'verify-code.html';

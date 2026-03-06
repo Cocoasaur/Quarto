@@ -3,22 +3,8 @@
    ============================================ */
 
 function getChartData(dataType, period) {
-    if (!window.dashboardData) {
-        // Return empty data if stats haven't loaded yet
-        return { labels: [], data: [] };
-    }
-
-    switch (dataType) {
-        case 'revenue':
-            return getRevenueData(period, window.dashboardData.payments);
-        case 'occupancy':
-            return getOccupancyData(period, window.dashboardData.tenants, window.dashboardData.rooms.length);
-        case 'payment':
-            // This can be customized, for now it shows count of payments
-            return getPaymentCountData(period, window.dashboardData.payments);
-        default:
-            return { labels: [], data: [] };
-    }
+    // Intentionally disable chart plotting data.
+    return { labels: [], data: [], allZero: true };
 }
 
 function parseDateValue(value) {

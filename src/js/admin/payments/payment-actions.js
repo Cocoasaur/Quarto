@@ -110,24 +110,27 @@ window.markPaymentAsPaid = function (paymentId) {
     // so we do NOT reassign payments[idx] here — doing so after unshift would write to the wrong index.
     localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
-    // ── Update tenant status to Active ──────────────────────────
-    // (Only strictly needing update if they were Overdue, but safe to always set Active on payment)
+    // ── Update tenant status to Paid ────────────────────────────
     if (payment.tenantId) {
         let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
         const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
-        if (tenantIdx !== -1 && tenants[tenantIdx].status !== 'Active') {
-            tenants[tenantIdx].status = 'Active';
+        if (tenantIdx !== -1 && tenants[tenantIdx].status !== 'Paid') {
+            tenants[tenantIdx].status = 'Paid';
+            tenants[tenantIdx].paymentStatus = 'Paid';
             localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
 
             // Keep window.tenants in sync if it exists
             if (window.tenants) {
                 const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
-                if (wIdx !== -1) window.tenants[wIdx].status = 'Active';
+                if (wIdx !== -1) {
+                    window.tenants[wIdx].status = 'Paid';
+                    window.tenants[wIdx].paymentStatus = 'Paid';
+                }
             }
 
             // Sync to Firestore
             if (window.db) {
-                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Active' })
+                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Paid', paymentStatus: 'Paid' })
                     .catch(err => console.error('Firestore sync error (tenant status):', err));
             }
         }
@@ -185,20 +188,43 @@ window.undoPayment = function (paymentId) {
 
     localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
-    // Sync back tenant status if the restored payment is overdue
+    // Sync back tenant status based on restored payment status.
     if (restoredStatus === 'Overdue' && payment.tenantId) {
         let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
         const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
         if (tenantIdx !== -1) {
             tenants[tenantIdx].status = 'Overdue';
+            tenants[tenantIdx].paymentStatus = 'Overdue';
             localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
 
             if (window.tenants) {
                 const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
-                if (wIdx !== -1) window.tenants[wIdx].status = 'Overdue';
+                if (wIdx !== -1) {
+                    window.tenants[wIdx].status = 'Overdue';
+                    window.tenants[wIdx].paymentStatus = 'Overdue';
+                }
             }
             if (window.db) {
-                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Overdue' });
+                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Overdue', paymentStatus: 'Overdue' });
+            }
+        }
+    } else if (payment.tenantId) {
+        let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+        const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
+        if (tenantIdx !== -1) {
+            tenants[tenantIdx].status = 'Unpaid';
+            tenants[tenantIdx].paymentStatus = 'Unpaid';
+            localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
+
+            if (window.tenants) {
+                const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
+                if (wIdx !== -1) {
+                    window.tenants[wIdx].status = 'Unpaid';
+                    window.tenants[wIdx].paymentStatus = 'Unpaid';
+                }
+            }
+            if (window.db) {
+                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Unpaid', paymentStatus: 'Unpaid' });
             }
         }
     }
@@ -380,7 +406,7 @@ window.printPaymentRecord = function (paymentId) {
     <div class="section-title">Tenant Information</div>
     <div class="tenant-info">
         <div class="info-item">
-            <label>Full Name</label>
+            <label>Name</label>
             <span>${target.tenant || '—'}</span>
         </div>
         <div class="info-item">

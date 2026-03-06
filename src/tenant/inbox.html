@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quarto — Inbox</title>
+    <link rel="stylesheet" href="../css/global.css">
+    <link rel="stylesheet" href="../css/components/sidebar.css">
+    <link rel="stylesheet" href="../css/components/topbar.css">
+    <link rel="stylesheet" href="../css/admin/notifications/notifications.css">
+    <link rel="stylesheet" href="../css/components/modal.css">
+    <script src="../js/shared/local-state.js"></script>
+    <script src="../js/layout.js" defer></script>
+</head>
+
+<body>
+    <main class="main-notifications">
+        <div class="page-header">
+            <div class="title-group">
+                <h1 class="page-title">Inbox</h1>
+                <p class="page-subtitle">Stay updated with the latest notices from your boarding house admin.</p>
+            </div>
+        </div>
+
+        <div class="search-filter-bar">
+            <input type="text" id="searchAnnouncements" placeholder="Search inbox...">
+            <select id="filterPriority" aria-label="filter">
+                <option value="all">All Priorities</option>
+                <option value="high">High Priority</option>
+                <option value="medium">Medium Priority</option>
+                <option value="low">Low Priority</option>
+            </select>
+        </div>
+
+        <div class="tabs-container">
+            <div class="tabs-header">
+                <!-- Pass `this` so switchAnnouncementTab can mark the active button correctly -->
+                <button class="tab-btn" onclick="switchAnnouncementTab('payment', this)">Payment</button>
+                <button class="tab-btn" onclick="switchAnnouncementTab('maintenance', this)">Maintenance</button>
+                <button class="tab-btn active" onclick="switchAnnouncementTab('general', this)">General</button>
+            </div>
+
+            <div class="tab-content active" id="announcements-list-container">
+                <div class="notifications-list" id="tenantAnnouncementsList">
+                    <p style="text-align: center; padding: 40px; color: #6b7280;">No announcements at this time.</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="tenantAnnouncementDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+        aria-labelledby="tenantAnnouncementModalTitle">
+        <div class="request-details-modal-content inbox-detail-modal-content">
+            <div class="request-modal-header">
+                <h3 id="tenantAnnouncementModalTitle">Announcement Details</h3>
+                <button type="button" class="modal-x-btn" id="tenantAnnouncementModalXBtn"
+                    aria-label="Close modal">&times;</button>
+            </div>
+            <div class="request-modal-body">
+                <div class="inbox-detail-grid">
+                    <div class="detail-box">
+                        <span class="detail-label">Subject</span>
+                        <span class="detail-value" id="tenantAnnouncementModalSubject">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Category</span>
+                        <span class="detail-value" id="tenantAnnouncementModalCategory">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Priority</span>
+                        <span class="detail-value" id="tenantAnnouncementModalPriority">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Posted Date</span>
+                        <span class="detail-value" id="tenantAnnouncementModalPostedDate">N/A</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">From</span>
+                        <span class="detail-value" id="tenantAnnouncementModalSender">Admin</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">To</span>
+                        <span class="detail-value" id="tenantAnnouncementModalRecipient">N/A</span>
+                    </div>
+                </div>
+                <div class="detail-box detail-box-full">
+                    <span class="detail-label">Message Content</span>
+                    <p class="detail-text" id="tenantAnnouncementModalMessage">N/A</p>
+                </div>
+            </div>
+            <div class="request-modal-footer">
+                <button type="button" class="btn btn-secondary" id="tenantAnnouncementModalCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
+
+    <!-- Load modal BEFORE the announcements script so Modal is defined when needed -->
+    <script src="../js/components/modal.js"></script>
+    <script src="../js/tenant/announcement/tenant-announcements.js"></script>
+</body>
+
+</html>

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/tenant/support-tickets/support-tickets.css">
+    <script src="../js/shared/local-state.js"></script>
     <script src="../js/layout.js" defer></script>
 </head>
 
@@ -94,6 +95,17 @@
 
             <div class="tab-content" id="my-tickets-tab">
                 <h2 style="margin-bottom: 20px;">My Tickets</h2>
+                <div class="my-tickets-search" role="search" aria-label="Search support tickets by date">
+                    <div class="search-date-group">
+                        <label for="ticketDateFrom">From Date</label>
+                        <input type="date" id="ticketDateFrom" aria-label="Filter tickets from date">
+                    </div>
+                    <div class="search-date-group">
+                        <label for="ticketDateTo">To Date</label>
+                        <input type="date" id="ticketDateTo" aria-label="Filter tickets to date">
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-search-clear" id="clearTicketDateFilter">Clear</button>
+                </div>
                 <div id="ticketsList" class="tickets-list">
                     <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this time</p>
                 </div>

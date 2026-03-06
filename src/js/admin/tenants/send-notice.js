@@ -117,9 +117,9 @@ window.showSendNoticeModal = function (tenantData) {
 
         // Show success notification
         if (window.showNotification) {
-            window.showNotification(`Notice sent to ${tenantData.fullName} via ${noticeData.method}!`, 'success');
+            window.showNotification(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`, 'success');
         } else {
-            alert(`Notice sent to ${tenantData.fullName} via ${noticeData.method}!`);
+            alert(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`);
         }
     });
 };

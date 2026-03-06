@@ -21,13 +21,46 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Timeout after 10 seconds
     setTimeout(() => clearInterval(checkFirebase), 10000);
+
+    bindDashboardDismissActions();
 });
+
+const dashboardState = window.QuartoState || null;
+const DISMISSED_ANNOUNCEMENTS_KEY = 'quarto_tenant_dismissed_dashboard_announcements';
+const DISMISSED_PAYMENTS_KEY = 'quarto_tenant_dismissed_dashboard_payments';
+
+let currentTenantSession = null;
+let cachedPayments = [];
+let cachedAnnouncements = [];
 
 function initTenantDashboard() {
     auth.onAuthStateChanged(async (user) => {
         if (!user) {
             console.warn('No user logged in. Redirecting to sign-in.');
+            dashboardState?.clearActiveSession?.();
             window.location.href = '../auth/sign-in.html';
+            return;
+        }
+
+        currentTenantSession = {
+            uid: user.uid,
+            email: user.email
+        };
+
+        const approval = dashboardState?.getApprovalState
+            ? dashboardState.getApprovalState(user.uid, user.email)
+            : 'pending';
+
+        if (approval === 'rejected') {
+            dashboardState?.clearActiveSession?.();
+            auth.signOut().finally(() => {
+                window.location.href = '../auth/sign-in.html';
+            });
+            return;
+        }
+
+        if (approval !== 'approved') {
+            window.location.href = '../auth/waiting-approval.html';
             return;
         }
 
@@ -48,15 +81,26 @@ function initTenantDashboard() {
                 fetchAnnouncements()
             ]);
 
+            dashboardState?.setActiveSession?.({
+                uid: user.uid,
+                email: user.email,
+                role: 'tenant',
+                firstName: tenantData?.firstName || '',
+                lastName: tenantData?.lastName || ''
+            });
+
             // Then fetch payments using robust tenant matching
             const payments = await fetchPayments(userEmail, tenantData);
+
+            cachedPayments = Array.isArray(payments) ? payments : [];
+            cachedAnnouncements = Array.isArray(announcements) ? announcements : [];
 
             // Populate the dashboard
             populateRoomNumber(tenantData);
             populatePaymentStatus(tenantData, payments);
             populateNextDue(tenantData, payments);
-            populateRecentPayments(payments);
-            populateAnnouncements(announcements);
+            populateRecentPayments();
+            populateAnnouncements();
 
         } catch (error) {
             console.error('Error loading tenant dashboard:', error);
@@ -107,7 +151,7 @@ async function fetchPayments(email, tenantData) {
 
     const normalizedEmail = normalizeEmail(email);
     const tenantId = tenantData && tenantData.id != null ? String(tenantData.id).trim() : '';
-    const tenantName = normalizeText(tenantData?.fullName);
+    const tenantName = normalizeText([tenantData?.firstName, tenantData?.lastName].filter(Boolean).join(' ') || tenantData?.fullName || '');
     const tenantRoom = normalizeText(tenantData?.room);
 
     const payments = snapshot.docs
@@ -130,11 +174,11 @@ async function fetchPayments(email, tenantData) {
  * Returns an array of announcement objects sorted by newest first.
  */
 async function fetchAnnouncements() {
-    const snapshot = await db.collection('managed_announcements')
-        .get();
+    const announcements = dashboardState?.parseJSON
+        ? dashboardState.parseJSON(localStorage.getItem('quarto_announcements'), [])
+        : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
 
-    // Sort client-side by id descending (newest first)
-    return snapshot.docs.map(doc => doc.data()).sort((a, b) => (b.id || 0) - (a.id || 0));
+    return (Array.isArray(announcements) ? announcements : []).sort((a, b) => (b.id || 0) - (a.id || 0));
 }
 
 // =============================================
@@ -231,24 +275,48 @@ function populateNextDue(tenantData, payments) {
  * Populate the Recent Payments list.
  * Shows up to 5 recent payments.
  */
-function populateRecentPayments(payments) {
+function getTenantDismissedSet(storageKey) {
+    const tenantKey = String(currentTenantSession?.uid || currentTenantSession?.email || '').trim();
+    if (!tenantKey || !dashboardState?.getTenantDismissedSet) return new Set();
+    return dashboardState.getTenantDismissedSet(storageKey, tenantKey);
+}
+
+function saveTenantDismissedSet(storageKey, values) {
+    const tenantKey = String(currentTenantSession?.uid || currentTenantSession?.email || '').trim();
+    if (!tenantKey || !dashboardState?.saveTenantDismissedSet) return;
+    dashboardState.saveTenantDismissedSet(storageKey, tenantKey, [...values]);
+}
+
+function getPaymentDismissId(payment) {
+    if (payment?.id != null) return `payment:${payment.id}`;
+    return `payment:${payment?.type || 'type'}:${payment?.dueDate || payment?.paidOn || payment?.tenantEmail || ''}`;
+}
+
+function getAnnouncementDismissId(announcement) {
+    if (announcement?.id != null) return `announcement:${announcement.id}`;
+    return `announcement:${announcement?.subject || ''}:${announcement?.scheduleDate || announcement?.timestamp || ''}`;
+}
+
+function populateRecentPayments() {
     const container = document.getElementById('recentPayments');
     if (!container) return;
 
-    if (!payments || payments.length === 0) {
+    const dismissedSet = getTenantDismissedSet(DISMISSED_PAYMENTS_KEY);
+    const visiblePayments = (cachedPayments || [])
+        .filter(payment => !dismissedSet.has(getPaymentDismissId(payment)))
+        .slice(0, 5);
+
+    if (!visiblePayments || visiblePayments.length === 0) {
         container.innerHTML = `
             <div class="empty-state">
                 <span class="empty-icon">💳</span>
-                <p>No payments recorded yet.</p>
+                <p>No recent payments to show.</p>
             </div>
         `;
         return;
     }
 
-    // Show at most 5 recent payments
-    const recentPayments = payments.slice(0, 5);
-
-    container.innerHTML = recentPayments.map(payment => {
+    container.innerHTML = visiblePayments.map(payment => {
         const statusClass = (payment.status || '').toLowerCase();
         const isPositiveStatus = statusClass === 'paid' || statusClass === 'active';
         const amount = parseFloat(payment.amount || 0).toLocaleString('en-PH', {
@@ -273,6 +341,7 @@ function populateRecentPayments(payments) {
                     <span class="payment-item-amount">${amount}</span>
                     <span class="payment-item-status ${statusClass}">${payment.status || 'Paid'}</span>
                 </div>
+                <button type="button" class="dismiss-item-btn" data-action="dismiss-payment" data-item-id="${getPaymentDismissId(payment)}" aria-label="Dismiss payment entry">✕</button>
             </div>
         `;
     }).join('');
@@ -282,11 +351,16 @@ function populateRecentPayments(payments) {
  * Populate the Announcements section.
  * Shows up to 5 recent announcements.
  */
-function populateAnnouncements(announcements) {
+function populateAnnouncements() {
     const container = document.getElementById('announcements');
     if (!container) return;
 
-    if (!announcements || announcements.length === 0) {
+    const dismissedSet = getTenantDismissedSet(DISMISSED_ANNOUNCEMENTS_KEY);
+    const visibleAnnouncements = (cachedAnnouncements || [])
+        .filter(ann => !dismissedSet.has(getAnnouncementDismissId(ann)))
+        .slice(0, 5);
+
+    if (!visibleAnnouncements || visibleAnnouncements.length === 0) {
         container.innerHTML = `
             <div class="empty-state">
                 <span class="empty-icon">📢</span>
@@ -296,16 +370,14 @@ function populateAnnouncements(announcements) {
         return;
     }
 
-    // Show at most 5 recent announcements
-    const recentAnnouncements = announcements.slice(0, 5);
-
-    container.innerHTML = recentAnnouncements.map(ann => {
+    container.innerHTML = visibleAnnouncements.map(ann => {
         const priorityClass = (ann.priority || '').toLowerCase();
         const typeClass = (ann.noticeType || '').toLowerCase();
         const date = formatDate(ann.scheduleDate || ann.timestamp);
 
         return `
             <div class="announcement-item ${priorityClass}">
+                <button type="button" class="dismiss-item-btn" data-action="dismiss-announcement" data-item-id="${getAnnouncementDismissId(ann)}" aria-label="Dismiss announcement">✕</button>
                 <div class="announcement-item-header">
                     <span class="announcement-type-badge ${typeClass}">${ann.noticeType || 'General'}</span>
                     <span class="announcement-date">${date}</span>
@@ -315,6 +387,34 @@ function populateAnnouncements(announcements) {
             </div>
         `;
     }).join('');
+}
+
+function dismissDashboardItem(storageKey, itemId) {
+    if (!itemId) return;
+    const dismissedSet = getTenantDismissedSet(storageKey);
+    dismissedSet.add(String(itemId));
+    saveTenantDismissedSet(storageKey, dismissedSet);
+}
+
+function bindDashboardDismissActions() {
+    const paymentsContainer = document.getElementById('recentPayments');
+    const announcementsContainer = document.getElementById('announcements');
+
+    paymentsContainer?.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-action="dismiss-payment"]');
+        if (!button) return;
+
+        dismissDashboardItem(DISMISSED_PAYMENTS_KEY, button.dataset.itemId);
+        populateRecentPayments();
+    });
+
+    announcementsContainer?.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-action="dismiss-announcement"]');
+        if (!button) return;
+
+        dismissDashboardItem(DISMISSED_ANNOUNCEMENTS_KEY, button.dataset.itemId);
+        populateAnnouncements();
+    });
 }
 
 // =============================================

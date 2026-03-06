@@ -1,16 +1,21 @@
 (function () {
     function initUserProfile() {
+        const state = window.QuartoState || null;
         // UI Elements
         const userNameEl = document.querySelector('.user-name');
         const userEmailEl = document.querySelector('.user-email');
         const userAvatarEl = document.querySelector('.user-profile img');
+        const logoutBtn = document.getElementById('logoutBtn');
 
         // CACHE HANDLING: Load from storage immediately
         const cachedUser = localStorage.getItem('quartoUserParams');
         if (cachedUser) {
             try {
                 const user = JSON.parse(cachedUser);
-                if (userNameEl) userNameEl.textContent = user.fullName;
+                if (userNameEl) {
+                    const displayName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.fullName || user.email;
+                    userNameEl.textContent = displayName;
+                }
                 if (userEmailEl) userEmailEl.textContent = user.email;
                 if (userAvatarEl && user.avatarSrc) userAvatarEl.src = user.avatarSrc;
             } catch (e) {
@@ -54,9 +59,19 @@
                         if (userData && userNameEl) {
                             const firstName = userData.firstName || '';
                             const lastName = userData.lastName || '';
-                            const fullName = `${firstName} ${lastName}`.trim() || user.email;
+                            let displayName = `${firstName} ${lastName}`.trim() || user.email;
 
-                            userNameEl.textContent = fullName;
+                            if (role === 'tenant' && state?.getTenantProfile) {
+                                const tenantProfile = state.getTenantProfile(user.uid);
+                                const profileFirst = String(tenantProfile?.firstName || '').trim();
+                                const profileLast = String(tenantProfile?.lastName || '').trim();
+                                const profileDisplay = `${profileFirst} ${profileLast}`.trim();
+                                if (profileDisplay) {
+                                    displayName = profileDisplay;
+                                }
+                            }
+
+                            userNameEl.textContent = displayName;
 
                             // Update Avatar with Initials
                             let initials = '';
@@ -79,11 +94,20 @@
 
                             // CACHE: Save to localStorage
                             localStorage.setItem('quartoUserParams', JSON.stringify({
-                                fullName: fullName,
+                                firstName: firstName,
+                                lastName: lastName,
                                 email: user.email,
                                 avatarSrc: avatarSrc,
                                 role: role
                             }));
+
+                            state?.setActiveSession?.({
+                                uid: user.uid,
+                                email: user.email,
+                                role,
+                                firstName,
+                                lastName
+                            });
                         }
                     } else {
                         console.log("User document not found in admins or tenants collection.");
@@ -96,6 +120,7 @@
             } else {
                 // No user is signed in. Redirect to login.
                 console.log("No user signed in.");
+                state?.clearActiveSession?.();
                 // If we are on a protected page, redirect
                 if (!window.location.href.includes('auth/')) {
                     window.location.href = '../auth/sign-in.html';
@@ -108,6 +133,7 @@
                 e.preventDefault();
                 // Clear cache on logout
                 localStorage.removeItem('quartoUserParams');
+                state?.clearActiveSession?.();
                 if (auth) {
                     auth.signOut().then(() => {
                         window.location.href = '../auth/sign-in.html';
@@ -122,15 +148,7 @@
         const userProfile = document.querySelector('.user-profile');
         if (userProfile) {
             userProfile.addEventListener('click', (e) => {
-                // Determine if we are on mobile (using the CSS breakpoint as reference usually < 768px)
-                // But functionally we can just toggle the class. The CSS rules will decide if it does anything.
-                // However, we probably don't want this behavior on desktop if it clashes with hover or navigation.
-                // The requirements say "on mobile... can also be clickable".
-                // Since the dropdown is absolute positioned in our new CSS only for max-width 768px,
-                // toggling this class on desktop shouldn't hurt, but good to be clean.
-
                 if (window.innerWidth <= 768) {
-                    // Prevent closing if clicking inside the dropdown
                     e.stopPropagation();
                     userProfile.classList.toggle('expanded');
                 }

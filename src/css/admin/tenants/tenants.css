@@ -246,6 +246,94 @@
     border-radius: 3px;
 }
 
+.pending-approvals-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pending-approval-item {
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    align-items: flex-start;
+    background: #f8fafc;
+}
+
+.pending-approval-main h4 {
+    margin: 0 0 6px;
+    font-size: 16px;
+    color: #0f172a;
+}
+
+.pending-approval-main p {
+    margin: 0;
+    font-size: 13px;
+    color: #334155;
+}
+
+.pending-approval-main p+p {
+    margin-top: 4px;
+}
+
+.pending-approval-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.pending-approval-btn {
+    border: none;
+    border-radius: 8px;
+    padding: 9px 12px;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pending-approval-btn.accept {
+    background: #16a34a;
+}
+
+.pending-approval-btn.reject {
+    background: #dc2626;
+}
+
+.pending-approvals-empty {
+    text-align: center;
+    padding: 24px 10px;
+    color: #64748b;
+}
+
+.read-only-note {
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: #475569;
+    font-weight: 600;
+}
+
+.optional-note {
+    font-size: 12px;
+    color: #64748b;
+}
+
+.read-only-field {
+    background: #f1f5f9 !important;
+    color: #475569 !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+    cursor: not-allowed;
+}
+
+.delete-tenant-confirmation {
+    margin: 0;
+    color: #334155;
+    line-height: 1.55;
+}
+
 
 /* Medium desktops */
 @media (max-width: 1200px) {
@@ -307,20 +395,6 @@
         gap: 15px;
         /* Adds a gap between search and icons */
     }
-
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        /* Allow it to take available space */
-        max-width: 220px;
-        /* Limits width so it doesn't push icons off-screen */
-        margin-right: auto !important;
-        /* Pushes everything after it to the right */
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 8px 12px !important;
-    }
-
     .top-actions {
         display: flex !important;
         gap: 10px;
@@ -348,6 +422,18 @@
         justify-content: center;
         /* Centers the "+" and text in the button */
     }
+
+    .pending-approval-item {
+        flex-direction: column;
+    }
+
+    .pending-approval-actions {
+        width: 100%;
+    }
+
+    .pending-approval-btn {
+        flex: 1;
+    }
 }
 
 /* Small mobile */
@@ -360,8 +446,7 @@
     .page-title {
         font-size: 30px;
     }
-
-    * Stack elements vertically and put search bar on bottom */ .top-bar {
+    .top-bar {
         display: flex !important;
         flex-direction: row !important;
         justify-content: space-between !important;
@@ -380,27 +465,6 @@
         flex-shrink: 0;
         /* Prevents icons from disappearing */
     }
-
-    /* Ensure search bar takes full width when moved below */
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        min-width: 120px !important;
-        /* Smaller min-width to prevent overflow */
-        max-width: 180px !important;
-        margin: 0 !important;
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 6px 8px !important;
-    }
-
-    .search-bar input {
-        width: 100% !important;
-        display: block !important;
-        border: none;
-        background: transparent;
-    }
-
     /* Adjust main content margin since top-bar is now taller */
     .main-content {
         margin-top: 30px;

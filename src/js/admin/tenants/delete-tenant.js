@@ -1,117 +1,112 @@
 /**
  * delete-tenant.js
- * Logic for deleting a tenant.
+ * Delete tenant with custom confirmation modal.
  */
 
-window.deleteTenant = function (row) {
-    const tenantId = row.getAttribute('data-id');
-    const tenantName = row.cells[0].textContent;
-    const allTenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-    const tenantToDelete = allTenants.find(t => String(t.id) === String(tenantId));
+const tenantDeleteState = window.QuartoState || null;
 
-    async function syncDeleteFromFirestore(tenantIdValue, tenantData) {
-        if (!window.db) return;
+function escapeDeleteText(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
-        try {
-            // Delete main tenant document by id (legacy path).
-            await window.db.collection('managed_tenants').doc(String(tenantIdValue)).delete().catch(() => {});
+function removeTenantRecords(tenantData) {
+    const tenantId = String(tenantData?.id || '');
+    const tenantUid = String(tenantData?.uid || '').trim();
+    const tenantEmail = tenantDeleteState?.normalizeEmail
+        ? tenantDeleteState.normalizeEmail(tenantData?.email)
+        : String(tenantData?.email || '').trim().toLowerCase();
 
-            // Delete any duplicate tenant docs that still match this tenant profile.
-            const tenantsSnapshot = await window.db.collection('managed_tenants').get();
-            const email = String(tenantData?.email || '').trim().toLowerCase();
-            const fullName = String(tenantData?.fullName || '').trim().toLowerCase();
-            const room = String(tenantData?.room || '').trim().toLowerCase();
+    const tenants = (tenantDeleteState?.getTenants ? tenantDeleteState.getTenants() : []).filter(item => {
+        const byId = tenantId && String(item?.id || '') === tenantId;
+        const byUid = tenantUid && String(item?.uid || '').trim() === tenantUid;
+        const itemEmail = tenantDeleteState?.normalizeEmail
+            ? tenantDeleteState.normalizeEmail(item?.email)
+            : String(item?.email || '').trim().toLowerCase();
+        const byEmail = tenantEmail && itemEmail === tenantEmail;
+        return !(byId || byUid || byEmail);
+    });
 
-            const tenantDeleteTasks = tenantsSnapshot.docs
-                .filter(doc => {
-                    const data = doc.data() || {};
-                    const sameId = String(data.id ?? '') === String(tenantIdValue);
-                    const sameEmail = email && String(data.email || '').trim().toLowerCase() === email;
-                    const sameNameRoom = fullName && room &&
-                        String(data.fullName || '').trim().toLowerCase() === fullName &&
-                        String(data.room || '').trim().toLowerCase() === room;
-                    return sameId || sameEmail || sameNameRoom;
-                })
-                .map(doc => doc.ref.delete());
+    tenantDeleteState?.saveTenants?.(tenants);
+    window.tenants = tenants;
 
-            // Delete related payment docs so tenant dashboard does not show stale payment status/history.
-            const paymentsSnapshot = await window.db.collection('managed_payments').get();
-            const paymentDeleteTasks = paymentsSnapshot.docs
-                .filter(doc => {
-                    const data = doc.data() || {};
-                    const byTenantId = String(data.tenantId ?? '') === String(tenantIdValue);
-                    const byEmail = email && String(data.tenantEmail || '').trim().toLowerCase() === email;
-                    const byNameRoom = fullName && room &&
-                        String(data.tenant || '').trim().toLowerCase() === fullName &&
-                        String(data.room || '').trim().toLowerCase() === room;
-                    return byTenantId || byEmail || byNameRoom;
-                })
-                .map(doc => doc.ref.delete());
+    const payments = (tenantDeleteState?.getPayments ? tenantDeleteState.getPayments() : []).filter(payment => {
+        const byTenantId = tenantId && String(payment?.tenantId || '') === tenantId;
+        const paymentEmail = tenantDeleteState?.normalizeEmail
+            ? tenantDeleteState.normalizeEmail(payment?.tenantEmail)
+            : String(payment?.tenantEmail || '').trim().toLowerCase();
+        const byEmail = tenantEmail && paymentEmail === tenantEmail;
+        return !(byTenantId || byEmail);
+    });
 
-            await Promise.all([...tenantDeleteTasks, ...paymentDeleteTasks]);
-        } catch (err) {
-            console.error('Firestore sync error (delete tenant):', err);
+    tenantDeleteState?.savePayments?.(payments);
+
+    if (tenantUid) {
+        tenantDeleteState?.removeTenantProfile?.(tenantUid);
+        tenantDeleteState?.setApprovalState?.(tenantUid, 'rejected', tenantData?.email || '');
+    }
+
+    const activeSession = tenantDeleteState?.getActiveSession?.();
+    if (activeSession && activeSession.role === 'tenant') {
+        const sameUid = tenantUid && String(activeSession.uid || '') === tenantUid;
+        const sameEmail = tenantEmail
+            && (tenantDeleteState?.normalizeEmail ? tenantDeleteState.normalizeEmail(activeSession.email) : String(activeSession.email || '').toLowerCase()) === tenantEmail;
+        if (sameUid || sameEmail) {
+            tenantDeleteState.clearActiveSession();
         }
     }
+}
 
-    function deleteFromLocalStorage(tenantIdValue, tenantData) {
-        // Remove tenant from tenant list.
-        let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-        tenants = tenants.filter(t => String(t.id) !== String(tenantIdValue));
-        localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
+window.deleteTenant = function (row) {
+    const tenantId = row?.getAttribute('data-id');
+    const tenantName = row?.cells?.[0]?.textContent || 'this tenant';
 
-        // Remove all payments linked to this tenant.
-        const email = String(tenantData?.email || '').trim().toLowerCase();
-        const fullName = String(tenantData?.fullName || '').trim().toLowerCase();
-        const room = String(tenantData?.room || '').trim().toLowerCase();
-
-        let payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-        payments = payments.filter(p => {
-            const byTenantId = String(p.tenantId ?? '') === String(tenantIdValue);
-            const byEmail = email && String(p.tenantEmail || '').trim().toLowerCase() === email;
-            const byNameRoom = fullName && room &&
-                String(p.tenant || '').trim().toLowerCase() === fullName &&
-                String(p.room || '').trim().toLowerCase() === room;
-            return !(byTenantId || byEmail || byNameRoom);
-        });
-        localStorage.setItem('quarto_payments', JSON.stringify(payments));
-
-        return tenants;
+    const tenants = tenantDeleteState?.getTenants ? tenantDeleteState.getTenants() : [];
+    const tenantData = tenants.find(item => String(item.id) === String(tenantId));
+    if (!tenantData) {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification('Tenant data not found.', 'error');
+        }
+        return;
     }
 
-    if (window.showGlobalConfirmation) {
-        window.showGlobalConfirmation(
-            'Delete Tenant',
-            `Are you sure you want to permanently delete ${tenantName}? This action cannot be undone.`,
-            async () => {
-                const tenants = deleteFromLocalStorage(tenantId, tenantToDelete);
-                await syncDeleteFromFirestore(tenantId, tenantToDelete);
+    if (typeof window.Modal !== 'function') {
+        return;
+    }
 
-                if (typeof window.reloadTenantsTable === 'function') {
-                    await window.reloadTenantsTable();
-                } else if (window.renderTenantsTable) {
-                    // Update global state if it exists
-                    window.tenants = tenants;
-                    window.renderTenantsTable();
-                }
-
-                if (window.showNotification) {
-                    window.showNotification(`Tenant ${tenantName} has been deleted.`, "error");
-                }
-            }
-        );
-    } else {
-        // Fallback to a simple confirm dialog if the global modal isn't available
-        if (confirm(`Are you sure you want to permanently delete ${tenantName}?`)) {
-            const tenants = deleteFromLocalStorage(tenantId, tenantToDelete);
-            syncDeleteFromFirestore(tenantId, tenantToDelete);
+    const modal = new Modal({
+        title: 'Delete Tenant',
+        content: `<p class="delete-tenant-confirmation">Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>? This action is permanent and cannot be undone. The tenant will lose all access to the system.</p>`,
+        width: 'small',
+        confirmText: 'Yes, Delete',
+        cancelText: 'Cancel',
+        showCloseButton: false,
+        onConfirm: () => {
+            removeTenantRecords(tenantData);
 
             if (typeof window.reloadTenantsTable === 'function') {
                 window.reloadTenantsTable();
-            } else if (window.renderTenantsTable) {
-                window.tenants = tenants;
+            } else if (typeof window.renderTenantsTable === 'function') {
                 window.renderTenantsTable();
             }
+
+            if (typeof window.showNotification === 'function') {
+                window.showNotification(`Tenant ${tenantName} has been deleted.`, 'error');
+            }
+
+            modal.close();
         }
+    });
+
+    modal.open();
+
+    const confirmBtn = modal.overlay.querySelector('.confirm-action');
+    if (confirmBtn) {
+        confirmBtn.style.background = '#dc2626';
+        confirmBtn.style.color = '#ffffff';
     }
 };

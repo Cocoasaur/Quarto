@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/tenant/tenant-profile/tenant-profile.css">
+    <script src="../js/shared/local-state.js"></script>
     <script src="../js/layout.js" defer></script>
 </head>
 
@@ -23,15 +24,13 @@
 
         <div class="profile-container">
             <form id="profileForm">
-                <div class="form-row">
-                    <div class="form-group">
-                        <label>First Name</label>
-                        <input type="text" id="firstName" placeholder="Enter your first name" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Last Name</label>
-                        <input type="text" id="lastName" placeholder="Enter your last name" required>
-                    </div>
+                <div class="form-group">
+                    <label>First Name</label>
+                    <input type="text" id="firstName" placeholder="Enter your first name" required>
+                </div>
+                <div class="form-group">
+                    <label>Last Name</label>
+                    <input type="text" id="lastName" placeholder="Enter your last name" required>
                 </div>
                 <div class="form-group">
                     <label>Gender</label>
@@ -57,6 +56,7 @@
 
     </main>
 
+    <script src="../js/tenant/tenant-profile.js"></script>
 </body>
 
 </html>

@@ -2,157 +2,17 @@
 <html lang="en">
 
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quarto</title>
-  <link rel="stylesheet" href="../css/global.css" />
-  <link rel="stylesheet" href="../css/components/sidebar.css" />
-  <link rel="stylesheet" href="../css/components/topbar.css" />
-  <link rel="stylesheet" href="../css/admin/promissory/promissory.css" />
-  <script src="../js/layout.js" defer></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quarto</title>
+    <meta http-equiv="refresh" content="0; url=./inbox.html#promissory-notes">
+    <script>
+        window.location.replace('./inbox.html#promissory-notes');
+    </script>
 </head>
 
 <body>
-  <main class="main-promissory">
-    <div class="page-header">
-      <div class="title-group">
-        <h1 class="page-title">Promissory Note Requests</h1>
-        <p class="page-subtitle">Review and manage tenant payment extension requests.</p>
-      </div>
-    </div>
-
-    <div class="stats-grid">
-      <div class="stat-card" style="background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white;">
-        <div class="stat-title">Pending Review</div>
-        <div class="stat-value" id="pendingCount">0</div>
-      </div>
-      <div class="stat-card" style="background: linear-gradient(135deg, #059669 0%, #047857 100%); color: white;">
-        <div class="stat-title">Approved</div>
-        <div class="stat-value" id="approvedCount">0</div>
-      </div>
-      <div class="stat-card" style="background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); color: white;">
-        <div class="stat-title">Rejected</div>
-        <div class="stat-value" id="rejectedCount">0</div>
-      </div>
-      <div class="stat-card" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: white;">
-        <div class="stat-title">Total Amount</div>
-        <div class="stat-value" id="totalAmount">₱0</div>
-      </div>
-    </div>
-
-    <div class="search-filter-bar">
-      <input type="text" id="searchRequests" placeholder="Search requests by name, email, or room..." />
-      <select id="filterStatus" class="filter-select" aria-label="filterStatus">
-        <option value="all">All Status</option>
-        <option value="pending">Pending</option>
-        <option value="approved">Approved</option>
-        <option value="rejected">Rejected</option>
-      </select>
-    </div>
-
-    <div class="promissory-requests-container">
-      <h2 class="container-title">Promissory Note Requests</h2>
-      <h3 class="container-template" id="adminPromissoryEmpty">No promissory note requests found.</h3>
-      <div class="promissory-requests-list" id="adminPromissoryList"></div>
-    </div>
-  </main>
-
-  <!-- Details Modal -->
-  <div id="adminRequestDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
-    aria-labelledby="adminRequestModalTitle">
-    <div class="request-details-modal-content">
-      <div class="request-modal-header tenant-header">
-        <div>
-          <h3 id="adminRequestModalTitle" class="tenant-heading">Promissory Request Details</h3>
-          <p class="tenant-email" id="adminModalTenantEmail">N/A</p>
-        </div>
-        <div class="request-modal-header-actions">
-          <span class="tenant-name" id="adminModalTenantName">Unknown Tenant</span>
-          <button type="button" class="modal-x-btn" id="adminModalXBtn" aria-label="Close modal">&times;</button>
-        </div>
-      </div>
-
-      <div class="request-modal-body">
-        <div class="request-detail-row">
-          <span class="detail-label">Status</span>
-          <span class="request-status pending" id="adminModalStatus">Pending Review</span>
-        </div>
-
-        <div class="request-detail-grid">
-          <div class="detail-box">
-            <span class="detail-label">Room Number</span>
-            <span class="detail-value" id="adminModalRoom">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Contact Number</span>
-            <span class="detail-value" id="adminModalContact">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Amount Due</span>
-            <span class="detail-value" id="adminModalAmount">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Reason for Extension</span>
-            <span class="detail-value" id="adminModalReason">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Original Due Date</span>
-            <span class="detail-value" id="adminModalOriginalDue">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Proposed Payment Date</span>
-            <span class="detail-value" id="adminModalProposedDate">N/A</span>
-          </div>
-          <div class="detail-box">
-            <span class="detail-label">Acknowledgement of Penalties</span>
-            <span class="detail-value" id="adminModalTermsCondition">N/A</span>
-          </div>
-        </div>
-
-        <div class="detail-box detail-box-full">
-          <span class="detail-label">Detailed Explanation</span>
-          <p class="detail-text" id="adminModalExplanation">N/A</p>
-        </div>
-
-        <p class="submitted-line" id="adminModalSubmittedOn">Submitted on N/A</p>
-      </div>
-
-      <div class="request-modal-footer">
-        <button type="button" class="btn btn-danger" id="adminModalRejectBtn">Reject</button>
-        <button type="button" class="btn btn-success" id="adminModalApproveBtn">Approve</button>
-        <button type="button" class="btn btn-danger" id="adminModalDeleteBtn">Delete</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Confirm Modal -->
-  <div id="adminActionConfirmModal" class="request-details-modal" role="dialog" aria-modal="true"
-    aria-labelledby="adminConfirmTitle">
-    <div class="request-details-modal-content admin-confirm-content">
-      <div class="request-modal-header">
-        <h3 id="adminConfirmTitle">Confirm Action</h3>
-        <button type="button" class="modal-x-btn" id="adminConfirmXBtn" aria-label="Close modal">&times;</button>
-      </div>
-      <div class="request-modal-body">
-        <p class="confirm-message" id="adminConfirmMessage">Please confirm this action.</p>
-      </div>
-      <div class="request-modal-footer">
-        <button type="button" class="btn btn-secondary" id="adminConfirmCancelBtn">Cancel</button>
-        <button type="button" class="btn btn-danger" id="adminConfirmSubmitBtn">Confirm</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ✅ Firebase compat (same style as your tenant pages) -->
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-
-  <!-- Must define window.auth and window.db -->
-  <script src="../js/firebase-config.js"></script>
-
-  <!-- Admin Promissory logic -->
-  <script src="../js/admin/promissory/promissory.js"></script>
+    <p>Redirecting to Inbox...</p>
 </body>
 
 </html>

@@ -2,9 +2,45 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Determine context (Admin or Tenant)
     const isTenant = window.location.pathname.includes('/tenant/');
     const isAdmin = window.location.pathname.includes('/admin/');
+    const state = window.QuartoState || null;
+
+    function redirect(path) {
+        window.location.href = path;
+    }
+
+    function enforceTenantAccessGuard() {
+        if (!isTenant) return true;
+
+        const activeSession = state?.getActiveSession ? state.getActiveSession() : null;
+        if (!activeSession || activeSession.role !== 'tenant') {
+            redirect('../auth/sign-in.html');
+            return false;
+        }
+
+        const approvalState = state?.getApprovalState
+            ? state.getApprovalState(activeSession.uid, activeSession.email)
+            : 'pending';
+
+        if (approvalState === 'approved') {
+            return true;
+        }
+
+        if (approvalState === 'rejected') {
+            state?.clearActiveSession?.();
+            redirect('../auth/sign-in.html');
+            return false;
+        }
+
+        redirect('../auth/waiting-approval.html');
+        return false;
+    }
+
+    if (!enforceTenantAccessGuard()) {
+        return;
+    }
 
     // Constants
-    const LAYOUT_VERSION = '1.2'; // Increment to force cache clear
+    const LAYOUT_VERSION = '1.4'; // Increment to force cache clear
     const SB_CACHE_KEY = 'quarto_sidebar_html';
     const TB_CACHE_KEY = 'quarto_topbar_html';
     const VER_CACHE_KEY = 'quarto_layout_version';
@@ -25,8 +61,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 { name: 'Tenants', icon: '👥', link: 'tenants.html' },
                 { name: 'Rooms', icon: '🏠', link: 'rooms.html' },
                 { name: 'Payments', icon: '💰', link: 'payments.html' },
-                { name: 'Promissory Notes', icon: '📝', link: 'promissory.html' },
-                { name: 'Notifications', icon: '🔔', link: 'notifications.html' },
+                { name: 'Inbox', icon: '📥', link: 'inbox.html' },
                 { name: 'Reports', icon: '📄', link: 'reports.html' }
             ]
         },
@@ -49,7 +84,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 { name: 'Tickets', icon: '🎫', link: 'support-tickets.html' },
                 { name: 'Promissory Request', icon: '✉️', link: 'promissory-request.html' },
                 { name: 'Status', icon: '📝', link: 'status.html' },
-                { name: 'Announcements', icon: '📢', link: 'announcements.html' }
+                { name: 'Inbox', icon: '📥', link: 'inbox.html' }
             ]
         },
         {
@@ -162,6 +197,29 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Atomic replace/prepend
         document.body.prepend(container);
+
+        // Synchronize pending approvals for Admin
+        if (isAdmin && window.db) {
+            try {
+                const pendingSnap = await window.db.collection('tenants').where('approvalState', '==', 'pending').get();
+                const pendingList = pendingSnap.docs.map(doc => {
+                    const data = doc.data();
+                    return {
+                        uid: doc.id,
+                        firstName: data.firstName || '',
+                        lastName: data.lastName || '',
+                        email: data.email || '',
+                        phone: data.phone || '',
+                        registrationDate: data.createdAt ? (typeof data.createdAt.toDate === 'function' ? data.createdAt.toDate().toISOString() : data.createdAt) : new Date().toISOString()
+                    };
+                });
+
+                pendingList.sort((a, b) => new Date(b.registrationDate).getTime() - new Date(a.registrationDate).getTime());
+                localStorage.setItem('quarto_pending_approvals', JSON.stringify(pendingList));
+            } catch (err) {
+                console.warn('Could not sync pending approvals from Firestore:', err);
+            }
+        }
 
         // Dispatch Event
         window.dispatchEvent(new Event('layout-ready'));

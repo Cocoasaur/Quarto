@@ -1,21 +1,18 @@
 /**
- * TENANT Promissory Request
- * - Submit request to Firestore: promissory_request
- * - My Requests: list cards from Firestore where tenantID == auth.uid
+ * TENANT Promissory Request (LocalStorage)
+ * - Submit request to localStorage: quarto_promissory_requests
+ * - My Requests: list cards where tenantID == auth.uid
  * - View Details modal
- * - Cancel (delete) only if status == "pending"
- *
- * Requires:
- *  - firebase compat scripts loaded
- *  - ../js/firebase-config.js sets:
- *      window.auth = firebase.auth();
- *      window.db = firebase.firestore();
+ * - Cancel updates localStorage cancellation flag (no delete)
  */
 
+const PROMISSORY_STORAGE_KEY = "quarto_promissory_requests";
+const PROMISSORY_REFRESH_INTERVAL_MS = 3000;
+
 let myRequests = [];
-let unsubscribeMyRequests = null;
 let activeRequestId = null;
-let usingFallbackMyRequestsQuery = false;
+let activeTenantId = null;
+let promissoryRefreshInterval = null;
 let myRequestsDateFilter = { from: "", to: "" };
 
 /* -----------------------
@@ -27,16 +24,26 @@ function safeText(v, fallback = "N/A") {
   return s ? s : fallback;
 }
 
+function parseJSONArray(rawValue) {
+  if (!rawValue) return [];
+
+  try {
+    const parsed = JSON.parse(rawValue);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.warn("Failed to parse JSON array from localStorage:", error);
+    return [];
+  }
+}
+
 function formatDateFromAny(value) {
   if (!value) return "N/A";
 
-  // Firestore Timestamp
   if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
     const d = value.toDate();
     return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
   }
 
-  // ISO/string
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
@@ -47,10 +54,12 @@ function normalizeStatus(s) {
 
 function getSortableTimestamp(value) {
   if (!value) return 0;
+
   if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
     const d = value.toDate();
     return Number.isNaN(d.getTime()) ? 0 : d.getTime();
   }
+
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? 0 : d.getTime();
 }
@@ -75,25 +84,6 @@ function isDateRangeInvalid() {
   return fromTs > toTs;
 }
 
-function getFilteredMyRequests() {
-  const hasFrom = Boolean(myRequestsDateFilter.from);
-  const hasTo = Boolean(myRequestsDateFilter.to);
-
-  if (!hasFrom && !hasTo) return myRequests;
-
-  const fromTs = hasFrom ? parseDateInputToTimestamp(myRequestsDateFilter.from) : null;
-  const toTs = hasTo ? parseDateInputToTimestamp(myRequestsDateFilter.to, true) : null;
-
-  return myRequests.filter((r) => {
-    const submittedTs = getSortableTimestamp(r.createdAt || r.timestamp);
-    if (!submittedTs) return false;
-
-    if (fromTs !== null && submittedTs < fromTs) return false;
-    if (toTs !== null && submittedTs > toTs) return false;
-    return true;
-  });
-}
-
 function formatDateFilterRangeLabel() {
   const from = myRequestsDateFilter.from ? formatDateFromAny(myRequestsDateFilter.from) : "";
   const to = myRequestsDateFilter.to ? formatDateFromAny(myRequestsDateFilter.to) : "";
@@ -102,29 +92,6 @@ function formatDateFilterRangeLabel() {
   if (from) return `from ${from}`;
   if (to) return `up to ${to}`;
   return "";
-}
-
-function applyMyRequestDateFilterFromUI() {
-  const fromInput = document.getElementById("requestDateFrom");
-  const toInput = document.getElementById("requestDateTo");
-
-  myRequestsDateFilter = {
-    from: fromInput?.value || "",
-    to: toInput?.value || "",
-  };
-
-  renderMyRequests();
-}
-
-function clearMyRequestDateFilter() {
-  const fromInput = document.getElementById("requestDateFrom");
-  const toInput = document.getElementById("requestDateTo");
-
-  if (fromInput) fromInput.value = "";
-  if (toInput) toInput.value = "";
-
-  myRequestsDateFilter = { from: "", to: "" };
-  renderMyRequests();
 }
 
 function normalizeReasonCategoryForStorage(reasonRaw) {
@@ -138,10 +105,107 @@ function normalizeReasonCategoryForStorage(reasonRaw) {
     "financial difficulty": "Financial Difficulty",
     "medical emergency": "Medical Emergency",
     "family emergency": "Family Emergency",
-    "employment issue": "Employment Issue"
+    "employment issue": "Employment Issue",
   };
 
   return labels[key] || "";
+}
+
+function getPromissoryReadKey(noteId) {
+  return `quarto_promissory_read_${noteId}`;
+}
+
+function getPromissoryCancelledKey(noteId) {
+  return `quarto_promissory_cancelled_${noteId}`;
+}
+
+function isStorageFlagTrue(storageKey) {
+  const raw = localStorage.getItem(storageKey);
+  return raw === "true";
+}
+
+function isPromissoryRead(noteId) {
+  return isStorageFlagTrue(getPromissoryReadKey(noteId));
+}
+
+function isPromissoryCancelled(noteId) {
+  return isStorageFlagTrue(getPromissoryCancelledKey(noteId));
+}
+
+function getEffectivePromissoryStatus(request) {
+  if (isPromissoryCancelled(request.id)) return "cancelled";
+  return normalizeStatus(request.status);
+}
+
+function getAllPromissoryFromStorage() {
+  return parseJSONArray(localStorage.getItem(PROMISSORY_STORAGE_KEY));
+}
+
+function setAllPromissoryToStorage(requests) {
+  localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(requests));
+}
+
+function generateRecordId(prefix) {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+
+  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function refreshMyRequestsFromStorage() {
+  if (!activeTenantId) {
+    myRequests = [];
+    updateMyRequestBadge();
+    renderMyRequests();
+    if (activeRequestId) closeTenantDetailsModal();
+    return;
+  }
+
+  myRequests = getAllPromissoryFromStorage()
+    .filter((request) => String(request.tenantID || "") === String(activeTenantId))
+    .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+
+  updateMyRequestBadge();
+  renderMyRequests();
+
+  if (!activeRequestId) return;
+
+  const activeRequest = myRequests.find((request) => String(request.id) === String(activeRequestId));
+  if (!activeRequest) {
+    closeTenantDetailsModal();
+    return;
+  }
+
+  updateTenantRequestModal(activeRequest);
+}
+
+function shouldRefreshForStorageKey(storageKey) {
+  if (!storageKey) return false;
+  return (
+    storageKey === PROMISSORY_STORAGE_KEY
+    || storageKey.startsWith("quarto_promissory_read_")
+    || storageKey.startsWith("quarto_promissory_cancelled_")
+  );
+}
+
+function getFilteredMyRequests() {
+  const hasFrom = Boolean(myRequestsDateFilter.from);
+  const hasTo = Boolean(myRequestsDateFilter.to);
+
+  if (!hasFrom && !hasTo) return myRequests;
+
+  const fromTs = hasFrom ? parseDateInputToTimestamp(myRequestsDateFilter.from) : null;
+  const toTs = hasTo ? parseDateInputToTimestamp(myRequestsDateFilter.to, true) : null;
+
+  return myRequests.filter((request) => {
+    const submittedTs = getSortableTimestamp(request.createdAt || request.timestamp);
+    if (!submittedTs) return false;
+
+    if (fromTs !== null && submittedTs < fromTs) return false;
+    if (toTs !== null && submittedTs > toTs) return false;
+    return true;
+  });
 }
 
 /* -----------------------
@@ -149,12 +213,9 @@ function normalizeReasonCategoryForStorage(reasonRaw) {
 ----------------------- */
 
 function switchPromissoryTab(tabName, evt) {
-  // Hide all tab contents
   document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
-  // Remove active class from all tab buttons
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
 
-  // Show selected tab
   const selectedTab = document.getElementById(`${tabName}-tab`);
   if (!selectedTab) {
     console.error("Tab not found:", `${tabName}-tab`);
@@ -162,13 +223,10 @@ function switchPromissoryTab(tabName, evt) {
   }
   selectedTab.classList.add("active");
 
-  // Button active
-  if (evt && evt.currentTarget) evt.currentTarget.classList.add("active");
+  if (evt?.currentTarget) evt.currentTarget.classList.add("active");
 
-  // Render when opening My Requests
   if (tabName === "my-requests") {
-    renderMyRequests();
-    updateMyRequestBadge();
+    refreshMyRequestsFromStorage();
   }
 }
 window.switchPromissoryTab = switchPromissoryTab;
@@ -182,68 +240,9 @@ function initContactNumberInput() {
   if (!input) return;
 
   input.addEventListener("input", () => {
-    // keep digits + +63 formatting lightly (optional)
     const raw = input.value.replace(/[^\d+]/g, "");
     input.value = raw;
   });
-}
-
-/* -----------------------
-   Firestore: listener
------------------------ */
-
-function startMyRequestsListener(user) {
-  if (!window.db) return;
-
-  if (typeof unsubscribeMyRequests === "function") {
-    unsubscribeMyRequests();
-    unsubscribeMyRequests = null;
-  }
-
-  const bindSortedQuery = () =>
-    window.db
-      .collection("promissory_request")
-      .where("tenantID", "==", user.uid)
-      .orderBy("createdAt", "desc")
-      .onSnapshot(
-        (snap) => {
-          myRequests = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          updateMyRequestBadge();
-          renderMyRequests();
-        },
-        (err) => {
-          const isMissingIndex = err?.code === "failed-precondition";
-          if (isMissingIndex && !usingFallbackMyRequestsQuery) {
-            usingFallbackMyRequestsQuery = true;
-            console.warn("Missing composite index for My Requests query. Falling back to client-side sort.", err);
-            unsubscribeMyRequests = bindFallbackQuery();
-            return;
-          }
-          console.error("My Requests listener error:", err);
-          alert("Failed to load My Requests. Check console (F12) for Firestore index/rules error.");
-        }
-      );
-
-  const bindFallbackQuery = () =>
-    window.db
-      .collection("promissory_request")
-      .where("tenantID", "==", user.uid)
-      .onSnapshot(
-        (snap) => {
-          myRequests = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-          updateMyRequestBadge();
-          renderMyRequests();
-        },
-        (err) => {
-          console.error("My Requests fallback listener error:", err);
-          alert("Failed to load My Requests. Check console (F12) for Firestore rules error.");
-        }
-      );
-
-  usingFallbackMyRequestsQuery = false;
-  unsubscribeMyRequests = bindSortedQuery();
 }
 
 /* -----------------------
@@ -278,44 +277,41 @@ function renderMyRequests() {
   }
 
   list.innerHTML = requestsToRender
-    .map((r) => {
-      const status = normalizeStatus(r.status);
-      const submittedOn = formatDateFromAny(r.createdAt || r.timestamp);
+    .map((request) => {
+      const status = getEffectivePromissoryStatus(request);
+      const submittedOn = formatDateFromAny(request.createdAt || request.timestamp);
 
-      const proposed = formatDateFromAny(r.proposedDate);
-      const room = safeText(r.roomNumber);
-
-      const canCancel = status === "pending";
+      const proposed = formatDateFromAny(request.proposedDate);
+      const room = safeText(request.roomNumber);
+      const canCancel = status === "pending" && !isPromissoryRead(request.id);
 
       return `
-        <article class="request-card" data-request-id="${r.id}">
+        <article class="request-card" data-request-id="${request.id}">
           <div class="request-header">
             <div>
-              <p class="request-title">Promissory Request - ₱${safeText(r.dueAmount, "")}</p>
+              <p class="request-title">Promissory Request - ₱${safeText(request.dueAmount, "")}</p>
               <p class="request-date">Submitted ${submittedOn}</p>
             </div>
             <span class="request-status ${status}">
-              ${status.charAt(0).toUpperCase() + status.slice(1)}
+              ${status === "pending" ? "Pending" : status.charAt(0).toUpperCase() + status.slice(1)}
             </span>
           </div>
 
           <p class="request-details">
             <strong>Room:</strong> ${room}<br>
-            <strong>Reason:</strong> ${safeText(r.reasonCategory)}<br>
+            <strong>Reason:</strong> ${safeText(request.reasonCategory)}<br>
             <strong>Proposed Date:</strong> ${proposed}
           </p>
 
           <div class="request-actions">
             <button type="button" class="btn-view-details"
-              data-action="view-details" data-request-id="${r.id}">
+              data-action="view-details" data-request-id="${request.id}">
               View Full Details
             </button>
 
-            <button type="button" class="btn btn-danger"
-              data-action="cancel-request" data-request-id="${r.id}"
-              ${canCancel ? "" : "disabled"}>
-              Cancel Request
-            </button>
+            ${canCancel
+              ? `<button type="button" class="btn btn-danger" data-action="cancel-request" data-request-id="${request.id}">Cancel Request</button>`
+              : ""}
           </div>
         </article>
       `;
@@ -328,6 +324,23 @@ function bindMyRequestDateFilter() {
   const toInput = document.getElementById("requestDateTo");
   const clearBtn = document.getElementById("clearRequestDateFilter");
 
+  const applyMyRequestDateFilterFromUI = () => {
+    myRequestsDateFilter = {
+      from: fromInput?.value || "",
+      to: toInput?.value || "",
+    };
+
+    renderMyRequests();
+  };
+
+  const clearMyRequestDateFilter = () => {
+    if (fromInput) fromInput.value = "";
+    if (toInput) toInput.value = "";
+
+    myRequestsDateFilter = { from: "", to: "" };
+    renderMyRequests();
+  };
+
   fromInput?.addEventListener("change", applyMyRequestDateFilterFromUI);
   fromInput?.addEventListener("input", applyMyRequestDateFilterFromUI);
   toInput?.addEventListener("change", applyMyRequestDateFilterFromUI);
@@ -339,34 +352,43 @@ function bindMyRequestDateFilter() {
    Modal: open/close
 ----------------------- */
 
-function openTenantDetailsModal(requestId) {
-  const r = myRequests.find((x) => x.id === requestId);
-  const modal = document.getElementById("tenantRequestDetailsModal");
-  if (!r || !modal) return;
-
-  activeRequestId = requestId;
-
-  const status = normalizeStatus(r.status);
+function updateTenantRequestModal(request) {
+  const status = getEffectivePromissoryStatus(request);
 
   const statusEl = document.getElementById("tenantModalStatus");
-  statusEl.textContent =
-    status === "pending" ? "Pending Review" : status.charAt(0).toUpperCase() + status.slice(1);
-  statusEl.className = `request-status ${status}`;
+  if (statusEl) {
+    statusEl.textContent = status === "pending" ? "Pending Review" : status.charAt(0).toUpperCase() + status.slice(1);
+    statusEl.className = `request-status ${status}`;
+  }
 
-  document.getElementById("tenantModalAmount").textContent = safeText(r.dueAmount);
-  document.getElementById("tenantModalRoom").textContent = safeText(r.roomNumber);
-  document.getElementById("tenantModalContact").textContent = safeText(r.contactNumber);
-  document.getElementById("tenantModalReason").textContent = safeText(r.reasonCategory);
+  const amountEl = document.getElementById("tenantModalAmount");
+  const roomEl = document.getElementById("tenantModalRoom");
+  const contactEl = document.getElementById("tenantModalContact");
+  const reasonEl = document.getElementById("tenantModalReason");
+  const originalDueEl = document.getElementById("tenantModalOriginalDue");
+  const proposedEl = document.getElementById("tenantModalProposedDate");
+  const explanationEl = document.getElementById("tenantModalExplanation");
+  const submittedEl = document.getElementById("tenantModalSubmittedOn");
 
-  document.getElementById("tenantModalOriginalDue").textContent = formatDateFromAny(r.originalDueDate);
-  document.getElementById("tenantModalProposedDate").textContent = formatDateFromAny(r.proposedDate);
+  if (amountEl) amountEl.textContent = safeText(request.dueAmount);
+  if (roomEl) roomEl.textContent = safeText(request.roomNumber);
+  if (contactEl) contactEl.textContent = safeText(request.contactNumber);
+  if (reasonEl) reasonEl.textContent = safeText(request.reasonCategory);
+  if (originalDueEl) originalDueEl.textContent = formatDateFromAny(request.originalDueDate);
+  if (proposedEl) proposedEl.textContent = formatDateFromAny(request.proposedDate);
 
-  const explanation =
-    r.detailedExplaination || r.detailedExplanation || r.explanation || "N/A";
-  document.getElementById("tenantModalExplanation").textContent = safeText(explanation);
+  const explanation = request.detailedExplaination || request.detailedExplanation || request.explanation || "N/A";
+  if (explanationEl) explanationEl.textContent = safeText(explanation);
+  if (submittedEl) submittedEl.textContent = `Submitted on ${formatDateFromAny(request.createdAt || request.timestamp)}`;
+}
 
-  document.getElementById("tenantModalSubmittedOn").textContent =
-    `Submitted on ${formatDateFromAny(r.createdAt || r.timestamp)}`;
+function openTenantDetailsModal(requestId) {
+  const request = myRequests.find((item) => String(item.id) === String(requestId));
+  const modal = document.getElementById("tenantRequestDetailsModal");
+  if (!request || !modal) return;
+
+  activeRequestId = String(requestId);
+  updateTenantRequestModal(request);
 
   modal.classList.add("active");
   document.body.classList.add("modal-open");
@@ -402,29 +424,33 @@ function closeSubmitSuccessModal() {
 }
 
 /* -----------------------
-   Cancel request (delete if pending)
+   Cancel request
 ----------------------- */
 
-async function cancelTenantRequest(requestId) {
-  const r = myRequests.find((x) => x.id === requestId);
-  if (!r) return;
+function cancelTenantRequest(requestId) {
+  const request = myRequests.find((item) => String(item.id) === String(requestId));
+  if (!request) return;
 
-  const status = normalizeStatus(r.status);
+  const status = getEffectivePromissoryStatus(request);
   if (status !== "pending") {
-    alert("You can only cancel a pending request. Approved requests can’t be cancelled.");
+    alert("You can only cancel a pending request.");
     return;
   }
 
-  const ok = confirm("Cancel this request? This will delete it.");
+  if (isPromissoryRead(requestId)) {
+    alert("Cancellation is unavailable once admin has read this request.");
+    return;
+  }
+
+  const ok = confirm("Are you sure you want to cancel this promissory request? This cannot be undone.");
   if (!ok) return;
 
-  try {
-    await window.db.collection("promissory_request").doc(requestId).delete();
-    alert("Request cancelled.");
-    if (activeRequestId === requestId) closeTenantDetailsModal();
-  } catch (err) {
-    console.error("Cancel failed:", err);
-    alert("Cancel failed. Check Firestore rules (delete allowed only when status is pending).");
+  localStorage.setItem(getPromissoryCancelledKey(requestId), "true");
+  refreshMyRequestsFromStorage();
+
+  if (activeRequestId === String(requestId)) {
+    const refreshed = myRequests.find((item) => String(item.id) === String(requestId));
+    if (refreshed) updateTenantRequestModal(refreshed);
   }
 }
 
@@ -432,11 +458,11 @@ async function cancelTenantRequest(requestId) {
    Submit (tenant)
 ----------------------- */
 
-async function handleSubmit(e) {
-  e.preventDefault();
+function handleSubmit(event) {
+  event.preventDefault();
 
-  if (!window.auth || !window.db) {
-    alert("Firebase not initialized. Check firebase-config.js");
+  if (!window.auth) {
+    alert("Authentication is not initialized. Check firebase-config.js");
     return;
   }
 
@@ -467,90 +493,110 @@ async function handleSubmit(e) {
     return;
   }
 
-  // Proposed date must be in the future
-  const proposed = new Date(proposedDateRaw);
+  const proposedDate = new Date(proposedDateRaw);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  if (proposed <= today) {
+  if (proposedDate <= today) {
     alert("Proposed payment date must be in the future.");
     return;
   }
 
-  try {
-    await window.db.collection("promissory_request").add({
-      tenantID: user.uid, // ✅ Approach A: string UID
+  const timestamp = new Date().toISOString();
+  const newRequest = {
+    id: generateRecordId("promissory"),
+    tenantID: user.uid,
+    tenantName: safeText(user.displayName, user.email || "Unknown Tenant"),
+    tenantEmail: safeText(user.email, "N/A"),
+    dueAmount,
+    originalDueDate: originalDueDateRaw,
+    proposedDate: proposedDateRaw,
+    roomNumber,
+    reasonCategory,
+    contactNumber,
+    termsCondition: Boolean(agreeTerms),
+    detailedExplaination: explanation,
+    status: "pending",
+    createdAt: timestamp,
+    timestamp,
+  };
 
-      dueAmount,
-      originalDueDate: firebase.firestore.Timestamp.fromDate(new Date(originalDueDateRaw)),
-      proposedDate: firebase.firestore.Timestamp.fromDate(new Date(proposedDateRaw)),
-      roomNumber,
-      reasonCategory,
-      contactNumber,
-      termsCondition: Boolean(agreeTerms),
+  const allRequests = getAllPromissoryFromStorage();
+  allRequests.push(newRequest);
+  setAllPromissoryToStorage(allRequests);
 
-      // Keep spelling that matches your existing collection:
-      detailedExplaination: explanation,
+  document.getElementById("promissoryForm")?.reset();
+  openSubmitSuccessModal();
+  refreshMyRequestsFromStorage();
+}
 
-      status: "pending",
-      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-    });
+function setupReactivePromissoryRefresh() {
+  window.addEventListener("storage", (event) => {
+    if (shouldRefreshForStorageKey(event.key)) {
+      refreshMyRequestsFromStorage();
+    }
+  });
 
-    document.getElementById("promissoryForm")?.reset();
-    openSubmitSuccessModal();
-  } catch (err) {
-    console.error("Submit failed:", err);
-    alert("Submit failed. Check console (F12) for Firestore rules/index errors.");
+  window.addEventListener("focus", refreshMyRequestsFromStorage);
+
+  if (promissoryRefreshInterval) {
+    clearInterval(promissoryRefreshInterval);
   }
+
+  promissoryRefreshInterval = window.setInterval(refreshMyRequestsFromStorage, PROMISSORY_REFRESH_INTERVAL_MS);
+
+  window.addEventListener("beforeunload", () => {
+    if (promissoryRefreshInterval) {
+      clearInterval(promissoryRefreshInterval);
+      promissoryRefreshInterval = null;
+    }
+  });
 }
 
 /* -----------------------
    Init
 ----------------------- */
 
-document.addEventListener("DOMContentLoaded", function () {
-  // Wire submit
+document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("promissoryForm")?.addEventListener("submit", handleSubmit);
 
   initContactNumberInput();
   bindMyRequestDateFilter();
+  setupReactivePromissoryRefresh();
 
-  // Wire My Requests click handlers (View/Cancel)
-  document.getElementById("requestsList")?.addEventListener("click", (e) => {
-    const viewBtn = e.target.closest('[data-action="view-details"]');
+  document.getElementById("requestsList")?.addEventListener("click", (event) => {
+    const viewBtn = event.target.closest('[data-action="view-details"]');
     if (viewBtn) {
       openTenantDetailsModal(viewBtn.dataset.requestId);
       return;
     }
 
-    const cancelBtn = e.target.closest('[data-action="cancel-request"]');
+    const cancelBtn = event.target.closest('[data-action="cancel-request"]');
     if (cancelBtn) {
       cancelTenantRequest(cancelBtn.dataset.requestId);
-      return;
     }
   });
 
-  // Modal close
   document.getElementById("tenantModalCloseBtn")?.addEventListener("click", closeTenantDetailsModal);
   document.getElementById("tenantModalXBtn")?.addEventListener("click", closeTenantDetailsModal);
   document.getElementById("submitSuccessContinueBtn")?.addEventListener("click", closeSubmitSuccessModal);
 
-  const overlay = document.getElementById("tenantRequestDetailsModal");
-  overlay?.addEventListener("click", (evt) => {
-    if (evt.target === overlay) closeTenantDetailsModal();
+  const detailsOverlay = document.getElementById("tenantRequestDetailsModal");
+  detailsOverlay?.addEventListener("click", (event) => {
+    if (event.target === detailsOverlay) closeTenantDetailsModal();
   });
 
-  // Auth
-  if (window.auth && window.db) {
+  const submitSuccessOverlay = document.getElementById("submitSuccessModal");
+  submitSuccessOverlay?.addEventListener("click", (event) => {
+    if (event.target === submitSuccessOverlay) closeSubmitSuccessModal();
+  });
+
+  if (window.auth && typeof window.auth.onAuthStateChanged === "function") {
     window.auth.onAuthStateChanged((user) => {
-      if (user) {
-        startMyRequestsListener(user);
-      } else {
-        myRequests = [];
-        updateMyRequestBadge();
-        renderMyRequests();
-      }
+      activeTenantId = user?.uid || null;
+      refreshMyRequestsFromStorage();
     });
   } else {
-    console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
+    console.error("Auth missing. Check that firebase-config.js loads BEFORE this script.");
+    refreshMyRequestsFromStorage();
   }
 });

@@ -831,17 +831,6 @@ body.modal-open {
         padding: 0 15px;
         gap: 15px;
     }
-
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        max-width: 220px;
-        margin-right: auto !important;
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 8px 12px !important;
-    }
-
     .top-actions {
         display: flex !important;
         gap: 10px;
@@ -998,23 +987,5 @@ body.modal-open {
         display: flex !important;
         justify-content: flex-end !important;
         flex-shrink: 0;
-    }
-
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        min-width: 120px !important;
-        max-width: 180px !important;
-        margin: 0 !important;
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 6px 8px !important;
-    }
-
-    .search-bar input {
-        width: 100% !important;
-        display: block !important;
-        border: none;
-        background: transparent;
     }
 }

@@ -28,9 +28,15 @@ function getCurrentStats() {
     const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
     const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
     const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
+    const normalizeTenantPaymentStatus = (value) => {
+        const normalized = normalizeStatus(value);
+        if (normalized === 'active' || normalized === 'paid') return 'paid';
+        if (normalized === 'overdue') return 'overdue';
+        return 'unpaid';
+    };
     const normalizeRoom = (value) => String(value || '').trim().toLowerCase();
     const isCurrentTenantAssignment = (tenant) => {
-        const tenantStatus = normalizeStatus(tenant?.status);
+        const tenantStatus = normalizeTenantPaymentStatus(tenant?.status || tenant?.paymentStatus);
         return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
     };
 
@@ -65,7 +71,7 @@ function getCurrentStats() {
 
     return {
         monthlyRevenue: tenants
-            .filter(tenant => normalizeStatus(tenant.status) === 'active')
+            .filter(tenant => normalizeTenantPaymentStatus(tenant.status || tenant.paymentStatus) === 'paid')
             .reduce((sum, tenant) => sum + parseFloat(String(tenant.rent || '0').replace(/,/g, '')), 0),
         occupiedRooms: occupiedRooms,
         totalRooms: rooms.length > 0 ? rooms.length : occupiedRooms,

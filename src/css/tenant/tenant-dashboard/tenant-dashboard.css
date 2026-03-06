@@ -242,20 +242,6 @@
         gap: 15px;
         /* Adds a gap between search and icons */
     }
-
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        /* Allow it to take available space */
-        max-width: 220px;
-        /* Limits width so it doesn't push icons off-screen */
-        margin-right: auto !important;
-        /* Pushes everything after it to the right */
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 8px 12px !important;
-    }
-
     .top-actions {
         display: flex !important;
         gap: 10px;
@@ -278,8 +264,6 @@
     .stat-value {
         font-size: 24px;
     }
-
-    /* Stack elements vertically and put search bar on bottom */
     .top-bar {
         display: flex !important;
         flex-direction: row !important;
@@ -299,27 +283,6 @@
         flex-shrink: 0;
         /* Prevents icons from disappearing */
     }
-
-    /* Ensure search bar takes full width when moved below */
-    .search-bar {
-        display: flex !important;
-        flex: 1 !important;
-        min-width: 120px !important;
-        /* Smaller min-width to prevent overflow */
-        max-width: 180px !important;
-        margin: 0 !important;
-        background: var(--light-bg);
-        border-radius: 8px;
-        padding: 6px 8px !important;
-    }
-
-    .search-bar input {
-        width: 100% !important;
-        display: block !important;
-        border: none;
-        background: transparent;
-    }
-
     /* Adjust main content margin since top-bar is now taller */
     .main-content {
         margin-top: 30px;
@@ -344,6 +307,8 @@
     padding: 14px 16px;
     border-bottom: 1px solid #f0f0f0;
     transition: background-color 0.15s ease;
+    position: relative;
+    padding-right: 40px;
 }
 
 .payment-item:last-child {
@@ -463,6 +428,8 @@
     border-radius: 0 8px 8px 0;
     background: #f9fafb;
     transition: background-color 0.15s ease;
+    position: relative;
+    padding-right: 36px;
 }
 
 .announcement-item:hover {
@@ -537,6 +504,29 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+}
+
+.dismiss-item-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 50%;
+    background: #e2e8f0;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dismiss-item-btn:hover {
+    background: #cbd5e1;
 }
 
 /* ============================================

@@ -227,7 +227,7 @@ window.showAddPaymentModal = function () {
         const newPayment = {
             id: Date.now(),
             tenantId: selectedTenantForPayment.id,
-            tenant: selectedTenantForPayment.fullName,
+            tenant: [selectedTenantForPayment.firstName, selectedTenantForPayment.lastName].filter(Boolean).join(' ') || selectedTenantForPayment.fullName || 'N/A',
             room: selectedTenantForPayment.room,
             type: paymentType,
             method: formData.get('paymentMethod'),
@@ -252,7 +252,7 @@ window.showAddPaymentModal = function () {
         addPaymentModal.close();
 
         if (window.showNotification) {
-            window.showNotification(`Payment recorded for ${selectedTenantForPayment.fullName}!`, 'success');
+            window.showNotification(`Payment recorded for ${[selectedTenantForPayment.firstName, selectedTenantForPayment.lastName].filter(Boolean).join(' ') || selectedTenantForPayment.fullName}!`, 'success');
         }
 
         if (typeof window.renderPaymentsTable === 'function') {
@@ -294,9 +294,10 @@ window.showSelectTenantForPaymentModal = function () {
 
     const renderTenantList = (filterText = '') => {
         listContainer.innerHTML = '';
-        const filteredTenants = tenants.filter(tenant =>
-            tenant.fullName.toLowerCase().includes(filterText.toLowerCase())
-        );
+        const filteredTenants = tenants.filter(tenant => {
+            const displayName = [tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || '';
+            return displayName.toLowerCase().includes(filterText.toLowerCase());
+        });
 
         if (filteredTenants.length === 0) {
             listContainer.innerHTML = '<div style="padding: 15px; text-align: center; color: #777;">No tenants found.</div>';
@@ -308,7 +309,7 @@ window.showSelectTenantForPaymentModal = function () {
             tenantItem.style.cssText = 'padding: 12px 15px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center;';
             tenantItem.innerHTML = `
                 <div>
-                    <div style="font-weight: bold; color: #333;">${tenant.fullName}</div>
+                    <div style="font-weight: bold; color: #333;">${[tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || 'N/A'}</div>
                     <div style="font-size: 0.9em; color: #666;">Room: ${tenant.room || 'N/A'}</div>
                 </div>
                 <div style="font-size: 0.9em; color: #333;">₱${parseFloat(tenant.rent || 0).toFixed(2)}</div>
@@ -322,7 +323,7 @@ window.showSelectTenantForPaymentModal = function () {
 
                 const tenantNameInput = document.getElementById('selectedTenantName');
                 if (tenantNameInput) {
-                    tenantNameInput.value = tenant.fullName;
+                    tenantNameInput.value = [tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || '';
                     // Remove highlight from tenant selection container in main modal
                     const mainModal = document.querySelector('.modal-content'); // Assuming .modal-content is the main modal's container
                     if (mainModal) {

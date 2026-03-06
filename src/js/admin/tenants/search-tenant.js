@@ -51,13 +51,15 @@ function filterTenants() {
 
     for (let row of rows) {
         // Skip the "No tenants found" message row if it exists
-        if (row.cells.length < 5) continue;
+        if (row.cells.length < 6) continue;
 
         const tenantName = row.cells[0].textContent.toLowerCase();
         const roomNumber = row.cells[1].textContent;
+        const tenantId = row.getAttribute('data-id');
+        const tenant = (window.tenants || []).find(item => String(item.id) === String(tenantId));
+        const tenantEmail = String(tenant?.email || '').toLowerCase();
 
-        // We also check email from the original data if needed, but here we use table cells
-        const matchesSearch = tenantName.includes(searchText) || roomNumber.includes(searchText);
+        const matchesSearch = tenantName.includes(searchText) || roomNumber.includes(searchText) || tenantEmail.includes(searchText);
         const matchesRoom = (selectedRoom === 'all' || roomNumber === selectedRoom);
 
         if (matchesSearch && matchesRoom) {

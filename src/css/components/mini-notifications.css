@@ -1,8 +1,8 @@
 .mini-notifications-popup {
     position: absolute;
-    top: 80px;
-    right: 120px;
-    width: 300px;
+    top: calc(100% + 12px);
+    right: 0;
+    width: 320px;
     background: var(--white);
     border: 1px solid var(--border-color);
     border-radius: 12px;
@@ -34,6 +34,70 @@
     overflow-y: auto;
 }
 
+.mini-notif-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 15px;
+    border-bottom: 1px solid #f3f4f6;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.mini-notif-item:hover {
+    background: #f8fafc;
+}
+
+.mini-notif-unread {
+    background: #eef6ff;
+    border-left: 3px solid #1a3c5e;
+    padding-left: 12px;
+}
+
+.mini-notif-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.mini-notif-title {
+    font-size: 13px;
+    color: #111827;
+}
+
+.mini-notif-unread .mini-notif-title,
+.mini-notif-unread .mini-notif-subtitle {
+    font-weight: 700;
+}
+
+.mini-notif-subtitle {
+    font-size: 12px;
+    color: #4b5563;
+    margin-top: 4px;
+}
+
+.mini-notif-time {
+    font-size: 11px;
+    color: #9ca3af;
+    margin-top: 4px;
+}
+
+.mini-notif-dismiss {
+    border: 0;
+    background: transparent;
+    color: #9ca3af;
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px 4px;
+    cursor: pointer;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.mini-notif-dismiss:hover {
+    color: #374151;
+    background: #e5e7eb;
+}
+
 .no-notifications {
     padding: 30px 15px;
     text-align: center;
@@ -58,7 +122,6 @@
     text-decoration: underline;
 }
 
-/* For mobile positioning */
 @media (max-width: 768px) {
     .mini-notifications-popup {
         position: fixed;
