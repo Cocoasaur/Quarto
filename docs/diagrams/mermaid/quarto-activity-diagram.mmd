@@ -1,0 +1,17 @@
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
+flowchart TD
+  A([Start]) --> B[User opens Sign Up]
+  B --> C[User submits registration form]
+  C --> D[Create Firebase Auth account]
+  D --> E[Send email verification]
+  E --> F[User verifies email]
+  F --> G[Submit pending application]
+  G --> H{Admin decision}
+  H -->|Approve| I[Create/Update tenant and managed_tenant]
+  H -->|Reject| J[Mark tenant as rejected]
+  I --> K[Tenant signs in]
+  K --> L[Access tenant dashboard]
+  L --> M[Submit ticket / promissory / view inbox]
+  J --> N[User is signed out and access denied]
+  M --> O([End])
+  N --> O

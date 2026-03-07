@@ -84,6 +84,30 @@
     background: var(--dark-blue);
 }
 
+.pending-approvals-btn {
+    position: relative;
+    overflow: visible;
+}
+
+.pending-approvals-badge {
+    position: absolute;
+    top: -9px;
+    right: -9px;
+    min-width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 20px;
+    text-align: center;
+    padding: 0 6px;
+    box-shadow: 0 0 0 2px #ffffff;
+    pointer-events: none;
+    z-index: 1;
+}
+
 .search-filter-bar {
     display: flex;
     gap: 15px;

@@ -1,0 +1,38 @@
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
+flowchart LR
+  Admin["Admin"]
+  Tenant["Tenant"]
+
+  subgraph Quarto["Quarto Boarding House Management System"]
+    UC1((Sign In))
+    UC2((Register Account))
+    UC3((Submit Pending Application))
+    UC4((Approve / Reject Tenant Application))
+    UC5((Manage Tenants))
+    UC6((Manage Rooms))
+    UC7((Manage Payments))
+    UC8((Send Announcement))
+    UC9((Submit Support Ticket))
+    UC10((Submit Promissory Request))
+    UC11((Review Tickets and Promissory Requests))
+    UC12((View Tenant Dashboard and Inbox))
+  end
+
+  Tenant --> UC1
+  Tenant --> UC2
+  Tenant --> UC3
+  Tenant --> UC9
+  Tenant --> UC10
+  Tenant --> UC12
+
+  Admin --> UC1
+  Admin --> UC4
+  Admin --> UC5
+  Admin --> UC6
+  Admin --> UC7
+  Admin --> UC8
+  Admin --> UC11
+
+  UC2 --> UC3
+  UC3 --> UC4
+  UC11 --> UC7

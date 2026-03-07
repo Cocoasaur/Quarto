@@ -1,12 +1,21 @@
 (function () {
     let initialized = false;
     let popupRefreshInterval = null;
+    let authStateChangeUnsubscribe = null;
+    const realtimeDataUnsubscribers = [];
+    const pendingSnapshotsByCollection = new Map();
 
     const POPUP_REFRESH_INTERVAL_MS = 3000;
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
+    const ANNOUNCEMENTS_STORAGE_KEY = 'quarto_announcements';
+    const PENDING_APPROVALS_STORAGE_KEY = 'quarto_pending_approvals';
     const ADMIN_DISMISSED_KEY = 'quarto_admin_dismissed_notifications';
     const TENANT_DISMISSED_KEY = 'quarto_tenant_dismissed_notifications';
+    const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
+    const PROMISSORY_COLLECTION = 'promissory_request';
+    const ANNOUNCEMENTS_COLLECTION = 'managed_announcements';
+    const PENDING_APPROVAL_COLLECTIONS = ['pendingApproval', 'pendingApprovals', 'pendingApplication'];
 
     function toMillis(value) {
         if (!value) return 0;
@@ -69,6 +78,237 @@
             console.warn('Failed to parse JSON array from localStorage:', error);
             return [];
         }
+    }
+
+    function setLocalArrayStorage(key, rows) {
+        try {
+            localStorage.setItem(key, JSON.stringify(Array.isArray(rows) ? rows : []));
+        } catch (error) {
+            console.warn(`Could not sync ${key} in localStorage:`, error);
+        }
+    }
+
+    function normalizeFirestoreValue(value) {
+        if (value && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+        }
+
+        if (Array.isArray(value)) {
+            return value.map((entry) => normalizeFirestoreValue(entry));
+        }
+
+        if (value && typeof value === 'object') {
+            const next = {};
+            Object.keys(value).forEach((key) => {
+                next[key] = normalizeFirestoreValue(value[key]);
+            });
+            return next;
+        }
+
+        return value;
+    }
+
+    function serializeSnapshotRows(snapshot) {
+        return (snapshot?.docs || []).map((doc) => ({
+            id: doc.id,
+            ...normalizeFirestoreValue(doc.data() || {})
+        }));
+    }
+
+    function getPendingRecordKey(record) {
+        return String(record?.id || record?.uid || record?.email || '').trim().toLowerCase();
+    }
+
+    function normalizePendingRecord(record, sourceCollection = '') {
+        return {
+            id: String(record?.id || '').trim(),
+            uid: String(record?.uid || record?.id || '').trim(),
+            firstName: String(record?.firstName || '').trim(),
+            lastName: String(record?.lastName || '').trim(),
+            email: String(record?.email || '').trim(),
+            phone: String(record?.phone || '').trim(),
+            createdAt: record?.createdAt || record?.updatedAt || record?.registrationDate || null,
+            sourceCollection: String(sourceCollection || '').trim()
+        };
+    }
+
+    function mergePendingApprovalsFromSnapshots() {
+        const mergedByKey = new Map();
+
+        pendingSnapshotsByCollection.forEach((records, collectionName) => {
+            records.forEach((record) => {
+                const next = normalizePendingRecord(record, collectionName);
+                const key = getPendingRecordKey(next);
+                if (!key) return;
+
+                const current = mergedByKey.get(key);
+                if (!current) {
+                    mergedByKey.set(key, next);
+                    return;
+                }
+
+                const currentMillis = toMillis(current.createdAt);
+                const nextMillis = toMillis(next.createdAt);
+                if (nextMillis >= currentMillis) {
+                    mergedByKey.set(key, {
+                        ...current,
+                        ...next,
+                        createdAt: next.createdAt || current.createdAt
+                    });
+                    return;
+                }
+
+                mergedByKey.set(key, {
+                    ...next,
+                    ...current,
+                    createdAt: current.createdAt || next.createdAt
+                });
+            });
+        });
+
+        return Array.from(mergedByKey.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
+
+    function syncPendingApprovalsStorageFromSnapshots() {
+        const merged = mergePendingApprovalsFromSnapshots();
+        setLocalArrayStorage(PENDING_APPROVALS_STORAGE_KEY, merged);
+        return merged;
+    }
+
+    function pushRealtimeUnsubscriber(unsubscribe) {
+        if (typeof unsubscribe === 'function') {
+            realtimeDataUnsubscribers.push(unsubscribe);
+        }
+    }
+
+    function stopRealtimeDataSync() {
+        while (realtimeDataUnsubscribers.length > 0) {
+            const unsubscribe = realtimeDataUnsubscribers.pop();
+            if (typeof unsubscribe !== 'function') continue;
+            try {
+                unsubscribe();
+            } catch (error) {
+                console.warn('Failed to unsubscribe realtime notification listener:', error);
+            }
+        }
+
+        pendingSnapshotsByCollection.clear();
+    }
+
+    function matchesTenantUid(record, tenantUid) {
+        if (!tenantUid) return false;
+        const ownerUid = String(record?.tenantID || record?.tenantId || record?.uid || '').trim();
+        return ownerUid === tenantUid;
+    }
+
+    function startRealtimeDataSync({ isTenant, user, render }) {
+        if (!window.db) return;
+
+        stopRealtimeDataSync();
+
+        const activeUser = user || window.auth?.currentUser || null;
+        if (window.auth && !activeUser) {
+            setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
+            setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
+            if (!isTenant) {
+                setLocalArrayStorage(PENDING_APPROVALS_STORAGE_KEY, []);
+            }
+            return;
+        }
+
+        const tenantUid = String(activeUser?.uid || getCurrentTenantUid()).trim();
+
+        if (isTenant) {
+            pushRealtimeUnsubscriber(
+                window.db.collection(ANNOUNCEMENTS_COLLECTION).onSnapshot(
+                    (snapshot) => {
+                        setLocalArrayStorage(ANNOUNCEMENTS_STORAGE_KEY, serializeSnapshotRows(snapshot));
+                        render();
+                    },
+                    (error) => {
+                        console.warn('Failed to sync announcements for mini notifications:', error);
+                    }
+                )
+            );
+
+            if (!tenantUid) {
+                setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
+                setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
+                render();
+                return;
+            }
+
+            pushRealtimeUnsubscriber(
+                window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
+                    (snapshot) => {
+                        const rows = serializeSnapshotRows(snapshot).filter((row) => matchesTenantUid(row, tenantUid));
+                        setLocalArrayStorage(TICKETS_STORAGE_KEY, rows);
+                        render();
+                    },
+                    (error) => {
+                        console.warn('Failed to sync tenant tickets for mini notifications:', error);
+                    }
+                )
+            );
+
+            pushRealtimeUnsubscriber(
+                window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
+                    (snapshot) => {
+                        const rows = serializeSnapshotRows(snapshot).filter((row) => matchesTenantUid(row, tenantUid));
+                        setLocalArrayStorage(PROMISSORY_STORAGE_KEY, rows);
+                        render();
+                    },
+                    (error) => {
+                        console.warn('Failed to sync tenant promissory requests for mini notifications:', error);
+                    }
+                )
+            );
+
+            return;
+        }
+
+        pushRealtimeUnsubscriber(
+            window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
+                (snapshot) => {
+                    setLocalArrayStorage(TICKETS_STORAGE_KEY, serializeSnapshotRows(snapshot));
+                    render();
+                },
+                (error) => {
+                    console.warn('Failed to sync admin tickets for mini notifications:', error);
+                }
+            )
+        );
+
+        pushRealtimeUnsubscriber(
+            window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
+                (snapshot) => {
+                    setLocalArrayStorage(PROMISSORY_STORAGE_KEY, serializeSnapshotRows(snapshot));
+                    render();
+                },
+                (error) => {
+                    console.warn('Failed to sync admin promissory requests for mini notifications:', error);
+                }
+            )
+        );
+
+        PENDING_APPROVAL_COLLECTIONS.forEach((collectionName) => {
+            pushRealtimeUnsubscriber(
+                window.db.collection(collectionName).onSnapshot(
+                    (snapshot) => {
+                        pendingSnapshotsByCollection.set(collectionName, serializeSnapshotRows(snapshot));
+                        syncPendingApprovalsStorageFromSnapshots();
+                        render();
+                    },
+                    (error) => {
+                        console.warn(`Failed to sync ${collectionName} for mini notifications:`, error);
+                        pendingSnapshotsByCollection.delete(collectionName);
+                        syncPendingApprovalsStorageFromSnapshots();
+                        render();
+                    }
+                )
+            );
+        });
     }
 
     function closePopup(popup) {
@@ -176,7 +416,7 @@
     }
 
     function buildTenantPopupItems() {
-        const announcements = parseJSONArray(localStorage.getItem('quarto_announcements'));
+        const announcements = parseJSONArray(localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY));
         const deletedAnnouncements = parseJSONArray(localStorage.getItem('quarto_tenant_deleted_announcements'));
         const deletedSet = new Set(deletedAnnouncements.map((id) => String(id)));
         const audienceTokens = getTenantAudienceTokens();
@@ -326,7 +566,7 @@
             .filter(Boolean);
 
         // ── Section 5: Pending tenant registration notifications ──
-        const pendingApprovals = parseJSONArray(localStorage.getItem('quarto_pending_approvals'));
+        const pendingApprovals = parseJSONArray(localStorage.getItem(PENDING_APPROVALS_STORAGE_KEY));
         const pendingItems = pendingApprovals
             .map((item) => {
                 const uid = String(item.uid || '').trim();
@@ -422,10 +662,11 @@
         if (!storageKey) return false;
 
         if (storageKey === TICKETS_STORAGE_KEY || storageKey === PROMISSORY_STORAGE_KEY) return true;
+        if (storageKey === PENDING_APPROVALS_STORAGE_KEY) return true;
         if (storageKey === getDismissedStorageKey(isTenant)) return true;
         if (storageKey === getLegacyReadKey(isTenant)) return true;
 
-        if (storageKey === 'quarto_announcements' || storageKey === 'quarto_tenant_deleted_announcements') return true;
+        if (storageKey === ANNOUNCEMENTS_STORAGE_KEY || storageKey === 'quarto_tenant_deleted_announcements') return true;
 
         return false;
     }
@@ -491,8 +732,17 @@
 
         window.addEventListener('focus', render);
 
+        const syncRealtimeAndRender = (user) => {
+            startRealtimeDataSync({ isTenant, user, render });
+            render();
+        };
+
+        syncRealtimeAndRender(window.auth?.currentUser || null);
+
         if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
-            window.auth.onAuthStateChanged(render);
+            authStateChangeUnsubscribe = window.auth.onAuthStateChanged((user) => {
+                syncRealtimeAndRender(user || null);
+            });
         }
 
         if (popupRefreshInterval) {
@@ -502,9 +752,17 @@
         popupRefreshInterval = window.setInterval(render, POPUP_REFRESH_INTERVAL_MS);
 
         window.addEventListener('beforeunload', () => {
-            if (!popupRefreshInterval) return;
-            clearInterval(popupRefreshInterval);
-            popupRefreshInterval = null;
+            if (popupRefreshInterval) {
+                clearInterval(popupRefreshInterval);
+                popupRefreshInterval = null;
+            }
+
+            if (typeof authStateChangeUnsubscribe === 'function') {
+                authStateChangeUnsubscribe();
+                authStateChangeUnsubscribe = null;
+            }
+
+            stopRealtimeDataSync();
         });
 
         render();

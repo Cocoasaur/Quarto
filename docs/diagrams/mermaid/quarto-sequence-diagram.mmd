@@ -1,0 +1,24 @@
+%%{init: {'theme':'neutral','sequence':{'showSequenceNumbers':true}}}%%
+sequenceDiagram
+  autonumber
+  participant T as Tenant
+  participant UI as Tenant UI
+  participant AUTH as Firebase Auth
+  participant DB as Firestore
+  participant AUI as Admin Inbox UI
+  participant A as Admin
+
+  T->>UI: Fill promissory request form
+  UI->>AUTH: get current user session
+  AUTH-->>UI: uid/email
+  UI->>DB: add promissory_request{tenantID, dueAmount, ...}
+  DB-->>UI: write success
+  UI-->>T: Show submitted confirmation
+
+  A->>AUI: Open admin inbox
+  AUI->>DB: Listen promissory_request collection
+  DB-->>AUI: New pending request
+  A->>AUI: Click approve/reject
+  AUI->>DB: update promissory_request.status + reviewedAt
+  DB-->>AUI: update success
+  AUI-->>A: Updated status shown

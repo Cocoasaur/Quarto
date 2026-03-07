@@ -14,6 +14,7 @@ A modern, intuitive web application designed to streamline the management of boa
 - [Features](#features)
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
+- [System Diagrams](#system-diagrams)
 - [Installation & Setup](#installation--setup)
 - [Usage Guide](#usage-guide)
 - [Admin Dashboard](#admin-dashboard)
@@ -288,6 +289,20 @@ Quarto/
 ├── index.html                          # Landing page / Role selection
 └── README.md                           # Documentation (this file)
 ```
+
+---
+
+## 🧩 System Diagrams
+
+The diagrams below are generated from the current codebase (`src/js/*`, `functions/index.js`, and `firestore.rules`) and provided in both PDF and SVG formats, with Mermaid source files for editing.
+
+- Class Diagram (cleaned layout): [PDF](docs/diagrams/quarto-class-diagram.pdf) | [SVG](docs/diagrams/quarto-class-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-class-diagram.mmd)
+- Use Case Diagram: [PDF](docs/diagrams/quarto-use-case-diagram.pdf) | [SVG](docs/diagrams/quarto-use-case-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-use-case-diagram.mmd)
+- Activity Diagram: [PDF](docs/diagrams/quarto-activity-diagram.pdf) | [SVG](docs/diagrams/quarto-activity-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-activity-diagram.mmd)
+- Sequence Diagram: [PDF](docs/diagrams/quarto-sequence-diagram.pdf) | [SVG](docs/diagrams/quarto-sequence-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-sequence-diagram.mmd)
+- ERD Diagram: [PDF](docs/diagrams/quarto-erd-diagram.pdf) | [SVG](docs/diagrams/quarto-erd-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-erd-diagram.mmd)
+- Data Flow Diagram (Level 1): [PDF](docs/diagrams/quarto-dfd-level-1.pdf) | [SVG](docs/diagrams/quarto-dfd-level-1.svg) | [MMD](docs/diagrams/mermaid/quarto-dfd-level-1.mmd)
+- Context Diagram: [PDF](docs/diagrams/quarto-context-diagram.pdf) | [SVG](docs/diagrams/quarto-context-diagram.svg) | [MMD](docs/diagrams/mermaid/quarto-context-diagram.mmd)
 
 ---
 

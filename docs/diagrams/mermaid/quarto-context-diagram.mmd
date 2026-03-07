@@ -1,0 +1,20 @@
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
+flowchart LR
+  Tenant["Tenant"]
+  Admin["Admin"]
+  Auth["Firebase Auth"]
+  DB["Firestore"]
+  CF["Cloud Functions"]
+
+  System(["Quarto Boarding House\nManagement System"])
+
+  Tenant -->|register, sign in, submit requests, view inbox| System
+  System -->|status updates, dashboard data, notifications| Tenant
+
+  Admin -->|approve tenants, manage rooms/payments, send announcements| System
+  System -->|alerts, reports, inbox data| Admin
+
+  System <--> |authenticate users| Auth
+  System <--> |store/read operational data| DB
+  System <--> |pending application workflows| CF
+  CF <--> |write tenant approval records| DB

@@ -1,0 +1,93 @@
+%%{init: {'theme':'neutral'}}%%
+erDiagram
+  ADMIN {
+    string uid PK
+    string email
+    string firstName
+    string lastName
+  }
+
+  TENANT {
+    string uid PK
+    string email
+    string firstName
+    string lastName
+    string phone
+    string approvalState
+    string room
+    number rent
+    string paymentStatus
+  }
+
+  PENDING_APPLICATION {
+    string uid PK
+    string email
+    string firstName
+    string lastName
+    string phone
+    string status
+    bool termsCondition
+  }
+
+  MANAGED_TENANT {
+    number id PK
+    string uid FK
+    string email
+    string room
+    number rent
+    string status
+    string paymentStatus
+  }
+
+  ROOM {
+    string id PK
+    number roomNumber
+    string roomType
+    string floor
+    string availability
+  }
+
+  MANAGED_PAYMENT {
+    number id PK
+    number tenantId FK
+    string tenantEmail
+    string type
+    number amount
+    date dueDate
+    string status
+  }
+
+  ANNOUNCEMENT {
+    number id PK
+    string recipient
+    string subject
+    string category
+    string priority
+    datetime timestamp
+  }
+
+  SUPPORT_TICKET {
+    string id PK
+    string tenantID FK
+    string subject
+    string category
+    string priority
+    string status
+  }
+
+  PROMISSORY_REQUEST {
+    string id PK
+    string tenantID FK
+    number dueAmount
+    date originalDueDate
+    date proposedDate
+    string status
+  }
+
+  TENANT ||--o| PENDING_APPLICATION : has
+  TENANT ||--o| MANAGED_TENANT : mirrors_to
+  ROOM ||--o{ MANAGED_TENANT : assigned_to
+  MANAGED_TENANT ||--o{ MANAGED_PAYMENT : receives
+  TENANT ||--o{ SUPPORT_TICKET : submits
+  TENANT ||--o{ PROMISSORY_REQUEST : submits
+  ADMIN ||--o{ ANNOUNCEMENT : posts
