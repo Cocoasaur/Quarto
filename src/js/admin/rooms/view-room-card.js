@@ -3,12 +3,30 @@
  * Logic for displaying the detailed "Room Details" modal.
  */
 
+function normalizeRoomKeyForDetails(value) {
+    return String(value || '').trim().toLowerCase();
+}
+
+function getTenantNameForDetails(tenant) {
+    const fullName = String(tenant?.fullName || '').trim();
+    if (fullName) return fullName;
+
+    const firstName = String(tenant?.firstName || '').trim();
+    const lastName = String(tenant?.lastName || '').trim();
+    const composed = `${firstName} ${lastName}`.trim();
+    if (composed) return composed;
+
+    return String(tenant?.email || '').trim() || 'Unknown Tenant';
+}
+
 window.viewRoomDetails = function (roomId) {
     // 1. Fetch Data
-    const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-    const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    const rooms = Array.isArray(window.rooms) ? window.rooms : [];
+    const tenants = (Array.isArray(window.roomTenants) && window.roomTenants.length > 0)
+        ? window.roomTenants
+        : (JSON.parse(localStorage.getItem('quarto_tenants')) || []);
 
-    const room = rooms.find(r => r.id == roomId);
+    const room = rooms.find(r => String(r.id) === String(roomId));
     if (!room) {
         alert("Room not found.");
         return;
@@ -16,7 +34,14 @@ window.viewRoomDetails = function (roomId) {
 
     // Filter tenants for this room
     // Assuming tenant.room matches room.number
-    const roomTenants = tenants.filter(t => t.room === room.number && t.status !== 'Past'); // Show Active/Overdue
+    const roomNumberText = String(room.roomNumber || room.number || '');
+    const roomKey = normalizeRoomKeyForDetails(roomNumberText);
+    const roomTenants = tenants.filter((t) => {
+        const tenantRoom = normalizeRoomKeyForDetails(t.room);
+        const tenantStatus = String(t.status || t.paymentStatus || '').trim().toLowerCase();
+        const isCurrentAssignment = tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+        return tenantRoom === roomKey && isCurrentAssignment;
+    });
 
     // 2. Build HTML Components
 
@@ -36,12 +61,14 @@ window.viewRoomDetails = function (roomId) {
         tenantListHtml = '<div class="no-tenants-msg">No active tenants.</div>';
     } else {
         roomTenants.forEach(t => {
-            const statusClass = t.status ? t.status.toLowerCase() : 'active';
+            const statusValue = String(t.status || t.paymentStatus || 'active');
+            const statusClass = statusValue.toLowerCase();
+            const tenantName = getTenantNameForDetails(t);
             tenantListHtml += `
                 <div class="tenant-detail-card">
                     <div class="tenant-card-header">
-                        <span class="tenant-name">${t.fullName}</span>
-                        <span class="tenant-status ${statusClass}">${t.status}</span>
+                        <span class="tenant-name">${tenantName}</span>
+                        <span class="tenant-status ${statusClass}">${statusValue}</span>
                     </div>
                     <div class="tenant-info-grid">
                         <div class="tenant-label">Email Address:</div>
@@ -59,11 +86,21 @@ window.viewRoomDetails = function (roomId) {
     }
 
     // Format Currency
-    const rentFormatted = parseFloat(room.rate).toLocaleString('en-PH', { style: 'currency', currency: 'PHP' });
+    const monthlyRent = Number(room.rate || 0);
+    const rentFormatted = monthlyRent.toLocaleString('en-PH', { style: 'currency', currency: 'PHP' });
 
     // Mock Maintenance Data (replace with real data if available later)
     const lastMaintenance = room.lastMaintenance || "11/06/2025";
     const nextInspection = room.nextInspection || "12/06/2025";
+
+    const availability = String(room.availability || room.status || 'Vacant');
+    const availabilityRaw = availability.toLowerCase();
+    const statusClass = availabilityRaw === 'occupied'
+        ? 'occupied'
+        : (availabilityRaw === 'maintenance' ? 'maintenance' : 'available');
+    const roomType = String(room.roomType || room.type || 'single').toLowerCase() === 'bedspacer' ? 'Bedspacer' : 'Single';
+
+    const safeRoomId = String(room.id || '').replace(/'/g, "\\'");
 
     // Main Layout HTML
     const contentHtml = `
@@ -75,11 +112,11 @@ window.viewRoomDetails = function (roomId) {
                     <div class="card-title">Room Information</div>
                     <div class="info-row">
                         <span class="info-label">Room Number:</span>
-                        <span class="info-value">${room.number}</span>
+                        <span class="info-value">${roomNumberText}</span>
                     </div>
                     <div class="info-row">
                         <span class="info-label">Type:</span>
-                        <span class="info-value">${room.type}</span>
+                        <span class="info-value">${roomType}</span>
                     </div>
                     <div class="info-row">
                         <span class="info-label">Floor:</span>
@@ -91,7 +128,7 @@ window.viewRoomDetails = function (roomId) {
                     </div>
                     <div class="info-row">
                         <span class="info-label">Status:</span>
-                        <span class="status-pill ${room.status.toLowerCase()}">${room.status}</span>
+                        <span class="status-pill ${statusClass}">${availability}</span>
                     </div>
                 </div>
 
@@ -134,11 +171,8 @@ window.viewRoomDetails = function (roomId) {
                 <div class="info-card card-yellow">
                     <div class="card-title">Quick Actions</div>
                     <div class="quick-actions-row">
-                        <button class="action-btn btn-edit-details" onclick="editRoomFromDetails(${room.id})">
+                        <button class="action-btn btn-edit-details" onclick="editRoomFromDetails('${safeRoomId}')">
                             Edit Room Details
-                        </button>
-                        <button class="action-btn btn-schedule-maintenance">
-                            Schedule Maintenance
                         </button>
                     </div>
                 </div>
@@ -148,7 +182,7 @@ window.viewRoomDetails = function (roomId) {
 
     // 3. Open Modal
     const modal = new Modal({
-        title: `Room Details - Room ${room.number}`,
+        title: `Room Details - Room ${roomNumberText}`,
         content: contentHtml,
         width: 'large', // Need a wider modal for this layout
         showCloseButton: true,

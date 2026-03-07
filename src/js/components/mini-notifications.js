@@ -45,6 +45,11 @@
         return text || fallback;
     }
 
+    function normalizeStatus(value, fallback = 'pending') {
+        const normalized = String(value || '').trim().toLowerCase();
+        return normalized || fallback;
+    }
+
     function escapeHtml(value) {
         return String(value ?? '')
             .replace(/&/g, '&amp;')
@@ -144,6 +149,22 @@
         return tokens;
     }
 
+    function getCurrentTenantUid() {
+        const authUid = String(window.auth?.currentUser?.uid || '').trim();
+        if (authUid) return authUid;
+
+        const sessionUid = String(window.QuartoState?.getActiveSession?.()?.uid || '').trim();
+        return sessionUid;
+    }
+
+    function shouldNotifyTenantForStatus(status) {
+        const normalized = normalizeStatus(status, '');
+        return normalized === 'approved'
+            || normalized === 'rejected'
+            || normalized === 'resolved'
+            || normalized === 'closed';
+    }
+
     function isAnnouncementForTenant(announcement, audienceTokens) {
         const recipientRaw = safeText(announcement.recipient, '@all').toLowerCase();
 
@@ -159,8 +180,11 @@
         const deletedAnnouncements = parseJSONArray(localStorage.getItem('quarto_tenant_deleted_announcements'));
         const deletedSet = new Set(deletedAnnouncements.map((id) => String(id)));
         const audienceTokens = getTenantAudienceTokens();
+        const tenantUid = getCurrentTenantUid();
+        const tickets = parseJSONArray(localStorage.getItem(TICKETS_STORAGE_KEY));
+        const promissory = parseJSONArray(localStorage.getItem(PROMISSORY_STORAGE_KEY));
 
-        return announcements
+        const announcementItems = announcements
             .filter((announcement) => !deletedSet.has(String(announcement.id)))
             .filter((announcement) => isAnnouncementForTenant(announcement, audienceTokens))
             .map((announcement) => {
@@ -173,7 +197,57 @@
                     timestampLabel: formatTimestamp(announcement.timestamp || announcement.scheduleDate || announcement.id),
                     link: '../tenant/inbox.html#general',
                 };
+            });
+
+        const ticketDecisionItems = tickets
+            .map((item) => {
+                const id = String(item.id || '').trim();
+                if (!id) return null;
+                if (!tenantUid) return null;
+
+                const ownerUid = String(item.tenantID || item.tenantId || item.uid || '').trim();
+                if (tenantUid && ownerUid && ownerUid !== tenantUid) return null;
+
+                const status = normalizeStatus(item.status);
+                if (!shouldNotifyTenantForStatus(status)) return null;
+
+                const room = safeText(item.roomNumber || item.room, 'N/A');
+                return {
+                    key: `tenant-ticket:${id}:${status}`,
+                    title: `Ticket Update - Room ${room}`,
+                    subtitle: `Your support ticket was ${status}.`,
+                    timestampValue: item.reviewedAt || item.updatedAt || item.createdAt || item.timestamp,
+                    timestampLabel: formatTimestamp(item.reviewedAt || item.updatedAt || item.createdAt || item.timestamp),
+                    link: '../tenant/support-tickets.html#my-tickets',
+                };
             })
+            .filter(Boolean);
+
+        const promissoryDecisionItems = promissory
+            .map((item) => {
+                const id = String(item.id || '').trim();
+                if (!id) return null;
+                if (!tenantUid) return null;
+
+                const ownerUid = String(item.tenantID || item.tenantId || item.uid || '').trim();
+                if (tenantUid && ownerUid && ownerUid !== tenantUid) return null;
+
+                const status = normalizeStatus(item.status);
+                if (!shouldNotifyTenantForStatus(status)) return null;
+
+                const room = safeText(item.roomNumber || item.room, 'N/A');
+                return {
+                    key: `tenant-promissory:${id}:${status}`,
+                    title: `Promissory Update - Room ${room}`,
+                    subtitle: `Your promissory request was ${status}.`,
+                    timestampValue: item.reviewedAt || item.updatedAt || item.createdAt || item.timestamp,
+                    timestampLabel: formatTimestamp(item.reviewedAt || item.updatedAt || item.createdAt || item.timestamp),
+                    link: '../tenant/promissory-request.html#my-requests',
+                };
+            })
+            .filter(Boolean);
+
+        return [...announcementItems, ...ticketDecisionItems, ...promissoryDecisionItems]
             .sort((a, b) => toMillis(b.timestampValue) - toMillis(a.timestampValue));
     }
 
@@ -213,13 +287,14 @@
             .map((item) => {
                 const id = String(item.id || '').trim();
                 if (!id) return null;
+                if (normalizeStatus(item.status) !== 'pending') return null;
 
                 const tenantDoc = tenantMap.get(String(item.tenantID || '').trim()) || {};
                 const tenantName = buildTenantName(tenantDoc, item.tenantName);
                 const room = safeText(item.roomNumber || tenantDoc.roomNumber || tenantDoc.room, 'N/A');
 
                 return {
-                    key: `ticket:${id}`,
+                    key: `ticket-submission:${id}`,
                     title: `${safeText(tenantName, 'Unknown Tenant')} · Room ${room}`,
                     subtitle: 'submitted a ticket',
                     timestampValue: item.createdAt || item.timestamp,
@@ -233,13 +308,14 @@
             .map((item) => {
                 const id = String(item.id || '').trim();
                 if (!id) return null;
+                if (normalizeStatus(item.status) !== 'pending') return null;
 
                 const tenantDoc = tenantMap.get(String(item.tenantID || '').trim()) || {};
                 const tenantName = buildTenantName(tenantDoc, item.tenantName);
                 const room = safeText(item.roomNumber || tenantDoc.roomNumber || tenantDoc.room, 'N/A');
 
                 return {
-                    key: `promissory:${id}`,
+                    key: `promissory-submission:${id}`,
                     title: `${safeText(tenantName, 'Unknown Tenant')} · Room ${room}`,
                     subtitle: 'submitted a promissory note',
                     timestampValue: item.createdAt || item.timestamp,
@@ -319,6 +395,10 @@
                 const link = itemEl.getAttribute('data-item-link');
                 if (!link) return;
 
+                const itemKey = itemEl.getAttribute('data-item-key');
+                if (itemKey) {
+                    dismissNotification({ isTenant, itemKey });
+                }
                 closePopup(popup);
                 window.location.href = link;
             });
@@ -379,6 +459,9 @@
 
         if (viewAllLink) {
             viewAllLink.href = isTenant ? '../tenant/inbox.html#general' : '../admin/inbox.html';
+            viewAllLink.addEventListener('click', () => {
+                closePopup(popup);
+            });
         }
 
         const render = () => {

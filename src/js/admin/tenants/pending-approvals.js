@@ -1,4 +1,7 @@
 (function () {
+    const PENDING_APPLICATION_COLLECTIONS = ['pendingApproval', 'pendingApprovals', 'pendingApplication'];
+    const TENANTS_COLLECTION = 'tenants';
+    const MANAGED_TENANTS_COLLECTION = 'managed_tenants';
     const state = window.QuartoState || null;
 
     function notify(message, type = 'success') {
@@ -20,196 +23,43 @@
             .replace(/'/g, '&#39;');
     }
 
+    function toMillis(value) {
+        if (!value) return 0;
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
+        }
+
+        if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+
+        const dateObj = new Date(value);
+        return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
+    }
+
     function formatRegistrationDate(value) {
-        if (!value) return 'N/A';
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return String(value);
-        return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+        const millis = toMillis(value);
+        if (!millis) return 'N/A';
+        return new Date(millis).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
     }
 
-    function getNextTenantId(tenants) {
-        const allIds = (Array.isArray(tenants) ? tenants : [])
-            .map(item => Number(item?.id))
-            .filter(id => Number.isFinite(id));
-        if (allIds.length === 0) return Date.now();
-        return Math.max(...allIds) + 1;
-    }
-
-    function getPendingApprovals() {
-        return state?.getPendingApprovals ? state.getPendingApprovals() : [];
-    }
-
-    function getPendingKey(record) {
-        const uid = String(record?.uid || '').trim();
-        if (uid) return uid;
-        return String(record?.email || '').trim().toLowerCase();
-    }
-
-    function makeTenantFromPending(record) {
-        const existingTenants = state?.getTenants ? state.getTenants() : [];
-        const id = getNextTenantId(existingTenants);
+    function normalizePendingRecord(doc, sourceCollection = '') {
+        const data = doc.data() || {};
 
         return {
-            id,
-            uid: String(record?.uid || '').trim(),
-            firstName: String(record?.firstName || '').trim(),
-            lastName: String(record?.lastName || '').trim(),
-            email: String(record?.email || '').trim(),
-            phone: String(record?.phone || '').trim(),
-            room: '',
-            checkin: '',
-            leaseEnd: '',
-            duration: '',
-            rent: 0,
-            status: 'Unpaid',
-            paymentStatus: 'Unpaid',
-            registrationDate: record?.registrationDate || record?.createdAt || new Date().toISOString()
+            id: String(doc.id || '').trim(),
+            uid: String(data.uid || doc.id || '').trim(),
+            firstName: String(data.firstName || '').trim(),
+            lastName: String(data.lastName || '').trim(),
+            email: String(data.email || '').trim(),
+            phone: String(data.phone || '').trim(),
+            createdAt: data.createdAt || data.updatedAt || null,
+            sourceCollection: String(sourceCollection || '').trim()
         };
     }
 
-    function upsertManagedTenant(tenantRecord) {
-        const tenants = state?.getTenants ? state.getTenants() : [];
-        const email = state?.normalizeEmail ? state.normalizeEmail(tenantRecord.email) : String(tenantRecord.email || '').toLowerCase();
-
-        const index = tenants.findIndex(item => {
-            const sameUid = tenantRecord.uid && String(item?.uid || '') === tenantRecord.uid;
-            const sameEmail = email && (state?.normalizeEmail ? state.normalizeEmail(item?.email) : String(item?.email || '').toLowerCase()) === email;
-            return sameUid || sameEmail;
-        });
-
-        if (index >= 0) {
-            tenants[index] = {
-                ...tenants[index],
-                ...tenantRecord,
-                id: tenants[index].id || tenantRecord.id
-            };
-        } else {
-            tenants.unshift(tenantRecord);
-        }
-
-        state?.saveTenants?.(tenants);
-        window.tenants = tenants;
-    }
-
-    function removeTenantAndRelatedData(target) {
-        const uid = String(target?.uid || '').trim();
-        const email = state?.normalizeEmail ? state.normalizeEmail(target?.email) : String(target?.email || '').toLowerCase();
-
-        const tenants = (state?.getTenants ? state.getTenants() : []).filter(item => {
-            const sameUid = uid && String(item?.uid || '').trim() === uid;
-            const itemEmail = state?.normalizeEmail ? state.normalizeEmail(item?.email) : String(item?.email || '').toLowerCase();
-            const sameEmail = email && itemEmail === email;
-            return !(sameUid || sameEmail);
-        });
-
-        const removedTenantIds = new Set(
-            (state?.getTenants ? state.getTenants() : [])
-                .filter(item => {
-                    const sameUid = uid && String(item?.uid || '').trim() === uid;
-                    const itemEmail = state?.normalizeEmail ? state.normalizeEmail(item?.email) : String(item?.email || '').toLowerCase();
-                    const sameEmail = email && itemEmail === email;
-                    return sameUid || sameEmail;
-                })
-                .map(item => String(item.id))
-        );
-
-        state?.saveTenants?.(tenants);
-        window.tenants = tenants;
-
-        const payments = (state?.getPayments ? state.getPayments() : []).filter(payment => {
-            const byTenantId = removedTenantIds.has(String(payment?.tenantId || ''));
-            const paymentEmail = state?.normalizeEmail ? state.normalizeEmail(payment?.tenantEmail) : String(payment?.tenantEmail || '').toLowerCase();
-            const byEmail = email && paymentEmail === email;
-            return !(byTenantId || byEmail);
-        });
-        state?.savePayments?.(payments);
-    }
-
-    /**
-     * Scaffold: send approval email to tenant.
-     * TODO: Wire to an actual email service (e.g. Firebase Cloud Functions + SendGrid).
-     */
-    function sendApprovalEmail(tenant) {
-        const tenantName = [tenant?.firstName, tenant?.lastName].filter(Boolean).join(' ') || 'Tenant';
-        const tenantEmail = tenant?.email || '';
-        console.log(`[sendApprovalEmail] Would send "Your Quarto Account Has Been Approved" to ${tenantName} <${tenantEmail}>`);
-        // TODO: Replace with actual email API call
-    }
-
-    async function acceptPending(record) {
-        const tenantRecord = makeTenantFromPending(record);
-        upsertManagedTenant(tenantRecord);
-
-        // Firestore synchronization
-        if (window.db) {
-            try {
-                // Ensure managed_tenants is updated so admin sees them on another device
-                await window.db.collection('managed_tenants').doc(String(tenantRecord.id)).set(tenantRecord);
-
-                if (record.uid) {
-                    await window.db.collection('tenants').doc(record.uid).update({ approvalState: 'approved' });
-                }
-            } catch (err) {
-                console.error("Failed to sync approved tenant to Firestore:", err);
-            }
-        }
-
-        state?.removePendingApproval?.({ uid: record.uid, email: record.email });
-        state?.setApprovalState?.(record.uid, 'approved', record.email);
-
-        state?.upsertTenantProfile?.(record.uid, {
-            firstName: tenantRecord.firstName,
-            lastName: tenantRecord.lastName,
-            email: record.email,
-            phone: record.phone,
-            gender: ''
-        });
-
-        sendApprovalEmail(tenantRecord);
-
-        if (typeof window.reloadTenantsTable === 'function') {
-            window.reloadTenantsTable();
-        } else if (typeof window.renderTenantsTable === 'function') {
-            window.renderTenantsTable();
-        }
-
-        const displayName = [tenantRecord.firstName, tenantRecord.lastName].filter(Boolean).join(' ') || 'Tenant';
-        notify(`${displayName} approved.`, 'success');
-    }
-
-    async function rejectPending(record) {
-        const displayName = state?.getTenantDisplayNameFromRegistration
-            ? state.getTenantDisplayNameFromRegistration(record)
-            : [record?.firstName, record?.lastName].filter(Boolean).join(' ');
-
-        state?.removePendingApproval?.({ uid: record.uid, email: record.email });
-        state?.setApprovalState?.(record.uid, 'rejected', record.email);
-
-        if (window.db && record.uid) {
-            try {
-                await window.db.collection('tenants').doc(record.uid).update({ approvalState: 'rejected' });
-            } catch (err) {
-                console.error("Failed to sync rejected status to Firestore:", err);
-            }
-        }
-
-        removeTenantAndRelatedData(record);
-        if (record?.uid) {
-            state?.removeTenantProfile?.(record.uid);
-        }
-
-        const activeSession = state?.getActiveSession?.();
-        if (activeSession && activeSession.role === 'tenant' && String(activeSession.uid) === String(record?.uid || '')) {
-            state.clearActiveSession();
-        }
-
-        if (typeof window.reloadTenantsTable === 'function') {
-            window.reloadTenantsTable();
-        } else if (typeof window.renderTenantsTable === 'function') {
-            window.renderTenantsTable();
-        }
-
-        notify(`${displayName || 'Tenant'} rejected and removed.`, 'error');
+    function getPendingKey(record) {
+        return String(record?.id || record?.uid || record?.email || '').trim().toLowerCase();
     }
 
     function buildModalContent(records) {
@@ -221,23 +71,17 @@
             `;
         }
 
-        const itemsHtml = records.map(record => {
+        const itemsHtml = records.map((record) => {
             const key = getPendingKey(record);
-            const displayName = state?.getTenantDisplayNameFromRegistration
-                ? state.getTenantDisplayNameFromRegistration(record)
-                : [record?.firstName, record?.lastName].filter(Boolean).join(' ');
-            const safeName = escapeHtml(displayName || 'N/A');
-            const safeEmail = escapeHtml(record?.email || 'N/A');
-            const safePhone = escapeHtml(record?.phone || 'N/A');
-            const safeDate = escapeHtml(formatRegistrationDate(record?.registrationDate || record?.createdAt));
+            const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Unknown';
 
             return `
                 <article class="pending-approval-item" data-pending-id="${escapeHtml(key)}">
                     <div class="pending-approval-main">
-                        <h4>${safeName}</h4>
-                        <p><strong>Email Address:</strong> ${safeEmail}</p>
-                        <p><strong>Phone Number:</strong> ${safePhone}</p>
-                        <p><strong>Registration Date:</strong> ${safeDate}</p>
+                        <h4>${escapeHtml(displayName)}</h4>
+                        <p><strong>Email Address:</strong> ${escapeHtml(record.email || 'N/A')}</p>
+                        <p><strong>Phone Number:</strong> ${escapeHtml(record.phone || 'N/A')}</p>
+                        <p><strong>Application Date:</strong> ${escapeHtml(formatRegistrationDate(record.createdAt))}</p>
                     </div>
                     <div class="pending-approval-actions">
                         <button type="button" class="pending-approval-btn accept" data-action="accept" data-pending-id="${escapeHtml(key)}">Accept</button>
@@ -250,8 +94,378 @@
         return `<div class="pending-approvals-list">${itemsHtml}</div>`;
     }
 
-    function findPendingRecordByKey(key) {
-        return getPendingApprovals().find(record => getPendingKey(record) === key) || null;
+    async function fetchPendingApplications() {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const snapshots = [];
+        for (const collectionName of PENDING_APPLICATION_COLLECTIONS) {
+            try {
+                const snap = await window.db.collection(collectionName).get();
+                snapshots.push({ collectionName, snap });
+            } catch (error) {
+                console.warn(`Could not read ${collectionName}:`, error);
+            }
+        }
+
+        const mergedByKey = new Map();
+
+        snapshots.forEach(({ collectionName, snap }) => {
+            snap.docs.forEach((doc) => {
+                const nextRecord = normalizePendingRecord(doc, collectionName);
+                const key = getPendingKey(nextRecord);
+                if (!key) return;
+
+                const currentRecord = mergedByKey.get(key);
+                if (!currentRecord) {
+                    mergedByKey.set(key, nextRecord);
+                    return;
+                }
+
+                const currentMillis = toMillis(currentRecord.createdAt);
+                const nextMillis = toMillis(nextRecord.createdAt);
+
+                if (nextMillis > currentMillis) {
+                    mergedByKey.set(key, {
+                        ...currentRecord,
+                        ...nextRecord,
+                        createdAt: nextRecord.createdAt || currentRecord.createdAt
+                    });
+                    return;
+                }
+
+                mergedByKey.set(key, {
+                    ...nextRecord,
+                    ...currentRecord,
+                    createdAt: currentRecord.createdAt || nextRecord.createdAt
+                });
+            });
+        });
+
+        const records = Array.from(mergedByKey.values());
+        records.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+        return records;
+    }
+
+    function getPendingDocIdCandidates(record) {
+        const ids = [
+            String(record?.id || '').trim(),
+            String(record?.uid || '').trim()
+        ].filter(Boolean);
+        return [...new Set(ids)];
+    }
+
+    function getCallableErrorMessage(error) {
+        const code = String(error?.code || '').trim();
+        const message = String(error?.message || '').trim() || 'Unknown error';
+        if (!code) return message;
+        return `${code}: ${message}`;
+    }
+
+    function buildPendingPayload(record) {
+        const now = firebase.firestore.FieldValue.serverTimestamp();
+        const fallbackUid = String(record?.uid || record?.id || '').trim();
+        const email = String(record?.email || '').trim().toLowerCase();
+
+        return {
+            uid: fallbackUid,
+            email,
+            firstName: String(record?.firstName || '').trim(),
+            lastName: String(record?.lastName || '').trim(),
+            phone: String(record?.phone || '').trim(),
+            role: 'tenant',
+            status: 'pending',
+            termsCondition: true,
+            createdAt: record?.createdAt || now,
+            updatedAt: now
+        };
+    }
+
+    async function getExistingCallablePendingId(record) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const idCandidates = getPendingDocIdCandidates(record);
+        for (const id of idCandidates) {
+            const [pendingSnap, pendingAliasSnap] = await Promise.all([
+                window.db.collection('pendingApplication').doc(id).get(),
+                window.db.collection('pendingApprovals').doc(id).get()
+            ]);
+            if (pendingSnap.exists || pendingAliasSnap.exists) {
+                return id;
+            }
+        }
+
+        return '';
+    }
+
+    async function mirrorPendingToCallableCollections(record) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const fallbackId = String(record?.uid || record?.id || '').trim();
+        if (!fallbackId) {
+            throw new Error('Pending record has no resolvable identifier.');
+        }
+
+        const payload = buildPendingPayload(record);
+        await Promise.all([
+            window.db.collection('pendingApplication').doc(fallbackId).set(payload, { merge: true }),
+            window.db.collection('pendingApprovals').doc(fallbackId).set(payload, { merge: true })
+        ]);
+        return fallbackId;
+    }
+
+    async function cleanupLegacyPendingCopies(record) {
+        if (!window.db) return;
+
+        const ids = getPendingDocIdCandidates(record);
+        if (!ids.length) return;
+
+        await Promise.all(ids.map((docId) =>
+            window.db.collection('pendingApproval').doc(docId).delete().catch((error) => {
+                console.warn(`Could not delete pendingApproval/${docId}:`, error);
+            })
+        ));
+    }
+
+    async function deletePendingEverywhere(record) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const ids = getPendingDocIdCandidates(record);
+        if (!ids.length) return;
+
+        const tasks = [];
+        PENDING_APPLICATION_COLLECTIONS.forEach((collectionName) => {
+            ids.forEach((docId) => {
+                tasks.push(
+                    window.db.collection(collectionName).doc(docId).delete().catch((error) => {
+                        console.warn(`Could not delete ${collectionName}/${docId}:`, error);
+                    })
+                );
+            });
+        });
+
+        await Promise.all(tasks);
+    }
+
+    function getTenantUidFromRecord(record) {
+        return String(record?.uid || record?.id || '').trim();
+    }
+
+    function toISOStringFromAny(value) {
+        if (!value) return new Date().toISOString();
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            if (!Number.isNaN(dateObj.getTime())) {
+                return dateObj.toISOString();
+            }
+        }
+
+        const dateObj = new Date(value);
+        if (Number.isNaN(dateObj.getTime())) return new Date().toISOString();
+        return dateObj.toISOString();
+    }
+
+    async function upsertManagedTenantFromPending(record, tenantUid) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const registrationDate = toISOStringFromAny(record?.createdAt);
+        const firstName = String(record?.firstName || '').trim() || 'Tenant';
+        const lastName = String(record?.lastName || '').trim();
+        const email = String(record?.email || '').trim().toLowerCase();
+        const phone = String(record?.phone || '').trim();
+
+        let managedDocId = '';
+        let managedTenantId = 0;
+
+        try {
+            const existingSnap = await window.db
+                .collection(MANAGED_TENANTS_COLLECTION)
+                .where('uid', '==', tenantUid)
+                .limit(1)
+                .get();
+
+            if (!existingSnap.empty) {
+                const existingDoc = existingSnap.docs[0];
+                const existingData = existingDoc.data() || {};
+                managedDocId = String(existingDoc.id || '').trim();
+                managedTenantId = Number(existingData.id || managedDocId || 0) || Date.now();
+            }
+        } catch (error) {
+            console.warn('Could not query existing managed_tenants by uid:', error);
+        }
+
+        if (!managedDocId) {
+            managedTenantId = Date.now();
+            managedDocId = String(managedTenantId);
+        }
+
+        const payload = {
+            checkin: '',
+            duration: '',
+            email,
+            firstName,
+            id: managedTenantId,
+            lastName,
+            leaseEnd: '',
+            paymentStatus: 'Unpaid',
+            phone,
+            registrationDate,
+            rent: 0,
+            room: '',
+            status: 'Unpaid',
+            uid: tenantUid
+        };
+
+        await window.db.collection(MANAGED_TENANTS_COLLECTION).doc(managedDocId).set(payload, { merge: true });
+    }
+
+    function invalidateTenantsCache() {
+        try {
+            localStorage.removeItem('quarto_tenants');
+        } catch (error) {
+            console.warn('Could not clear quarto_tenants cache:', error);
+        }
+        state?.saveTenants?.([]);
+    }
+
+    async function approvePendingDirect(record) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const tenantUid = getTenantUidFromRecord(record);
+        if (!tenantUid) {
+            throw new Error('Pending record has no tenant UID.');
+        }
+
+        const now = firebase.firestore.FieldValue.serverTimestamp();
+        const payload = {
+            uid: tenantUid,
+            firstName: String(record?.firstName || '').trim() || 'Tenant',
+            lastName: String(record?.lastName || '').trim(),
+            email: String(record?.email || '').trim().toLowerCase(),
+            phone: String(record?.phone || '').trim(),
+            role: 'tenant',
+            approvalState: 'approved',
+            createdAt: record?.createdAt || now,
+            updatedAt: now,
+            approvedAt: now,
+            approvedBy: String(window.auth?.currentUser?.uid || '').trim()
+        };
+
+        const tenantRef = window.db.collection(TENANTS_COLLECTION).doc(tenantUid);
+        const tenantSnap = await tenantRef.get();
+        if (tenantSnap.exists) {
+            await tenantRef.set(payload, { merge: true });
+        } else {
+            await tenantRef.set(payload, { merge: true });
+        }
+
+        await upsertManagedTenantFromPending(record, tenantUid);
+        await deletePendingEverywhere(record);
+    }
+
+    async function rejectPendingDirect(record) {
+        await deletePendingEverywhere(record);
+    }
+
+    async function approvePending(record) {
+        if (!window.functions) {
+            await approvePendingDirect(record);
+        } else {
+            const callable = window.functions.httpsCallable('approvePendingApplication');
+            let pendingIdForCallable = await getExistingCallablePendingId(record);
+            if (!pendingIdForCallable) {
+                pendingIdForCallable = await mirrorPendingToCallableCollections(record);
+            }
+
+            try {
+                await callable({
+                    pendingId: pendingIdForCallable,
+                    uid: record.uid || '',
+                    email: record.email || ''
+                });
+            } catch (error) {
+                const message = getCallableErrorMessage(error);
+                console.warn(`approvePendingApplication failed: ${message}. Falling back to direct Firestore flow.`);
+                try {
+                    await approvePendingDirect(record);
+                } catch (directError) {
+                    const directMessage = getCallableErrorMessage(directError);
+                    throw new Error(
+                        `approvePendingApplication failed: ${message}. Direct fallback failed: ${directMessage}. ` +
+                        'If this is permission-denied, allow admin create on /tenants/{tenantId} in Firestore rules.'
+                    );
+                }
+            }
+        }
+
+        await cleanupLegacyPendingCopies(record);
+
+        if (record.uid) {
+            state?.setApprovalState?.(record.uid, 'approved', record.email);
+        }
+
+        invalidateTenantsCache();
+        if (typeof window.reloadTenantsTable === 'function') {
+            await window.reloadTenantsTable();
+        }
+
+        const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
+        notify(`${displayName} approved.`, 'success');
+    }
+
+    async function rejectPending(record) {
+        if (!window.functions) {
+            await rejectPendingDirect(record);
+        } else {
+            const callable = window.functions.httpsCallable('rejectPendingApplication');
+            let pendingIdForCallable = await getExistingCallablePendingId(record);
+            if (!pendingIdForCallable) {
+                pendingIdForCallable = await mirrorPendingToCallableCollections(record);
+            }
+
+            try {
+                await callable({
+                    pendingId: pendingIdForCallable,
+                    uid: record.uid || '',
+                    email: record.email || ''
+                });
+            } catch (error) {
+                const message = getCallableErrorMessage(error);
+                console.warn(`rejectPendingApplication failed: ${message}. Falling back to direct Firestore flow.`);
+                try {
+                    await rejectPendingDirect(record);
+                } catch (directError) {
+                    const directMessage = getCallableErrorMessage(directError);
+                    throw new Error(`rejectPendingApplication failed: ${message}. Direct fallback failed: ${directMessage}.`);
+                }
+            }
+        }
+
+        await cleanupLegacyPendingCopies(record);
+
+        if (record.uid) {
+            state?.setApprovalState?.(record.uid, 'rejected', record.email);
+        }
+
+        const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
+        notify(`${displayName} rejected.`, 'error');
+    }
+
+    function findPendingRecordByKey(records, key) {
+        const lookup = String(key || '').trim().toLowerCase();
+        return records.find((record) => getPendingKey(record) === lookup) || null;
     }
 
     function openPendingApprovalsModal() {
@@ -262,7 +476,7 @@
 
         const modal = new Modal({
             title: 'Pending Approvals',
-            content: buildModalContent(getPendingApprovals()),
+            content: '<div class="pending-approvals-empty"><p>Loading pending applications...</p></div>',
             width: 'large',
             showFooter: false,
             cancelText: 'Close'
@@ -270,27 +484,46 @@
 
         modal.open();
 
+        let records = [];
+
+        const render = async () => {
+            records = await fetchPendingApplications();
+            modal.setContent(buildModalContent(records));
+        };
+
+        render().catch((error) => {
+            console.error('Failed to load pending applications:', error);
+            modal.setContent('<div class="pending-approvals-empty"><p>Could not load pending applications.</p></div>');
+        });
+
         const modalBody = modal.overlay.querySelector('.modal-body');
         if (!modalBody) return;
 
-        modalBody.addEventListener('click', (event) => {
+        modalBody.addEventListener('click', async (event) => {
             const actionButton = event.target.closest('[data-action]');
             if (!actionButton) return;
 
             const action = actionButton.dataset.action;
             const pendingId = actionButton.dataset.pendingId;
-            const record = findPendingRecordByKey(String(pendingId || ''));
+            const record = findPendingRecordByKey(records, pendingId);
             if (!record) return;
 
-            if (action === 'accept') {
-                acceptPending(record);
-            }
+            actionButton.disabled = true;
 
-            if (action === 'reject') {
-                rejectPending(record);
-            }
+            try {
+                if (action === 'accept') {
+                    await approvePending(record);
+                } else if (action === 'reject') {
+                    await rejectPending(record);
+                }
 
-            modal.setContent(buildModalContent(getPendingApprovals()));
+                await render();
+            } catch (error) {
+                console.error('Pending approval action failed:', error);
+                notify(String(error?.message || 'Action failed. Check console for details.'), 'error');
+            } finally {
+                actionButton.disabled = false;
+            }
         });
     }
 

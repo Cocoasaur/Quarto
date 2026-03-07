@@ -1,18 +1,160 @@
-rules_version='2'
-
+rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isLoggedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isLoggedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isLoggedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // ADMINS
+    match /admins/{adminId} {
+      allow read: if isOwner(adminId) || isAdmin();
+      allow write: if false; // client cannot self-assign admin
+    }
+
+    // PENDING APPLICATIONS
+    // Created/approved/rejected by backend Cloud Functions.
+    // Applicants can read their own doc to check pending state.
+    match /pendingApplication/{applicationId} {
+      allow read: if isAdmin()
+        || isOwner(applicationId)
+        || (isLoggedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isLoggedIn()
+        && request.auth.token.email_verified == true
+        && applicationId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "pending";
+      allow update: if isAdmin()
+        || (isLoggedIn()
+          && request.auth.token.email_verified == true
+          && applicationId == request.auth.uid
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.status == "pending");
+      allow delete: if isAdmin();
+    }
+
+    // Alias collection for pending applications.
+    // Keep this in sync with pendingApplication during migration.
+    match /pendingApproval/{applicationId} {
+      allow read: if isAdmin()
+        || isOwner(applicationId)
+        || (isLoggedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isLoggedIn()
+        && applicationId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "pending";
+
+      allow update: if isAdmin()
+        || (isLoggedIn()
+          && applicationId == request.auth.uid
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.status == "pending");
+
+      allow delete: if isAdmin();
+    }
+
+    // Alias collection for pending applications.
+    // Keep this in sync with pendingApplication during migration.
+    match /pendingApprovals/{applicationId} {
+      allow read: if isAdmin()
+        || isOwner(applicationId)
+        || (isLoggedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isLoggedIn()
+        && request.auth.token.email_verified == true
+        && applicationId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "pending";
+      allow update: if isAdmin()
+        || (isLoggedIn()
+          && request.auth.token.email_verified == true
+          && applicationId == request.auth.uid
+          && resource.data.uid == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.status == "pending");
+      allow delete: if isAdmin();
+    }
+
+    // TENANTS
+    match /tenants/{tenantId} {
+      allow create: if isAdmin()
+        || (isOwner(tenantId)
+          && request.resource.data.role == "tenant");
+      allow read: if isAdmin() || isOwner(tenantId);
+      allow update: if isAdmin() || isOwner(tenantId);
+      allow delete: if isAdmin();
+    }
+
+    // ADMIN-MANAGED DASHBOARD DATA
+    match /managed_tenants/{docId} {
+      allow read: if isLoggedIn();
+      allow write: if isAdmin();
+    }
+
+    match /managed_payments/{docId} {
+      allow read: if isLoggedIn();
+      allow write: if isAdmin();
+    }
+
+    match /managed_announcements/{docId} {
+      allow read: if isLoggedIn();
+      allow write: if isAdmin();
+    }
+
+    // ROOMS
+    match /rooms/{roomId} {
+      allow read: if isLoggedIn();
+      allow write: if isAdmin();
+    }
+
+    // PROMISSORY REQUESTS
+    match /promissory_request/{docId} {
+      allow create: if isLoggedIn()
+        && request.resource.data.tenantID == request.auth.uid
+        && request.resource.data.status == "pending";
+
+      allow read: if isAdmin()
+        || (isLoggedIn() && resource.data.tenantID == request.auth.uid);
+
+      allow update: if isAdmin();
+
+      allow delete: if isAdmin()
+        || (isLoggedIn()
+          && resource.data.tenantID == request.auth.uid
+          && resource.data.status == "pending");
+    }
+
+    // SUPPORT TICKETS
+    match /supportTickets/{docId} {
+      allow create: if isLoggedIn()
+        && request.resource.data.tenantID == request.auth.uid
+        && request.resource.data.status == "pending";
+
+      allow read: if isAdmin()
+        || (isLoggedIn() && resource.data.tenantID == request.auth.uid);
+
+      allow update: if isAdmin();
+
+      allow delete: if isAdmin()
+        || (isLoggedIn()
+          && resource.data.tenantID == request.auth.uid
+          && resource.data.status == "pending");
+    }
+
+    // DENY EVERYTHING ELSE
     match /{document=**} {
-      // This rule allows anyone with your database reference to view, edit,
-      // and delete all data in your database. It is useful for getting
-      // started, but it is configured to expire after 30 days because it
-      // leaves your app open to attackers. At that time, all client
-      // requests to your database will be denied.
-      //
-      // Make sure to write security rules for your app before that time, or
-      // else all client requests to your database will be denied until you
-      // update your rules.
-      allow read, write: if request.time < timestamp.date(2026, 3, 10);
+      allow read, write: if false;
     }
   }
 }

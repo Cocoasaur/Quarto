@@ -1,172 +1,280 @@
 /**
  * room-card.js
- * Logic for rendering room cards and updating stats based on Tenant/Room data.
+ * Renders room cards and room stats.
  */
 
-window.renderRoomCards = function (searchTerm = '', filterStatus = 'all') {
-    const container = document.getElementById('roomsGrid');
-    if (!container) return; // Guard clause
+(function () {
+    const TENANTS_COLLECTION = 'managed_tenants';
+    const TENANTS_CACHE_KEY = 'quarto_tenants';
+    let tenantLoadPromise = null;
+    window.roomTenants = Array.isArray(window.roomTenants) ? window.roomTenants : [];
 
-    // Ensure we have the latest data
-    const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-    const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-
-    // Filter Logic
-    let filtered = rooms.filter(room => {
-        const matchesSearch = room.number.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesFilter = filterStatus === 'all' || room.status === filterStatus;
-        return matchesSearch && matchesFilter;
-    });
-
-    // Auto Sort by Room Number (Natural Sort)
-    filtered.sort((a, b) => {
-        return a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
-    });
-
-    container.innerHTML = '';
-
-    if (filtered.length === 0) {
-        container.innerHTML = '<div style="color: white; text-align: center; grid-column: 1/-1;">No rooms found matching your criteria.</div>';
+    function availabilityToClass(value) {
+        const raw = String(value || '').trim().toLowerCase();
+        if (raw === 'occupied') return 'occupied';
+        if (raw === 'maintenance') return 'maintenance';
+        return 'available';
     }
 
-    filtered.forEach(room => {
-        const tenantCount = countTenantsInRoom(room.number, tenants);
-        const card = createRoomCardElement(room, tenantCount);
-        container.appendChild(card);
-    });
+    function roomTypeToDisplay(value) {
+        const raw = String(value || '').trim().toLowerCase();
+        return raw === 'bedspacer' ? 'Bedspacer' : 'Single';
+    }
 
-    // Update Stats every time we render (or we could call it separately)
-    window.updateRealStats(rooms);
-};
+    function normalizeAvailability(value) {
+        const raw = String(value || '').trim().toLowerCase();
+        if (raw === 'occupied') return 'Occupied';
+        if (raw === 'maintenance') return 'Maintenance';
+        return 'Vacant';
+    }
 
-function countTenantsInRoom(roomNumber, tenants) {
-    if (!roomNumber) return 0;
-    const normalizedRoom = String(roomNumber).trim().toLowerCase();
-    return tenants.filter(t => {
-        const tenantRoom = String(t.room || '').trim().toLowerCase();
-        const tenantStatus = String(t.status || '').trim().toLowerCase();
-        const isSameRoom = tenantRoom === normalizedRoom;
-        // Count any currently assigned tenant, not only "Active".
-        const isCurrentAssignment = tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
-        return isSameRoom && isCurrentAssignment;
-    }).length;
-}
-
-function createRoomCardElement(room, tenantCount) {
-    const card = document.createElement('div');
-    card.className = 'room-card';
-
-
-    // Amenities (display first 3 as pills, or just placeholders if data structure varies)
-    // room.amenities is likely an array of strings e.g. ["AC", "WiFi"] from add-room.js
-    let amenitiesHtml = '<div class="amenity-pills-container">';
-    if (room.amenities && Array.isArray(room.amenities) && room.amenities.length > 0) {
-        // Show up to 3 real amenities
-        room.amenities.slice(0, 3).forEach(am => {
-            amenitiesHtml += `<span class="amenity-pill-text">${am}</span>`;
-        });
-        if (room.amenities.length > 3) {
-            amenitiesHtml += `<span class="amenity-pill-text">+${room.amenities.length - 3}</span>`;
+    function getRoomNumberText(value) {
+        const roomNumber = Number(value);
+        if (Number.isFinite(roomNumber) && roomNumber > 0) {
+            return String(roomNumber);
         }
-    } else {
-        // Placeholder pills from design if empty (or render nothing?)
-        // Design shows grey blocks. Let's render empty blocks if no amenities to match 'placeholder' look
-        amenitiesHtml += `<span class="amenity-pill"></span><span class="amenity-pill"></span><span class="amenity-pill"></span>`;
+        return String(value || '').trim() || 'N/A';
     }
-    amenitiesHtml += '</div>';
 
-    // Status Class
-    const statusClass = room.status ? room.status.toLowerCase() : 'available';
+    function normalizeRoomKey(value) {
+        return String(value || '').trim().toLowerCase();
+    }
 
-    card.innerHTML = `
-        <div class="room-card-header">
-            <span class="room-number">Room ${room.number}</span>
-            <span class="room-status-badge ${statusClass}">${room.status}</span>
-        </div>
-        
-        <div class="room-card-body">
-            <div class="room-info-row">
-                <span class="room-info-label">Type:</span>
-                <span class="room-info-value">${room.type || 'Standard'}</span>
-            </div>
-            <div class="room-info-row">
-                <span class="room-info-label">Floor:</span>
-                <span class="room-info-value">${room.floor || '1st Floor'}</span>
-            </div>
-            <div class="room-info-row">
-                <span class="room-info-label">Tenant:</span>
-                <span class="room-info-value">${tenantCount}</span>
-            </div>
-
-            <div class="room-amenities-section">
-                <span class="room-amenities-label">Amenities:</span>
-                ${amenitiesHtml}
-            </div>
-        </div>
-
-        <div class="room-card-actions">
-            <button class="btn-card-action btn-view" title="View Details" onclick="viewRoomDetails('${room.id}')">
-                👁️
-            </button>
-            <button class="btn-card-action btn-edit" title="Edit Room" onclick="window.editRoom('${room.id}')">
-                📝
-            </button>
-            <button class="btn-card-action btn-delete" title="Delete Room" onclick="window.deleteRoom('${room.id}')">
-                🗑️
-            </button>
-        </div>
-    `;
-
-    // We need to handle the Edit click better. 
-    // The existing editRoom(row) uses row.getAttribute('data-id').
-    // So passing an object { getAttribute: () => id } mocks the element sufficiently.
-
-    return card;
-}
-
-// Stats Update Function
-// Stats Update Function
-window.updateRealStats = function (rooms) {
-    const currentStats = {
-        total: rooms.length,
-        occupied: rooms.filter(r => r.status === 'Occupied').length,
-        available: rooms.filter(r => r.status === 'Available').length,
-        maintenance: rooms.filter(r => r.status === 'Maintenance').length
-    };
-
-    // Helper to safely set text
-    const setText = (id, val) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = val;
-    };
-
-    setText('statTotalRooms', currentStats.total);
-    setText('statOccupied', currentStats.occupied);
-    setText('statAvailable', currentStats.available);
-    setText('statMaintenance', currentStats.maintenance);
-
-    // --- Badge Percentage Logic ---
-    let history = JSON.parse(localStorage.getItem('quarto_stats_history'));
-
-    // Initialize mock history if missing (First run)
-    // We mock "Last Month" stats to be slightly different so the user sees a trend.
-    if (!history) {
-        history = {
-            total: Math.max(0, currentStats.total - 2), // e.g., 2 less rooms last month
-            occupied: Math.max(0, currentStats.occupied - 1),
-            available: Math.max(0, currentStats.available + 1),
-            maintenance: 0
+    function normalizeTenantRecord(raw, fallbackId = '') {
+        return {
+            ...raw,
+            _docId: String(raw?._docId || fallbackId || '').trim(),
+            room: String(raw?.room ?? raw?.roomNumber ?? '').trim(),
+            status: String(raw?.status || raw?.paymentStatus || '').trim(),
+            firstName: String(raw?.firstName || '').trim(),
+            lastName: String(raw?.lastName || '').trim(),
+            fullName: String(raw?.fullName || '').trim(),
+            email: String(raw?.email || '').trim()
         };
-        localStorage.setItem('quarto_stats_history', JSON.stringify(history));
     }
 
-    // Update Badges
-    updateBadge('statBadgeTotal', currentStats.total, history.total);
-    updateBadge('statBadgeOccupied', currentStats.occupied, history.occupied);
-    updateBadge('statBadgeAvailable', currentStats.available, history.available);
-    updateBadge('statBadgeMaintenance', currentStats.maintenance, history.maintenance);
-};
+    function getCachedRoomTenants() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(TENANTS_CACHE_KEY) || '[]');
+            if (!Array.isArray(parsed)) return [];
+            return parsed.map((tenant, idx) => normalizeTenantRecord(tenant, String(idx)));
+        } catch {
+            return [];
+        }
+    }
 
-// Hook into the main load event if strictly swapping views,
-// but rooms.js currently drives the page.
-// We will modify rooms.js to call renderRoomCards instead of renderRoomsTable.
+    function setCachedRoomTenants(tenants) {
+        try {
+            localStorage.setItem(TENANTS_CACHE_KEY, JSON.stringify(Array.isArray(tenants) ? tenants : []));
+        } catch (error) {
+            console.warn('Failed to cache room tenants:', error);
+        }
+    }
+
+    async function ensureRoomTenantsLoaded() {
+        if (Array.isArray(window.roomTenants) && window.roomTenants.length > 0) {
+            return window.roomTenants;
+        }
+
+        if (tenantLoadPromise) return tenantLoadPromise;
+
+        tenantLoadPromise = (async () => {
+            let resolved = getCachedRoomTenants();
+
+            if (window.db?.collection) {
+                try {
+                    const snapshot = await window.db.collection(TENANTS_COLLECTION).get();
+                    const firestoreTenants = snapshot.docs.map((doc) => normalizeTenantRecord(doc.data() || {}, doc.id));
+                    if (firestoreTenants.length > 0) {
+                        resolved = firestoreTenants;
+                        setCachedRoomTenants(firestoreTenants);
+                    }
+                } catch (error) {
+                    console.warn('Failed to load tenants from managed_tenants for rooms display.', error);
+                }
+            }
+
+            window.roomTenants = resolved;
+            return resolved;
+        })();
+
+        try {
+            return await tenantLoadPromise;
+        } finally {
+            tenantLoadPromise = null;
+        }
+    }
+
+    function isCurrentTenantAssignment(tenant) {
+        const tenantStatus = String(tenant?.status || tenant?.paymentStatus || '').trim().toLowerCase();
+        return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
+    }
+
+    function getTenantDisplayName(tenant) {
+        const fullName = String(tenant?.fullName || '').trim();
+        if (fullName) return fullName;
+
+        const firstName = String(tenant?.firstName || '').trim();
+        const lastName = String(tenant?.lastName || '').trim();
+        const composed = `${firstName} ${lastName}`.trim();
+        if (composed) return composed;
+
+        return String(tenant?.email || '').trim() || 'Unknown Tenant';
+    }
+
+    function getTenantsInRoom(roomNumber, tenants) {
+        const normalizedRoom = String(getRoomNumberText(roomNumber)).trim().toLowerCase();
+        if (!normalizedRoom) return [];
+
+        return (tenants || []).filter((tenant) => {
+            const tenantRoom = normalizeRoomKey(tenant?.room);
+            return tenantRoom === normalizedRoom && isCurrentTenantAssignment(tenant);
+        });
+    }
+
+    function getTenantLabel(roomTenants) {
+        const names = (roomTenants || []).map(getTenantDisplayName).filter(Boolean);
+        if (names.length === 0) return 'Vacant';
+        if (names.length === 1) return names[0];
+        if (names.length === 2) return `${names[0]}, ${names[1]}`;
+        return `${names[0]} +${names.length - 1}`;
+    }
+
+    function createAmenitiesHTML(room) {
+        if (Array.isArray(room?.amenities) && room.amenities.length > 0) {
+            const visible = room.amenities.slice(0, 3);
+            const tags = visible.map((amenity) => `<span class="amenity-pill-text">${amenity}</span>`).join('');
+            const overflow = room.amenities.length > 3
+                ? `<span class="amenity-pill-text">+${room.amenities.length - 3}</span>`
+                : '';
+            return `<div class="amenity-pills-container">${tags}${overflow}</div>`;
+        }
+
+        return '<div class="amenity-pills-container"><span class="amenity-pill"></span><span class="amenity-pill"></span><span class="amenity-pill"></span></div>';
+    }
+
+    function createRoomCardElement(room, roomTenants) {
+        const roomNumberText = getRoomNumberText(room?.roomNumber ?? room?.number);
+        const availability = normalizeAvailability(room?.availability ?? room?.status);
+        const statusClass = availabilityToClass(availability);
+        const roomType = roomTypeToDisplay(room?.roomType ?? room?.type);
+        const floor = String(room?.floor || '').trim() || 'N/A';
+        const amenitiesHtml = createAmenitiesHTML(room);
+        const tenantCount = Array.isArray(roomTenants) ? roomTenants.length : 0;
+        const tenantLabel = getTenantLabel(roomTenants);
+
+        const card = document.createElement('div');
+        card.className = 'room-card';
+        card.innerHTML = `
+            <div class="room-card-header">
+                <span class="room-number">Room ${roomNumberText}</span>
+                <span class="room-status-badge ${statusClass}">${availability}</span>
+            </div>
+
+            <div class="room-card-body">
+                <div class="room-info-row">
+                    <span class="room-info-label">Type:</span>
+                    <span class="room-info-value">${roomType}</span>
+                </div>
+                <div class="room-info-row">
+                    <span class="room-info-label">Floor:</span>
+                    <span class="room-info-value">${floor}</span>
+                </div>
+                <div class="room-info-row">
+                    <span class="room-info-label">Tenant:</span>
+                    <span class="room-info-value" title="${tenantLabel}">${tenantLabel}</span>
+                </div>
+                <div class="room-info-row">
+                    <span class="room-info-label">Tenant Count:</span>
+                    <span class="room-info-value">${tenantCount}</span>
+                </div>
+
+                <div class="room-amenities-section">
+                    <span class="room-amenities-label">Amenities:</span>
+                    ${amenitiesHtml}
+                </div>
+            </div>
+
+            <div class="room-card-actions">
+                <button class="btn-card-action btn-view" title="View Details" onclick="viewRoomDetails('${room.id}')">👁️</button>
+                <button class="btn-card-action btn-edit" title="Edit Room" onclick="window.editRoom('${room.id}')">📝</button>
+                <button class="btn-card-action btn-delete" title="Delete Room" onclick="window.deleteRoom('${room.id}')">🗑️</button>
+            </div>
+        `;
+
+        return card;
+    }
+
+    window.renderRoomCards = async function (searchTerm = '', filterStatus = 'all') {
+        const container = document.getElementById('roomsGrid');
+        if (!container) return;
+
+        const rooms = Array.isArray(window.rooms) ? [...window.rooms] : [];
+        const tenants = await ensureRoomTenantsLoaded();
+        const search = String(searchTerm || '').trim().toLowerCase();
+        const filter = String(filterStatus || 'all').trim().toLowerCase();
+
+        const filtered = rooms
+            .map((room) => {
+                const roomTenants = getTenantsInRoom(room?.roomNumber ?? room?.number, tenants);
+                const tenantNames = roomTenants.map((tenant) => getTenantDisplayName(tenant).toLowerCase()).join(' ');
+                return { room, roomTenants, tenantNames };
+            })
+            .filter(({ room, tenantNames }) => {
+                const roomNumberText = getRoomNumberText(room?.roomNumber ?? room?.number).toLowerCase();
+                const availability = normalizeAvailability(room?.availability ?? room?.status).toLowerCase();
+                const matchesSearch = !search
+                    || roomNumberText.includes(search)
+                    || availability.includes(search)
+                    || tenantNames.includes(search);
+                const matchesFilter = filter === 'all' || availability === filter;
+                return matchesSearch && matchesFilter;
+            })
+            .sort((a, b) => Number(a?.room?.roomNumber || 0) - Number(b?.room?.roomNumber || 0));
+
+        container.innerHTML = '';
+
+        if (filtered.length === 0) {
+            container.innerHTML = '<div style="color: white; text-align: center; grid-column: 1/-1;">No rooms found matching your criteria.</div>';
+            window.updateRealStats(rooms);
+            return;
+        }
+
+        filtered.forEach(({ room, roomTenants }) => {
+            container.appendChild(createRoomCardElement(room, roomTenants));
+        });
+
+        window.updateRealStats(rooms);
+    };
+
+    window.updateRealStats = function (rooms) {
+        const currentStats = {
+            total: (rooms || []).length,
+            occupied: (rooms || []).filter((room) => normalizeAvailability(room?.availability ?? room?.status) === 'Occupied').length,
+            available: (rooms || []).filter((room) => normalizeAvailability(room?.availability ?? room?.status) === 'Vacant').length,
+            maintenance: (rooms || []).filter((room) => normalizeAvailability(room?.availability ?? room?.status) === 'Maintenance').length
+        };
+
+        const setText = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = val;
+        };
+
+        setText('statTotalRooms', currentStats.total);
+        setText('statOccupied', currentStats.occupied);
+        setText('statAvailable', currentStats.available);
+        setText('statMaintenance', currentStats.maintenance);
+
+        const hideBadge = (id) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = '';
+            el.style.display = 'none';
+        };
+
+        hideBadge('statBadgeTotal');
+        hideBadge('statBadgeOccupied');
+        hideBadge('statBadgeAvailable');
+        hideBadge('statBadgeMaintenance');
+    };
+})();

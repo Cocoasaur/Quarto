@@ -2,12 +2,25 @@
     const VALID_TABS = new Set(['announcements', 'tickets', 'promissory-notes', 'pending-approvals']);
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
+    const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
+    const PROMISSORY_COLLECTION = 'promissory_request';
+    const TENANTS_COLLECTION = 'tenants';
     const INBOX_REFRESH_INTERVAL_MS = 3000;
 
     const state = {
         activeTab: 'announcements',
         tickets: [],
         promissory: [],
+        firestoreTickets: [],
+        firestorePromissory: [],
+        firestoreTenantMap: new Map(),
+        firestoreTenantEmailMap: new Map(),
+        hasLoadedFirestoreTickets: false,
+        hasLoadedFirestorePromissory: false,
+        hasLoadedFirestoreTenants: false,
+        unsubscribeSupportTickets: null,
+        unsubscribePromissory: null,
+        unsubscribeTenants: null,
         activePromissoryId: null,
         activeAnnouncementId: null,
         activeTicketId: null,
@@ -18,6 +31,10 @@
     function safeText(value, fallback = 'N/A') {
         const text = String(value ?? '').trim();
         return text || fallback;
+    }
+
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
     }
 
     function escapeHtml(value) {
@@ -233,6 +250,109 @@
         return tenantMap;
     }
 
+    function getMergedTenantMap() {
+        const tenantMap = getTenantMapById();
+        state.firestoreTenantMap.forEach((tenantDoc, key) => {
+            tenantMap.set(key, tenantDoc);
+        });
+        return tenantMap;
+    }
+
+    function getTenantDocForRecord(record, tenantMap) {
+        const tenantId = String(record?.tenantID || record?.tenantId || '').trim();
+        if (tenantId && tenantMap.has(tenantId)) {
+            return tenantMap.get(tenantId) || {};
+        }
+
+        const email = normalizeEmail(record?.tenantEmail || record?.emailAddress || record?.email);
+        if (email && state.firestoreTenantEmailMap.has(email)) {
+            return state.firestoreTenantEmailMap.get(email) || {};
+        }
+
+        return {};
+    }
+
+    function buildFirestoreTenantMaps(snapshot) {
+        const idMap = new Map();
+        const emailMap = new Map();
+
+        snapshot.docs.forEach((doc) => {
+            const tenant = doc.data() || {};
+            const idCandidates = [doc.id, tenant.uid, tenant.tenantID, tenant.tenantId]
+                .map((value) => String(value || '').trim())
+                .filter(Boolean);
+
+            idCandidates.forEach((id) => {
+                idMap.set(id, tenant);
+            });
+
+            const email = normalizeEmail(tenant.email || tenant.tenantEmail);
+            if (email) {
+                emailMap.set(email, tenant);
+            }
+        });
+
+        return { idMap, emailMap };
+    }
+
+    function stopFirestoreInboxListeners() {
+        if (typeof state.unsubscribeSupportTickets === 'function') {
+            state.unsubscribeSupportTickets();
+            state.unsubscribeSupportTickets = null;
+        }
+
+        if (typeof state.unsubscribePromissory === 'function') {
+            state.unsubscribePromissory();
+            state.unsubscribePromissory = null;
+        }
+
+        if (typeof state.unsubscribeTenants === 'function') {
+            state.unsubscribeTenants();
+            state.unsubscribeTenants = null;
+        }
+    }
+
+    function startFirestoreInboxListeners() {
+        if (!window.db) return;
+
+        stopFirestoreInboxListeners();
+
+        state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
+            (snapshot) => {
+                const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+                state.firestoreTenantMap = idMap;
+                state.firestoreTenantEmailMap = emailMap;
+                state.hasLoadedFirestoreTenants = true;
+                refreshInboxData();
+            },
+            (error) => {
+                console.error('Failed to listen tenants for inbox enrichment:', error);
+            }
+        );
+
+        state.unsubscribeSupportTickets = window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
+            (snapshot) => {
+                state.firestoreTickets = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+                state.hasLoadedFirestoreTickets = true;
+                refreshInboxData();
+            },
+            (error) => {
+                console.error('Failed to listen support tickets for inbox:', error);
+            }
+        );
+
+        state.unsubscribePromissory = window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
+            (snapshot) => {
+                state.firestorePromissory = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+                state.hasLoadedFirestorePromissory = true;
+                refreshInboxData();
+            },
+            (error) => {
+                console.error('Failed to listen promissory requests for inbox:', error);
+            }
+        );
+    }
+
     function resolveTicketStatus(ticket) {
         if (isStorageFlagTrue(getTicketCancelledKey(ticket.id))) return 'cancelled';
         return normalizeStatus(ticket.status);
@@ -244,14 +364,15 @@
     }
 
     function loadTicketsIntoState() {
-        const tenantMap = getTenantMapById();
+        const tenantMap = getMergedTenantMap();
+        const sourceTickets = state.hasLoadedFirestoreTickets ? state.firestoreTickets : getAllTicketsFromStorage();
 
-        state.tickets = getAllTicketsFromStorage()
+        state.tickets = sourceTickets
             .map((ticket) => {
                 const id = String(ticket.id || '').trim();
                 if (!id) return null;
 
-                const tenantDoc = tenantMap.get(String(ticket.tenantID || '').trim()) || {};
+                const tenantDoc = getTenantDocForRecord(ticket, tenantMap);
                 const resolvedStatus = resolveTicketStatus({ ...ticket, id });
 
                 return {
@@ -268,14 +389,15 @@
     }
 
     function loadPromissoryIntoState() {
-        const tenantMap = getTenantMapById();
+        const tenantMap = getMergedTenantMap();
+        const sourcePromissory = state.hasLoadedFirestorePromissory ? state.firestorePromissory : getAllPromissoryFromStorage();
 
-        state.promissory = getAllPromissoryFromStorage()
+        state.promissory = sourcePromissory
             .map((request) => {
                 const id = String(request.id || '').trim();
                 if (!id) return null;
 
-                const tenantDoc = tenantMap.get(String(request.tenantID || '').trim()) || {};
+                const tenantDoc = getTenantDocForRecord(request, tenantMap);
                 const resolvedStatus = resolvePromissoryStatus({ ...request, id });
 
                 return {
@@ -479,6 +601,7 @@
 
         const filtered = filterBySearch(state.tickets, [
             'tenantName',
+            'tenantEmail',
             'roomNumber',
             'subject',
             'category',
@@ -533,6 +656,7 @@
 
         const filtered = filterBySearch(state.promissory, [
             'tenantName',
+            'tenantEmail',
             'roomNumber',
             'dueAmount',
             'status',
@@ -673,17 +797,29 @@
 
     function populateTicketModal(ticket) {
         const detailedDescription = ticket.detailedDescription || ticket.description || 'N/A';
+        const status = normalizeStatus(ticket.status);
+        const statusEl = document.getElementById('adminTicketModalStatus');
 
         document.getElementById('adminTicketModalTenantName').textContent = safeText(ticket.tenantName, 'Unknown Tenant');
         document.getElementById('adminTicketModalRoom').textContent = safeText(ticket.roomNumber, 'N/A');
         document.getElementById('adminTicketModalSubject').textContent = safeText(ticket.subject, 'Untitled');
         document.getElementById('adminTicketModalCategory').textContent = safeText(ticket.category, 'N/A');
         document.getElementById('adminTicketModalPriority').textContent = safeText(ticket.priority, 'Low');
-        document.getElementById('adminTicketModalStatus').textContent = formatStatusLabel(ticket.status);
+        if (statusEl) {
+            statusEl.textContent = formatStatusLabel(status);
+            statusEl.className = `request-status ${status}`;
+        }
         document.getElementById('adminTicketModalSubmittedDate').textContent = formatDateTime(ticket.createdAt || ticket.timestamp);
         document.getElementById('adminTicketModalContact').textContent = safeText(ticket.contactNumber || ticket.phoneNumber, 'N/A');
         document.getElementById('adminTicketModalEmail').textContent = safeText(ticket.emailAddress || ticket.email, 'N/A');
         document.getElementById('adminTicketModalDescription').textContent = safeText(detailedDescription, 'N/A');
+
+        const rejectBtn = document.getElementById('adminTicketModalRejectBtn');
+        const approveBtn = document.getElementById('adminTicketModalApproveBtn');
+        const isCancelled = status === 'cancelled';
+
+        if (approveBtn) approveBtn.disabled = status === 'approved' || isCancelled;
+        if (rejectBtn) rejectBtn.disabled = status === 'rejected' || isCancelled;
     }
 
     function openTicketDetails(ticketId) {
@@ -707,41 +843,78 @@
         closeOverlayModal('adminTicketDetailsModal');
     }
 
-    function deleteTicket(ticketId) {
-        const nextTickets = getAllTicketsFromStorage().filter((ticket) => String(ticket.id) !== String(ticketId));
-        setAllTicketsToStorage(nextTickets);
+    async function deleteTicket(ticketId) {
+        if (window.db) {
+            await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).delete();
+        } else {
+            const nextTickets = getAllTicketsFromStorage().filter((ticket) => String(ticket.id) !== String(ticketId));
+            setAllTicketsToStorage(nextTickets);
+            refreshInboxData();
+        }
 
         localStorage.removeItem(getTicketReadKey(ticketId));
         localStorage.removeItem(getTicketCancelledKey(ticketId));
-
-        refreshInboxData();
     }
 
-    function updatePromissoryStatus(requestId, nextStatus) {
-        const allRequests = getAllPromissoryFromStorage();
-        const targetIndex = allRequests.findIndex((request) => String(request.id) === String(requestId));
-        if (targetIndex === -1) return;
+    async function updateTicketStatus(ticketId, nextStatus) {
+        if (window.db) {
+            await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).update({
+                status: normalizeStatus(nextStatus),
+                reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            });
+        } else {
+            const allTickets = getAllTicketsFromStorage();
+            const targetIndex = allTickets.findIndex((ticket) => String(ticket.id) === String(ticketId));
+            if (targetIndex === -1) return;
 
-        allRequests[targetIndex] = {
-            ...allRequests[targetIndex],
-            status: normalizeStatus(nextStatus),
-            reviewedAt: new Date().toISOString(),
-        };
+            allTickets[targetIndex] = {
+                ...allTickets[targetIndex],
+                status: normalizeStatus(nextStatus),
+                reviewedAt: new Date().toISOString(),
+            };
 
-        setAllPromissoryToStorage(allRequests);
+            setAllTicketsToStorage(allTickets);
+            refreshInboxData();
+        }
+
+        localStorage.setItem(getTicketReadKey(ticketId), 'true');
+    }
+
+    async function updatePromissoryStatus(requestId, nextStatus) {
+        if (window.db) {
+            await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).update({
+                status: normalizeStatus(nextStatus),
+                reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            });
+        } else {
+            const allRequests = getAllPromissoryFromStorage();
+            const targetIndex = allRequests.findIndex((request) => String(request.id) === String(requestId));
+            if (targetIndex === -1) return;
+
+            allRequests[targetIndex] = {
+                ...allRequests[targetIndex],
+                status: normalizeStatus(nextStatus),
+                reviewedAt: new Date().toISOString(),
+            };
+
+            setAllPromissoryToStorage(allRequests);
+            refreshInboxData();
+        }
+
         localStorage.setItem(getPromissoryReadKey(requestId), 'true');
-
-        refreshInboxData();
     }
 
-    function deletePromissoryRequest(requestId) {
-        const nextRequests = getAllPromissoryFromStorage().filter((request) => String(request.id) !== String(requestId));
-        setAllPromissoryToStorage(nextRequests);
+    async function deletePromissoryRequest(requestId) {
+        if (window.db) {
+            await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).delete();
+        } else {
+            const nextRequests = getAllPromissoryFromStorage().filter((request) => String(request.id) !== String(requestId));
+            setAllPromissoryToStorage(nextRequests);
+            refreshInboxData();
+        }
 
         localStorage.removeItem(getPromissoryReadKey(requestId));
         localStorage.removeItem(getPromissoryCancelledKey(requestId));
-
-        refreshInboxData();
     }
 
     function getPromissoryById(requestId) {
@@ -884,8 +1057,8 @@
                 message: 'This will permanently remove the ticket. Continue?',
                 confirmText: 'Delete Ticket',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    deleteTicket(id);
+                onConfirm: async () => {
+                    await deleteTicket(id);
                     closeTicketDetails();
                 },
             });
@@ -907,8 +1080,8 @@
                 message: 'This will permanently remove this promissory request. Continue?',
                 confirmText: 'Delete Request',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    deletePromissoryRequest(id);
+                onConfirm: async () => {
+                    await deletePromissoryRequest(id);
                     closePromissoryDetails();
                 },
             });
@@ -928,8 +1101,38 @@
                 message: 'This will permanently remove the ticket. Continue?',
                 confirmText: 'Delete Ticket',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    deleteTicket(id);
+                onConfirm: async () => {
+                    await deleteTicket(id);
+                    closeTicketDetails();
+                },
+            });
+        });
+        document.getElementById('adminTicketModalRejectBtn')?.addEventListener('click', () => {
+            const id = state.activeTicketId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Reject Ticket',
+                message: 'Are you sure you want to reject this support ticket?',
+                confirmText: 'Reject',
+                confirmKind: 'danger',
+                onConfirm: async () => {
+                    await updateTicketStatus(id, 'rejected');
+                    closeTicketDetails();
+                },
+            });
+        });
+        document.getElementById('adminTicketModalApproveBtn')?.addEventListener('click', () => {
+            const id = state.activeTicketId;
+            if (!id) return;
+
+            openActionConfirmModal({
+                title: 'Approve Ticket',
+                message: 'Are you sure you want to approve this support ticket?',
+                confirmText: 'Approve',
+                confirmKind: 'success',
+                onConfirm: async () => {
+                    await updateTicketStatus(id, 'approved');
                     closeTicketDetails();
                 },
             });
@@ -945,8 +1148,8 @@
                 message: 'Are you sure you want to reject this promissory request?',
                 confirmText: 'Reject',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    updatePromissoryStatus(id, 'rejected');
+                onConfirm: async () => {
+                    await updatePromissoryStatus(id, 'rejected');
                     closePromissoryDetails();
                 },
             });
@@ -961,8 +1164,8 @@
                 message: 'Are you sure you want to approve this promissory request?',
                 confirmText: 'Approve',
                 confirmKind: 'success',
-                onConfirm: () => {
-                    updatePromissoryStatus(id, 'approved');
+                onConfirm: async () => {
+                    await updatePromissoryStatus(id, 'approved');
                     closePromissoryDetails();
                 },
             });
@@ -977,8 +1180,8 @@
                 message: 'This will permanently remove this request. Continue?',
                 confirmText: 'Delete Request',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    deletePromissoryRequest(id);
+                onConfirm: async () => {
+                    await deletePromissoryRequest(id);
                     closePromissoryDetails();
                 },
             });
@@ -1063,15 +1266,18 @@
         }, INBOX_REFRESH_INTERVAL_MS);
 
         window.addEventListener('beforeunload', () => {
-            if (!state.refreshIntervalId) return;
-            window.clearInterval(state.refreshIntervalId);
-            state.refreshIntervalId = null;
+            if (state.refreshIntervalId) {
+                window.clearInterval(state.refreshIntervalId);
+                state.refreshIntervalId = null;
+            }
+            stopFirestoreInboxListeners();
         });
     }
 
     function init() {
         initTabFromHash();
         bindEvents();
+        startFirestoreInboxListeners();
         initPeriodicRefresh();
 
         renderAnnouncementsTab();

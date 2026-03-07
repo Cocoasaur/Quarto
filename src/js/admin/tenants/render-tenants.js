@@ -28,6 +28,67 @@ function normalizePaymentStatus(value) {
     return 'Pending';
 }
 
+function parseDateOnly(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return null;
+
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return null;
+    return date;
+}
+
+function formatDateShort(value) {
+    const date = value instanceof Date ? value : parseDateOnly(value);
+    if (!date) return '—';
+
+    try {
+        return date.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+        });
+    } catch {
+        return '—';
+    }
+}
+
+function getMonthlyDueDateFromCheckin(checkinValue, now = new Date()) {
+    const checkinDate = parseDateOnly(checkinValue);
+    if (!checkinDate) return null;
+
+    const dueDay = checkinDate.getDate();
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    const lastDayCurrentMonth = new Date(year, month + 1, 0).getDate();
+    const currentDay = Math.min(dueDay, lastDayCurrentMonth);
+
+    const currentDue = new Date(year, month, currentDay);
+    currentDue.setHours(0, 0, 0, 0);
+    if (currentDue > today) return currentDue;
+
+    const nextMonthBase = new Date(year, month + 1, 1);
+    const nextYear = nextMonthBase.getFullYear();
+    const nextMonth = nextMonthBase.getMonth();
+    const lastDayNextMonth = new Date(nextYear, nextMonth + 1, 0).getDate();
+    const nextDay = Math.min(dueDay, lastDayNextMonth);
+
+    const nextDue = new Date(nextYear, nextMonth, nextDay);
+    nextDue.setHours(0, 0, 0, 0);
+    return nextDue;
+}
+
+function getDueDateDisplay(tenant, paymentDueDate) {
+    const checkinValue = String(tenant?.checkin || tenant?.checkIn || '').trim();
+    const monthlyDueDate = getMonthlyDueDateFromCheckin(checkinValue);
+    if (monthlyDueDate) return formatDateShort(monthlyDueDate);
+
+    if (paymentDueDate) return formatDateShort(paymentDueDate);
+    return '—';
+}
+
 if (typeof window.showNotification !== 'function') {
     window.showNotification = function (message, type = 'success') {
         const notification = document.createElement('div');
@@ -120,7 +181,7 @@ window.renderTenantsTable = function () {
                 && ['pending', 'overdue'].includes(normalizePaymentStatus(payment.status).toLowerCase());
         });
 
-        const dueDateDisplay = currentPayment?.dueDate || '—';
+        const dueDateDisplay = getDueDateDisplay(tenant, currentPayment?.dueDate);
 
         row.innerHTML = `
             <td>${[tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || 'N/A'}</td>

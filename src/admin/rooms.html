@@ -42,7 +42,7 @@
                 <span class="stat-badge" id="statBadgeOccupied">Calculating...</span>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #059669 0%, #047857 100%); color: white;">
-                <div class="stat-title">Available</div>
+                <div class="stat-title">Vacant</div>
                 <div class="stat-value" id="statAvailable">0</div>
                 <span class="stat-badge" id="statBadgeAvailable">Calculating...</span>
             </div>
@@ -57,7 +57,7 @@
             <input type="text" id="searchRooms" placeholder="Search rooms by number, status...">
             <select id="filterStatus" aria-label="filter">
                 <option value="all">All Rooms</option>
-                <option value="Available">Available</option>
+                <option value="Vacant">Vacant</option>
                 <option value="Occupied">Occupied</option>
                 <option value="Maintenance">Maintenance</option>
             </select>
@@ -69,6 +69,11 @@
         </div>
 
     </main>
+
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
 
     <script src="../js/components/modal.js"></script>
     <script src="../js/admin/rooms/add-room.js"></script>

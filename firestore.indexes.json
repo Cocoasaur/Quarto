@@ -15,7 +15,7 @@
       ]
     },
     {
-      "collectionGroup": "tickets",
+      "collectionGroup": "supportTickets",
       "queryScope": "COLLECTION",
       "fields": [
         {

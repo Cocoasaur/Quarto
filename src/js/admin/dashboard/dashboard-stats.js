@@ -125,7 +125,17 @@ function updateStatCard(elementId, value, badgeInfo) {
     if (valueEl) valueEl.textContent = value;
     if (!badgeEl || !badgeInfo) return;
 
-    badgeEl.textContent = badgeInfo.text;
+    const badgeText = String(badgeInfo.text || '').trim();
+    if (!badgeText) {
+        badgeEl.textContent = '';
+        badgeEl.className = 'stat-badge';
+        badgeEl.style.display = 'none';
+        return;
+    }
+
+    badgeEl.style.display = '';
+
+    badgeEl.textContent = badgeText;
     badgeEl.className = 'stat-badge'; // Reset classes
 
     switch (badgeInfo.direction) {
@@ -147,14 +157,14 @@ function calculatePercentageChange(previous, current, isRatio = false) {
     }
 
     if (previous === current) {
-        return { text: 'No change', direction: 'neutral' };
+        return { text: '', direction: 'neutral' };
     }
 
     if (previous === 0) {
         if (current > 0) {
             return { text: 'Increased', direction: 'increase' };
         }
-        return { text: 'No change', direction: 'neutral' };
+        return { text: '', direction: 'neutral' };
     }
 
     const percentage = ((current - previous) / previous) * 100;

@@ -113,6 +113,137 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     }
 
+    function setLocalArrayStorage(key, rows) {
+        try {
+            localStorage.setItem(key, JSON.stringify(Array.isArray(rows) ? rows : []));
+        } catch (error) {
+            console.warn(`Could not write ${key} cache:`, error);
+        }
+    }
+
+    function normalizeFirestoreValue(value) {
+        if (value && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+        }
+
+        if (Array.isArray(value)) {
+            return value.map((entry) => normalizeFirestoreValue(entry));
+        }
+
+        if (value && typeof value === 'object') {
+            const next = {};
+            Object.keys(value).forEach((key) => {
+                next[key] = normalizeFirestoreValue(value[key]);
+            });
+            return next;
+        }
+
+        return value;
+    }
+
+    function serializeSnapshotRows(snapshot) {
+        return snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...normalizeFirestoreValue(doc.data() || {})
+        }));
+    }
+
+    function bindAdminInboxCollectionSync() {
+        if (!window.db) return;
+
+        const unsubscribers = [];
+
+        unsubscribers.push(
+            window.db.collection('supportTickets').onSnapshot(
+                (snapshot) => {
+                    setLocalArrayStorage('quarto_tickets', serializeSnapshotRows(snapshot));
+                },
+                (error) => {
+                    console.warn('Could not sync supportTickets into local cache:', error);
+                }
+            )
+        );
+
+        unsubscribers.push(
+            window.db.collection('promissory_request').onSnapshot(
+                (snapshot) => {
+                    setLocalArrayStorage('quarto_promissory_requests', serializeSnapshotRows(snapshot));
+                },
+                (error) => {
+                    console.warn('Could not sync promissory_request into local cache:', error);
+                }
+            )
+        );
+
+        window.addEventListener('beforeunload', () => {
+            unsubscribers.forEach((unsubscribe) => {
+                if (typeof unsubscribe === 'function') unsubscribe();
+            });
+        });
+    }
+
+    function bindTenantRequestCollectionSync() {
+        if (!window.db || !window.auth) return;
+
+        let unsubscribeTickets = null;
+        let unsubscribePromissory = null;
+
+        const detach = () => {
+            if (typeof unsubscribeTickets === 'function') {
+                unsubscribeTickets();
+                unsubscribeTickets = null;
+            }
+
+            if (typeof unsubscribePromissory === 'function') {
+                unsubscribePromissory();
+                unsubscribePromissory = null;
+            }
+        };
+
+        const attachForUser = (user) => {
+            detach();
+
+            if (!user?.uid) {
+                setLocalArrayStorage('quarto_tickets', []);
+                setLocalArrayStorage('quarto_promissory_requests', []);
+                return;
+            }
+
+            unsubscribeTickets = window.db
+                .collection('supportTickets')
+                .where('tenantID', '==', user.uid)
+                .onSnapshot(
+                    (snapshot) => {
+                        setLocalArrayStorage('quarto_tickets', serializeSnapshotRows(snapshot));
+                    },
+                    (error) => {
+                        console.warn('Could not sync tenant supportTickets into local cache:', error);
+                    }
+                );
+
+            unsubscribePromissory = window.db
+                .collection('promissory_request')
+                .where('tenantID', '==', user.uid)
+                .onSnapshot(
+                    (snapshot) => {
+                        setLocalArrayStorage('quarto_promissory_requests', serializeSnapshotRows(snapshot));
+                    },
+                    (error) => {
+                        console.warn('Could not sync tenant promissory_request into local cache:', error);
+                    }
+                );
+        };
+
+        window.auth.onAuthStateChanged((user) => {
+            attachForUser(user);
+        });
+
+        attachForUser(window.auth.currentUser || null);
+
+        window.addEventListener('beforeunload', detach);
+    }
+
     try {
         // Fetch Components concurrently
         const [sidebarHtml, topbarHtml] = await Promise.all([
@@ -201,24 +332,80 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Synchronize pending approvals for Admin
         if (isAdmin && window.db) {
             try {
-                const pendingSnap = await window.db.collection('tenants').where('approvalState', '==', 'pending').get();
-                const pendingList = pendingSnap.docs.map(doc => {
-                    const data = doc.data();
-                    return {
-                        uid: doc.id,
-                        firstName: data.firstName || '',
-                        lastName: data.lastName || '',
-                        email: data.email || '',
-                        phone: data.phone || '',
-                        registrationDate: data.createdAt ? (typeof data.createdAt.toDate === 'function' ? data.createdAt.toDate().toISOString() : data.createdAt) : new Date().toISOString()
-                    };
+                const pendingCollections = ['pendingApprovals', 'pendingApplication'];
+                const pendingSnaps = [];
+                for (const collectionName of pendingCollections) {
+                    try {
+                        const snap = await window.db.collection(collectionName).get();
+                        pendingSnaps.push(snap);
+                    } catch (error) {
+                        console.warn(`Could not read ${collectionName}:`, error);
+                    }
+                }
+
+                const toIsoDate = (value) => {
+                    if (value && typeof value.toDate === 'function') {
+                        return value.toDate().toISOString();
+                    }
+                    const dateObj = new Date(value || 0);
+                    if (Number.isNaN(dateObj.getTime())) return new Date().toISOString();
+                    return dateObj.toISOString();
+                };
+
+                const pendingMap = new Map();
+
+                pendingSnaps.forEach((snap) => {
+                    snap.docs.forEach((doc) => {
+                        const data = doc.data() || {};
+                        const uid = String(data.uid || doc.id || '').trim();
+                        const email = String(data.email || '').trim();
+                        const firstName = String(data.firstName || '').trim();
+                        const lastName = String(data.lastName || '').trim();
+                        const phone = String(data.phone || '').trim();
+                        const registrationDate = toIsoDate(data.createdAt || data.updatedAt);
+
+                        const mapKey = `${uid.toLowerCase()}::${email.toLowerCase()}`;
+                        const nextItem = {
+                            uid,
+                            firstName,
+                            lastName,
+                            email,
+                            phone,
+                            registrationDate
+                        };
+
+                        const currentItem = pendingMap.get(mapKey);
+                        if (!currentItem) {
+                            pendingMap.set(mapKey, nextItem);
+                            return;
+                        }
+
+                        const currentMillis = new Date(currentItem.registrationDate || 0).getTime();
+                        const nextMillis = new Date(nextItem.registrationDate || 0).getTime();
+
+                        if (nextMillis > currentMillis) {
+                            pendingMap.set(mapKey, { ...currentItem, ...nextItem });
+                            return;
+                        }
+
+                        pendingMap.set(mapKey, { ...nextItem, ...currentItem });
+                    });
                 });
 
+                const pendingList = Array.from(pendingMap.values());
                 pendingList.sort((a, b) => new Date(b.registrationDate).getTime() - new Date(a.registrationDate).getTime());
                 localStorage.setItem('quarto_pending_approvals', JSON.stringify(pendingList));
             } catch (err) {
                 console.warn('Could not sync pending approvals from Firestore:', err);
             }
+        }
+
+        if (isAdmin) {
+            bindAdminInboxCollectionSync();
+        }
+
+        if (isTenant) {
+            bindTenantRequestCollectionSync();
         }
 
         // Dispatch Event

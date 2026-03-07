@@ -12,6 +12,15 @@ document.addEventListener('DOMContentLoaded', () => {
        SHARED HELPERS
        =========================== */
     const state = window.QuartoState || null;
+    const SIGNUP_DRAFT_KEY = 'quarto_signup_draft';
+
+    function saveSignupDraft(payload) {
+        try {
+            localStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify(payload || {}));
+        } catch (error) {
+            console.warn('Unable to save signup draft:', error);
+        }
+    }
 
     function showError(field, errorEl, message) {
         if (!field) return;
@@ -46,12 +55,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function getTenantDestinationPath(user, tenantProfile) {
+        const approvalFromDoc = String(tenantProfile?.approvalState || '').trim().toLowerCase();
+        if (approvalFromDoc === 'approved') return '../tenant/tenant-dashboard.html';
+        if (approvalFromDoc === 'rejected') return 'rejected';
+        if (approvalFromDoc === 'pending') return './waiting-approval.html';
+
         if (!state) return './waiting-approval.html';
 
         const approval = state.getApprovalState(user?.uid, user?.email);
         if (approval === 'rejected') return 'rejected';
         if (approval === 'approved') return '../tenant/tenant-dashboard.html';
         return './waiting-approval.html';
+    }
+
+    async function getPendingSnapshotByUid(uid) {
+        let primarySnap = null;
+        let aliasSnap = null;
+
+        try {
+            primarySnap = await db.collection('pendingApplication').doc(uid).get();
+        } catch (error) {
+            console.warn('Could not read pendingApplication doc:', error);
+        }
+
+        if (primarySnap?.exists) return primarySnap;
+
+        try {
+            aliasSnap = await db.collection('pendingApprovals').doc(uid).get();
+        } catch (error) {
+            console.warn('Could not read pendingApprovals doc:', error);
+        }
+
+        if (aliasSnap?.exists) return aliasSnap;
+        return primarySnap || aliasSnap || { exists: false, data: () => ({}) };
     }
 
     /* ===========================
@@ -201,6 +237,29 @@ document.addEventListener('DOMContentLoaded', () => {
                         window.location.href = destination;
                     }
                 } else {
+                    if (selectedRole === 'tenant') {
+                        const pendingDoc = await getPendingSnapshotByUid(user.uid);
+                        if (pendingDoc.exists) {
+                            const pendingData = pendingDoc.data() || {};
+                            const firstName = String(pendingData.firstName || '').trim();
+                            const lastName = String(pendingData.lastName || '').trim();
+
+                            if (state) {
+                                state.setApprovalState(user.uid, 'pending', user.email);
+                                state.setActiveSession({
+                                    uid: user.uid,
+                                    email: user.email,
+                                    role: 'tenant',
+                                    firstName,
+                                    lastName
+                                });
+                            }
+
+                            window.location.href = './waiting-approval.html';
+                            return;
+                        }
+                    }
+
                     // User not found in the selected collection
                     // Check if they might belong to the other collection to give a better error message
                     const otherCollection = (selectedRole === 'admin') ? 'tenants' : 'admins';
@@ -209,6 +268,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (otherDoc.exists) {
                         throw new Error(`You are registered as a ${otherCollection.slice(0, -1)}. Please switch roles.`);
                     } else {
+                        if (selectedRole === 'tenant') {
+                            if (state) {
+                                state.setApprovalState(user.uid, 'pending', user.email);
+                                state.setActiveSession({
+                                    uid: user.uid,
+                                    email: user.email,
+                                    role: 'tenant',
+                                    firstName: '',
+                                    lastName: ''
+                                });
+                            }
+                            window.location.href = './waiting-approval.html';
+                            return;
+                        }
+
                         throw new Error('User profile not found.');
                     }
                 }
@@ -451,18 +525,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Send Verification Email
                     await user.sendEmailVerification();
 
-                    // Store User Profile in Firestore
-                    // Store User Profile in Firestore
-                    // Organizing users into separate collections: 'tenants' and 'admins'
-                    // Since public sign-up is for tenants only, we store in 'tenants' collection.
-                    await db.collection('tenants').doc(user.uid).set({
-                        firstName: firstName,
-                        lastName: lastName,
-                        email: email,
-                        phone: phone,
-                        role: 'tenant', // Keep role field for consistency if needed, but collection implies role
-                        approvalState: 'pending',
-                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    // Tenant onboarding is now backend-driven:
+                    // verify-code.js submits to pendingApplication/pendingApprovals via Cloud Function after email verification.
+                    saveSignupDraft({
+                        uid: user.uid,
+                        email,
+                        firstName,
+                        lastName,
+                        phone,
+                        createdAt: nowIso,
+                        termsCondition: true
                     });
 
                     if (state) {

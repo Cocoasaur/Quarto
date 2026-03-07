@@ -4,8 +4,8 @@
  */
 
 window.editRoom = function (roomId) {
-    const rooms = window.rooms || JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-    const room = rooms.find(r => r.id == roomId);
+    const rooms = Array.isArray(window.rooms) ? window.rooms : [];
+    const room = rooms.find(r => String(r.id) === String(roomId));
 
     if (!room) {
         console.error("Room not found for editing:", roomId);
@@ -28,13 +28,13 @@ window.editRoom = function (roomId) {
                 <div class="modal-form-row">
                     <div class="modal-form-group">
                         <label>Room Number</label>
-                        <input type="text" name="roomNumber" value="${room.number}" required>
+                        <input type="number" name="roomNumber" value="${room.roomNumber || room.number || ''}" min="1" step="1" required>
                     </div>
                     <div class="modal-form-group">
                         <label>Room Type</label>
                         <select name="roomType" required>
-                            <option value="Single" ${room.type === 'Single' ? 'selected' : ''}>Single</option>
-                            <option value="Bedspacer" ${room.type === 'Bedspacer' ? 'selected' : ''}>Bedspacer</option>
+                            <option value="single" ${String(room.roomType || room.type || '').toLowerCase() === 'single' ? 'selected' : ''}>Single</option>
+                            <option value="bedspacer" ${String(room.roomType || room.type || '').toLowerCase() === 'bedspacer' ? 'selected' : ''}>Bedspacer</option>
                         </select>
                     </div>
                 </div>
@@ -66,13 +66,13 @@ window.editRoom = function (roomId) {
                     </div>
                 </div>
 
-                <!-- Availability -->
+                <!-- Status -->
                 <div class="modal-form-group">
                     <label>Status</label>
-                    <select name="status" required>
-                        <option value="Available" ${room.status === 'Available' ? 'selected' : ''}>Available</option>
-                        <option value="Occupied" ${room.status === 'Occupied' ? 'selected' : ''}>Occupied</option>
-                        <option value="Maintenance" ${room.status === 'Maintenance' ? 'selected' : ''}>Maintenance</option>
+                    <select name="availability" required>
+                        <option value="Vacant" ${String(room.availability || room.status || '').toLowerCase() === 'vacant' ? 'selected' : ''}>Vacant</option>
+                        <option value="Occupied" ${String(room.availability || room.status || '').toLowerCase() === 'occupied' ? 'selected' : ''}>Occupied</option>
+                        <option value="Maintenance" ${String(room.availability || room.status || '').toLowerCase() === 'maintenance' ? 'selected' : ''}>Maintenance</option>
                     </select>
                 </div>
             </div>
@@ -149,14 +149,23 @@ window.editRoom = function (roomId) {
     }
 
     // 6. Form Submission
-    overlay.querySelector('#editRoomForm').addEventListener('submit', (e) => {
+    overlay.querySelector('#editRoomForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const formData = new FormData(e.target);
-        const roomNumber = formData.get('roomNumber').trim();
+        const roomNumber = window.RoomsData?.normalizeRoomNumber
+            ? window.RoomsData.normalizeRoomNumber(formData.get('roomNumber'))
+            : Number(formData.get('roomNumber'));
+
+        if (!Number.isFinite(roomNumber) || roomNumber <= 0) {
+            if (window.showNotification) window.showNotification('Room number must be a valid number.', 'error');
+            return;
+        }
 
         // VALIDATION: Check if room number is changed to one that already exists
-        const existingRooms = window.rooms || JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-        const isDuplicate = existingRooms.some(r => r.id != roomId && r.number.toLowerCase() === roomNumber.toLowerCase());
+        const existingRooms = Array.isArray(window.rooms) ? window.rooms : [];
+        const isDuplicate = existingRooms.some(r =>
+            String(r.id) !== String(roomId) && Number(r.roomNumber) === Number(roomNumber)
+        );
 
         if (isDuplicate) {
             const roomInput = overlay.querySelector('input[name="roomNumber"]');
@@ -182,25 +191,44 @@ window.editRoom = function (roomId) {
         });
 
         const updatedRoom = {
-            ...room, // Preserve other properties like ID
-            number: roomNumber,
-            type: formData.get('roomType'),
-            floor: formData.get('floor'),
-            status: formData.get('status'),
-            amenities: selectedAmenities,
-            capacity: room.capacity || 1 // Preserve capacity or default
+            ...room,
+            roomNumber,
+            roomType: String(formData.get('roomType') || 'single').trim().toLowerCase(),
+            floor: String(formData.get('floor') || '').trim(),
+            availability: window.RoomsData?.normalizeAvailability
+                ? window.RoomsData.normalizeAvailability(formData.get('availability'))
+                : String(formData.get('availability') || 'Vacant').trim(),
+            amenities: selectedAmenities
         };
 
-        // Find index and update
-        const idx = window.rooms.findIndex(r => r.id == roomId);
-        if (idx !== -1) {
-            window.rooms[idx] = updatedRoom;
-            localStorage.setItem('quarto_rooms', JSON.stringify(window.rooms));
-            if (window.renderRoomCards) window.renderRoomCards();
-            if (window.updateRealStats) window.updateRealStats(window.rooms);
-        }
+        try {
+            if (window.db) {
+                await window.db.collection('rooms').doc(String(roomId)).set({
+                    ...window.RoomsData.roomToFirestorePayload(updatedRoom),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                }, { merge: true });
 
-        modal.close();
-        if (window.showNotification) window.showNotification("Room updated successfully!", "success");
+                if (typeof window.refreshRoomsData === 'function') {
+                    await window.refreshRoomsData();
+                } else if (typeof window.upsertRoomInMemory === 'function') {
+                    window.upsertRoomInMemory(updatedRoom, roomId);
+                }
+            } else if (typeof window.upsertRoomInMemory === 'function') {
+                window.upsertRoomInMemory(updatedRoom, roomId);
+            } else {
+                const cached = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
+                const idx = cached.findIndex((r) => String(r.id) === String(roomId));
+                if (idx >= 0) {
+                    cached[idx] = { ...cached[idx], ...updatedRoom, id: roomId };
+                    localStorage.setItem('quarto_rooms', JSON.stringify(cached));
+                }
+            }
+
+            modal.close();
+            if (window.showNotification) window.showNotification("Room updated successfully!", "success");
+        } catch (error) {
+            console.error('Failed to update room:', error);
+            if (window.showNotification) window.showNotification("Failed to update room. Check Firestore rules.", "error");
+        }
     });
 };

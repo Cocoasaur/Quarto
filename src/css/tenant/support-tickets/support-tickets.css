@@ -349,11 +349,13 @@
 }
 
 .ticket-status.resolved,
+.ticket-status.approved,
 .ticket-status.closed {
     background: #dcfce7;
     color: #15803d;
 }
 
+.ticket-status.rejected,
 .ticket-status.cancelled {
     background: #fee2e2;
     color: #991b1b;
@@ -424,6 +426,7 @@
     background: rgba(15, 23, 42, 0.55);
     z-index: 9999;
     padding: 20px;
+    overflow-y: auto;
 }
 
 .request-details-modal.active {
@@ -437,6 +440,9 @@
     border-radius: 16px;
     overflow: hidden;
     box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+    max-height: calc(100vh - 40px);
+    display: flex;
+    flex-direction: column;
 }
 
 .request-modal-header {
@@ -445,6 +451,7 @@
     align-items: center;
     padding: 18px 22px;
     border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
 }
 
 .request-modal-header h3 {
@@ -464,6 +471,8 @@
 
 .request-modal-body {
     padding: 22px;
+    overflow-y: auto;
+    min-height: 0;
 }
 
 .request-detail-row {
@@ -527,6 +536,7 @@
     gap: 10px;
     padding: 16px 22px;
     border-top: 1px solid #e2e8f0;
+    flex-shrink: 0;
 }
 
 .submit-success-content {
@@ -653,6 +663,14 @@ body.modal-open {
 
     .tab-content {
         padding: 15px;
+    }
+
+    .request-details-modal {
+        padding: 12px;
+    }
+
+    .request-details-modal-content {
+        max-height: calc(100vh - 24px);
     }
 
     .form-row {

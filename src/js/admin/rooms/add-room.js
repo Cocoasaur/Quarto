@@ -19,13 +19,13 @@ window.showAddRoomModal = function () {
                 <div class="modal-form-row">
                     <div class="modal-form-group">
                         <label>Room Number</label>
-                        <input type="text" name="roomNumber" placeholder="Room No. (e.g., 101 or 01)" required>
+                        <input type="number" name="roomNumber" placeholder="Room No. (e.g., 101)" min="1" step="1" required>
                     </div>
                     <div class="modal-form-group">
                         <label>Room Type</label>
                         <select name="roomType" required>
-                            <option value="Single">Single</option>
-                            <option value="Bedspacer">Bedspacer</option>
+                            <option value="single">Single</option>
+                            <option value="bedspacer">Bedspacer</option>
                         </select>
                     </div>
                 </div>
@@ -57,12 +57,13 @@ window.showAddRoomModal = function () {
                     </div>
                 </div>
 
-                <!-- Availability -->
+                <!-- Status -->
                 <div class="modal-form-group">
-                    <label>Availability</label>
+                    <label>Status</label>
                     <select name="availability" required>
                         <option value="Vacant">Vacant</option>
                         <option value="Occupied">Occupied</option>
+                        <option value="Maintenance">Maintenance</option>
                     </select>
                 </div>
             </div>
@@ -138,7 +139,7 @@ window.showAddRoomModal = function () {
 
 
     // 6. Form Submission
-    overlay.querySelector('#addRoomForm').addEventListener('submit', (e) => {
+    overlay.querySelector('#addRoomForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const formData = new FormData(e.target);
 
@@ -148,11 +149,18 @@ window.showAddRoomModal = function () {
             selectedAmenities.push(cb.value);
         });
 
-        const roomNumber = formData.get('roomNumber').trim();
+        const roomNumber = window.RoomsData?.normalizeRoomNumber
+            ? window.RoomsData.normalizeRoomNumber(formData.get('roomNumber'))
+            : Number(formData.get('roomNumber'));
+
+        if (!Number.isFinite(roomNumber) || roomNumber <= 0) {
+            if (window.showNotification) window.showNotification('Room number must be a valid number.', 'error');
+            return;
+        }
 
         // VALIDATION: Check if room already exists
-        const existingRooms = window.rooms || JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-        const isDuplicate = existingRooms.some(r => r.number.toLowerCase() === roomNumber.toLowerCase());
+        const existingRooms = Array.isArray(window.rooms) ? window.rooms : [];
+        const isDuplicate = existingRooms.some(r => Number(r.roomNumber) === Number(roomNumber));
 
         if (isDuplicate) {
             const roomInput = overlay.querySelector('input[name="roomNumber"]');
@@ -179,26 +187,45 @@ window.showAddRoomModal = function () {
             return; // Stop submission
         }
 
-        const newRoom = {
-            id: Date.now(),
-            number: roomNumber,
-            type: formData.get('roomType'),
-            floor: formData.get('floor'),
-            status: formData.get('availability') === 'Vacant' ? 'Available' : 'Occupied',
+        const roomPayload = {
+            roomNumber,
+            roomType: String(formData.get('roomType') || 'single').trim().toLowerCase(),
+            floor: String(formData.get('floor') || '').trim(),
             amenities: selectedAmenities,
-            capacity: 1 // Default or derived from type
+            availability: window.RoomsData?.normalizeAvailability
+                ? window.RoomsData.normalizeAvailability(formData.get('availability'))
+                : String(formData.get('availability') || 'Vacant').trim()
         };
 
-        // Add to room data logic (assuming window.rooms exists from rooms.js)
-        if (window.rooms) {
-            window.rooms.push(newRoom);
-            localStorage.setItem('quarto_rooms', JSON.stringify(window.rooms));
-            if (window.renderRoomsTable) window.renderRoomsTable();
-            if (window.updateRoomStats) window.updateRoomStats();
-        }
+        try {
+            if (window.db) {
+                const now = firebase.firestore.FieldValue.serverTimestamp();
+                const ref = window.db.collection('rooms').doc();
+                await ref.set({
+                    ...roomPayload,
+                    createdAt: now,
+                    updatedAt: now
+                });
 
-        modal.close();
-        if (window.showNotification) window.showNotification("Room added successfully!", "success");
+                if (typeof window.refreshRoomsData === 'function') {
+                    await window.refreshRoomsData();
+                } else if (typeof window.upsertRoomInMemory === 'function') {
+                    window.upsertRoomInMemory(roomPayload, ref.id);
+                }
+            } else if (typeof window.upsertRoomInMemory === 'function') {
+                window.upsertRoomInMemory(roomPayload, Date.now());
+            } else {
+                const rooms = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
+                rooms.push({ ...roomPayload, id: Date.now() });
+                localStorage.setItem('quarto_rooms', JSON.stringify(rooms));
+            }
+
+            modal.close();
+            if (window.showNotification) window.showNotification("Room added successfully!", "success");
+        } catch (error) {
+            console.error('Failed to add room:', error);
+            if (window.showNotification) window.showNotification('Failed to add room. Check Firestore rules.', 'error');
+        }
     });
 };
 
@@ -357,3 +384,5 @@ function showSaveConfirmation(onDontSave, onSave) {
         onSave();
     });
 }
+
+window.showAmenitiesManagerModal = showAmenitiesManagerModal;
