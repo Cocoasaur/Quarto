@@ -54,6 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
         return { firstName, lastName };
     }
 
+    function createInvalidCredentialError() {
+        const error = new Error('Invalid email or password.');
+        error.code = 'auth/invalid-credential';
+        return error;
+    }
+
     function getTenantDestinationPath(user, tenantProfile) {
         const approvalFromDoc = String(tenantProfile?.approvalState || '').trim().toLowerCase();
         if (approvalFromDoc === 'approved') return '../tenant/tenant-dashboard.html';
@@ -68,26 +74,40 @@ document.addEventListener('DOMContentLoaded', () => {
         return './waiting-approval.html';
     }
 
-    async function getPendingSnapshotByUid(uid) {
-        let primarySnap = null;
-        let aliasSnap = null;
+    async function getPendingSnapshotForUser(user) {
+        const uid = String(user?.uid || '').trim();
+        const email = String(user?.email || '').trim().toLowerCase();
+        const collections = ['pendingApplication', 'pendingApprovals', 'pendingApproval'];
 
-        try {
-            primarySnap = await db.collection('pendingApplication').doc(uid).get();
-        } catch (error) {
-            console.warn('Could not read pendingApplication doc:', error);
+        for (const collectionName of collections) {
+            try {
+                const byUid = await db.collection(collectionName).doc(uid).get();
+                if (byUid?.exists) return byUid;
+            } catch (error) {
+                console.warn(`Could not read ${collectionName} doc by uid:`, error);
+            }
         }
 
-        if (primarySnap?.exists) return primarySnap;
+        if (uid && email) {
+            for (const collectionName of collections) {
+                try {
+                    const byEmailAndUid = await db
+                        .collection(collectionName)
+                        .where('email', '==', email)
+                        .where('uid', '==', uid)
+                        .limit(1)
+                        .get();
 
-        try {
-            aliasSnap = await db.collection('pendingApprovals').doc(uid).get();
-        } catch (error) {
-            console.warn('Could not read pendingApprovals doc:', error);
+                    if (!byEmailAndUid.empty) {
+                        return byEmailAndUid.docs[0];
+                    }
+                } catch (error) {
+                    console.warn(`Could not query ${collectionName} by email+uid:`, error);
+                }
+            }
         }
 
-        if (aliasSnap?.exists) return aliasSnap;
-        return primarySnap || aliasSnap || { exists: false, data: () => ({}) };
+        return { exists: false, data: () => ({}) };
     }
 
     /* ===========================
@@ -220,7 +240,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (destination === 'rejected') {
                             if (state) state.clearActiveSession();
                             await auth.signOut();
-                            throw new Error('Your registration request was rejected by the administrator.');
+                            throw createInvalidCredentialError();
                         }
 
                         if (state) {
@@ -238,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } else {
                     if (selectedRole === 'tenant') {
-                        const pendingDoc = await getPendingSnapshotByUid(user.uid);
+                        const pendingDoc = await getPendingSnapshotForUser(user);
                         if (pendingDoc.exists) {
                             const pendingData = pendingDoc.data() || {};
                             const firstName = String(pendingData.firstName || '').trim();
@@ -270,17 +290,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     } else {
                         if (selectedRole === 'tenant') {
                             if (state) {
-                                state.setApprovalState(user.uid, 'pending', user.email);
-                                state.setActiveSession({
-                                    uid: user.uid,
-                                    email: user.email,
-                                    role: 'tenant',
-                                    firstName: '',
-                                    lastName: ''
-                                });
+                                state.removePendingApproval?.({ uid: user.uid, email: user.email });
+                                state.clearActiveSession?.();
                             }
-                            window.location.href = './waiting-approval.html';
-                            return;
+                            await auth.signOut();
+                            throw createInvalidCredentialError();
                         }
 
                         throw new Error('User profile not found.');
@@ -563,7 +577,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 } catch (error) {
                     console.error("Signup Error:", error);
-                    showError(emailInput, emailError, error.message);
+                    let signupMessage = 'Unable to create account. Please try again.';
+
+                    if (error.code === 'auth/email-already-in-use') {
+                        signupMessage = 'Unable to create account. Please use a different email.';
+                    } else if (error.code === 'auth/invalid-email') {
+                        signupMessage = 'Please enter a valid email address.';
+                    } else if (error.code === 'auth/weak-password') {
+                        signupMessage = 'Password must be at least 6 characters.';
+                    } else if (error.code === 'auth/network-request-failed') {
+                        signupMessage = 'Network error. Please check your connection and try again.';
+                    }
+
+                    showError(emailInput, emailError, signupMessage);
                 } finally {
                     submitBtn.disabled = false;
                     submitBtn.textContent = originalText;

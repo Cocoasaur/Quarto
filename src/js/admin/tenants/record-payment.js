@@ -4,6 +4,25 @@
  * Called from the View Tenant modal's "Record Payment" button.
  */
 
+const TENANT_RECORD_PAYMENT_COLLECTION = 'payments';
+const TENANT_RECORD_LEGACY_PAYMENT_COLLECTION = 'managed_payments';
+
+function syncRecordedPaymentToFirestore(payment) {
+    if (!window.db || !payment) return;
+
+    const docId = String(payment.id || '').trim();
+    if (!docId) return;
+
+    const writes = [
+        window.db.collection(TENANT_RECORD_PAYMENT_COLLECTION).doc(docId).set(payment),
+        window.db.collection(TENANT_RECORD_LEGACY_PAYMENT_COLLECTION).doc(docId).set(payment)
+    ];
+
+    Promise.all(writes).catch((err) => {
+        console.error('Firestore sync error (record payment):', err);
+    });
+}
+
 window.showRecordPaymentModal = function (tenantData) {
     const formHtml = `
         <form id="recordPaymentForm" autocomplete="off">
@@ -119,13 +138,11 @@ window.showRecordPaymentModal = function (tenantData) {
         payments.unshift(newPayment); // Add to beginning
         localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
-        // Sync to Firestore for tenant dashboard access
-        if (window.db) {
-            window.db.collection('managed_payments').doc(String(newPayment.id)).set({
-                ...newPayment,
-                tenantEmail: tenantData.email || ''
-            }).catch(err => console.error('Firestore sync error (record payment):', err));
-        }
+        // Sync to Firestore (new primary collection: payments)
+        syncRecordedPaymentToFirestore({
+            ...newPayment,
+            tenantEmail: tenantData.email || ''
+        });
 
         modal.close();
 

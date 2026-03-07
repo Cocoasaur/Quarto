@@ -20,6 +20,42 @@ function addMonths(dateStr, months) {
     return d.toISOString().split('T')[0];
 }
 
+const PAYMENT_ACTIONS_COLLECTION = 'payments';
+const PAYMENT_ACTIONS_LEGACY_COLLECTION = 'managed_payments';
+
+function syncPaymentToFirestore(payment) {
+    if (!window.db || !payment) return;
+
+    const docId = String(payment.id || '').trim();
+    if (!docId) return;
+
+    const payload = { ...payment };
+    const writes = [
+        window.db.collection(PAYMENT_ACTIONS_COLLECTION).doc(docId).set(payload),
+        window.db.collection(PAYMENT_ACTIONS_LEGACY_COLLECTION).doc(docId).set(payload)
+    ];
+
+    Promise.all(writes).catch((err) => {
+        console.error('Firestore sync error (payment upsert):', err);
+    });
+}
+
+function deletePaymentFromFirestore(paymentId) {
+    if (!window.db) return;
+
+    const docId = String(paymentId || '').trim();
+    if (!docId) return;
+
+    const deletes = [
+        window.db.collection(PAYMENT_ACTIONS_COLLECTION).doc(docId).delete(),
+        window.db.collection(PAYMENT_ACTIONS_LEGACY_COLLECTION).doc(docId).delete()
+    ];
+
+    Promise.all(deletes).catch((err) => {
+        console.error('Firestore sync error (payment delete):', err);
+    });
+}
+
 // ─────────────────────────────────────────────────────────────
 // AUTO STATUS ENGINE
 // Runs every page load — marks overdue payments and generates
@@ -30,6 +66,7 @@ window.updatePaymentStatuses = function () {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     let changed = false;
+    const changedPayments = [];
 
     payments.forEach(p => {
         if (p.status === 'Pending' && p.dueDate) {
@@ -38,12 +75,14 @@ window.updatePaymentStatuses = function () {
             if (due < today) {
                 p.status = 'Overdue';
                 changed = true;
+                changedPayments.push({ ...p });
             }
         }
     });
 
     if (changed) {
         localStorage.setItem('quarto_payments', JSON.stringify(payments));
+        changedPayments.forEach((payment) => syncPaymentToFirestore(payment));
     }
 };
 
@@ -99,11 +138,7 @@ window.markPaymentAsPaid = function (paymentId) {
         // Link the generated payment ID so we can undo it later
         payment.generatedNextPaymentId = nextPayment.id;
 
-        // Sync to Firestore if available
-        if (window.db) {
-            window.db.collection('managed_payments').doc(String(nextPayment.id)).set(nextPayment)
-                .catch(err => console.error('Firestore sync error (next payment):', err));
-        }
+        syncPaymentToFirestore(nextPayment);
     }
 
     // Note: payment object is already modified in-place (it's a reference to payments[idx]),
@@ -136,11 +171,7 @@ window.markPaymentAsPaid = function (paymentId) {
         }
     }
 
-    // Sync updated payment to Firestore
-    if (window.db) {
-        window.db.collection('managed_payments').doc(String(payment.id)).set(payment)
-            .catch(err => console.error('Firestore sync error (mark paid):', err));
-    }
+    syncPaymentToFirestore(payment);
 
     if (window.renderPaymentsTable) window.renderPaymentsTable();
     // Also update tenants table if we are on the tenants page
@@ -175,11 +206,7 @@ window.undoPayment = function (paymentId) {
     if (payment.generatedNextPaymentId) {
         const nextIdx = payments.findIndex(p => p.id == payment.generatedNextPaymentId);
         if (nextIdx !== -1 && payments[nextIdx].status !== 'Paid') {
-            // Delete from firestore
-            if (window.db) {
-                window.db.collection('managed_payments').doc(String(payment.generatedNextPaymentId)).delete()
-                    .catch(err => console.error('Firestore sync error (delete next payment):', err));
-            }
+            deletePaymentFromFirestore(payment.generatedNextPaymentId);
             // Remove from local array
             payments.splice(nextIdx, 1);
         }
@@ -229,10 +256,7 @@ window.undoPayment = function (paymentId) {
         }
     }
 
-    // Sync updated payment to Firestore
-    if (window.db) {
-        window.db.collection('managed_payments').doc(String(payment.id)).set(payment);
-    }
+    syncPaymentToFirestore(payment);
 
     if (window.renderPaymentsTable) window.renderPaymentsTable();
     // Also update tenants table if we are on the tenants page

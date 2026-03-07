@@ -159,8 +159,26 @@
     function getCallableErrorMessage(error) {
         const code = String(error?.code || '').trim();
         const message = String(error?.message || '').trim() || 'Unknown error';
-        if (!code) return message;
-        return `${code}: ${message}`;
+        let details = '';
+        try {
+            const rawDetails = error?.details;
+            if (typeof rawDetails === 'string') {
+                details = rawDetails.trim();
+            } else if (rawDetails != null) {
+                details = JSON.stringify(rawDetails);
+            }
+        } catch (_) {
+            details = '';
+        }
+        const merged = details ? `${message} | details: ${details}` : message;
+        if (!code) return merged;
+        return `${code}: ${merged}`;
+    }
+
+    function isInternalCallableError(error) {
+        const code = String(error?.code || '').trim().toLowerCase();
+        const message = String(error?.message || '').trim().toLowerCase();
+        return code.includes('internal') || message.includes('internal');
     }
 
     function buildPendingPayload(record) {
@@ -189,11 +207,12 @@
 
         const idCandidates = getPendingDocIdCandidates(record);
         for (const id of idCandidates) {
-            const [pendingSnap, pendingAliasSnap] = await Promise.all([
+            const [pendingLegacySnap, pendingSnap, pendingAliasSnap] = await Promise.all([
+                window.db.collection('pendingApproval').doc(id).get(),
                 window.db.collection('pendingApplication').doc(id).get(),
                 window.db.collection('pendingApprovals').doc(id).get()
             ]);
-            if (pendingSnap.exists || pendingAliasSnap.exists) {
+            if (pendingLegacySnap.exists || pendingSnap.exists || pendingAliasSnap.exists) {
                 return id;
             }
         }
@@ -427,30 +446,58 @@
 
     async function rejectPending(record) {
         if (!window.functions) {
-            await rejectPendingDirect(record);
-        } else {
-            const callable = window.functions.httpsCallable('rejectPendingApplication');
-            let pendingIdForCallable = await getExistingCallablePendingId(record);
-            if (!pendingIdForCallable) {
-                pendingIdForCallable = await mirrorPendingToCallableCollections(record);
+            throw new Error('Cloud Functions is required to reject applications and remove Firebase Authentication accounts.');
+        }
+
+        const callable = window.functions.httpsCallable('rejectPendingApplication');
+        let pendingIdForCallable = await getExistingCallablePendingId(record);
+        if (!pendingIdForCallable) {
+            pendingIdForCallable = await mirrorPendingToCallableCollections(record);
+        }
+
+        let callableResult;
+        try {
+            callableResult = await callable({
+                pendingId: pendingIdForCallable,
+                uid: record.uid || '',
+                email: record.email || '',
+                requireAuthDeletion: true
+            });
+        } catch (error) {
+            const message = getCallableErrorMessage(error);
+            if (!isInternalCallableError(error)) {
+                throw new Error(
+                    `rejectPendingApplication failed: ${message}. ` +
+                    'No fallback was used because authentication deletion is required.'
+                );
             }
 
-            try {
-                await callable({
-                    pendingId: pendingIdForCallable,
-                    uid: record.uid || '',
-                    email: record.email || ''
-                });
-            } catch (error) {
-                const message = getCallableErrorMessage(error);
-                console.warn(`rejectPendingApplication failed: ${message}. Falling back to direct Firestore flow.`);
-                try {
-                    await rejectPendingDirect(record);
-                } catch (directError) {
-                    const directMessage = getCallableErrorMessage(directError);
-                    throw new Error(`rejectPendingApplication failed: ${message}. Direct fallback failed: ${directMessage}.`);
-                }
+            // Emergency fallback: still allow removing stuck pending applications from Firestore.
+            // Auth deletion is not possible client-side and must be retried via Cloud Function.
+            console.warn(`rejectPendingApplication failed with internal error (${message}). Falling back to direct Firestore rejection.`);
+            await rejectPendingDirect(record);
+
+            await cleanupLegacyPendingCopies(record);
+
+            if (record.uid) {
+                state?.setApprovalState?.(record.uid, 'rejected', record.email);
             }
+
+            notify('Application Rejected', 'error');
+            return;
+        }
+
+        const resultData = callableResult?.data || {};
+        const authDeleted = resultData?.authDeleted === true;
+        if (!authDeleted) {
+            const reason = String(resultData?.authDeleteError || '').trim();
+            if (reason) {
+                throw new Error(`Application was rejected, but auth account was not deleted: ${reason}`);
+            }
+            throw new Error(
+                'Application was rejected, but auth account deletion could not be confirmed. ' +
+                'Deploy latest Cloud Functions and retry.'
+            );
         }
 
         await cleanupLegacyPendingCopies(record);
@@ -459,8 +506,7 @@
             state?.setApprovalState?.(record.uid, 'rejected', record.email);
         }
 
-        const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
-        notify(`${displayName} rejected.`, 'error');
+        notify('Application Rejected', 'error');
     }
 
     function findPendingRecordByKey(records, key) {

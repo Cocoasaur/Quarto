@@ -19,6 +19,32 @@ document.addEventListener('DOMContentLoaded', () => {
 // To store the tenant selected for the payment
 let selectedTenantForPayment = null;
 
+const ADD_PAYMENT_COLLECTION = 'payments';
+const ADD_PAYMENT_LEGACY_COLLECTION = 'managed_payments';
+
+async function syncPaymentToFirestore(payment) {
+    if (!payment) {
+        throw new Error('Missing payment payload.');
+    }
+
+    if (!window.db) {
+        throw new Error('Firestore is not initialized on this page.');
+    }
+
+    const docId = String(payment.id || '').trim();
+    if (!docId) {
+        throw new Error('Missing payment id.');
+    }
+
+    const payload = { ...payment, updatedAt: new Date().toISOString() };
+    const writes = [
+        window.db.collection(ADD_PAYMENT_COLLECTION).doc(docId).set(payload, { merge: true }),
+        window.db.collection(ADD_PAYMENT_LEGACY_COLLECTION).doc(docId).set(payload, { merge: true })
+    ];
+
+    await Promise.all(writes);
+}
+
 /**
  * Shows the main modal for adding a new payment.
  */
@@ -158,7 +184,7 @@ window.showAddPaymentModal = function () {
         showSelectTenantForPaymentModal();
     });
 
-    overlay.querySelector('#addPaymentForm').addEventListener('submit', (e) => {
+    overlay.querySelector('#addPaymentForm').addEventListener('submit', async (e) => {
         e.preventDefault();
 
         const formData = new FormData(e.target); // Moved formData creation up
@@ -222,8 +248,6 @@ window.showAddPaymentModal = function () {
             return;
         }
 
-        const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-
         const newPayment = {
             id: Date.now(),
             tenantId: selectedTenantForPayment.id,
@@ -235,19 +259,29 @@ window.showAddPaymentModal = function () {
             paidOn: dueDate,
             dueDate: dueDate,
             status: paymentStatus,
-            notes: formData.get('notes')
+            notes: formData.get('notes'),
+            createdAt: new Date().toISOString()
         };
 
-        payments.unshift(newPayment);
-        localStorage.setItem('quarto_payments', JSON.stringify(payments));
-
-        // Sync to Firestore for tenant dashboard access
-        if (window.db) {
-            window.db.collection('managed_payments').doc(String(newPayment.id)).set({
+        // Sync to Firestore first so backend is source of truth.
+        try {
+            await syncPaymentToFirestore({
                 ...newPayment,
                 tenantEmail: selectedTenantForPayment.email || ''
-            }).catch(err => console.error('Firestore sync error (add payment):', err));
+            });
+        } catch (error) {
+            console.error('Failed to save payment to Firestore:', error);
+            if (window.showNotification) {
+                window.showNotification('Failed to save payment to Firestore. Please check admin login and Firestore rules.', 'error');
+            } else {
+                alert('Failed to save payment to Firestore. Please check admin login and Firestore rules.');
+            }
+            return;
         }
+
+        const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
+        payments.unshift(newPayment);
+        localStorage.setItem('quarto_payments', JSON.stringify(payments));
 
         addPaymentModal.close();
 

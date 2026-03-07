@@ -146,8 +146,18 @@ async function fetchPayments(email, tenantData) {
     // No active managed tenant profile -> do not show stale/orphaned payments.
     if (!tenantData) return [];
 
-    const snapshot = await db.collection('managed_payments').get();
-    if (snapshot.empty) return [];
+    let snapshot = null;
+    try {
+        snapshot = await db.collection('payments').get();
+    } catch (error) {
+        console.warn('Could not read payments collection for tenant dashboard. Falling back to managed_payments.', error);
+    }
+
+    if (!snapshot || snapshot.empty) {
+        snapshot = await db.collection('managed_payments').get();
+    }
+
+    if (!snapshot || snapshot.empty) return [];
 
     const normalizedEmail = normalizeEmail(email);
     const tenantId = tenantData && tenantData.id != null ? String(tenantData.id).trim() : '';
