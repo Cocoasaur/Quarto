@@ -11,12 +11,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const doneBtn = document.getElementById('waitingDoneBtn');
     const state = window.QuartoState || null;
     const SIGNUP_DRAFT_KEY = 'quarto_signup_draft';
+    const PENDING_SUBMIT_MAX_RETRIES = 3;
+    const PENDING_RETRY_COOLDOWN_MS = 4000;
 
     let tenantUnsubscribe = null;
     let pendingUnsubscribe = null;
-    let pendingAliasUnsubscribe = null;
     let isNavigating = false;
-    let pendingSubmitAttemptedUid = '';
+    let pendingSubmitInFlight = null;
+    let pendingSubmitLastFailureAt = 0;
+
+    function delay(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function isPermissionDeniedError(error) {
+        const code = String(error?.code || '').trim().toLowerCase();
+        const message = String(error?.message || '').trim().toLowerCase();
+        return code.includes('permission-denied') || message.includes('permission-denied');
+    }
 
     function cleanupListeners() {
         if (typeof tenantUnsubscribe === 'function') {
@@ -26,10 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof pendingUnsubscribe === 'function') {
             pendingUnsubscribe();
             pendingUnsubscribe = null;
-        }
-        if (typeof pendingAliasUnsubscribe === 'function') {
-            pendingAliasUnsubscribe();
-            pendingAliasUnsubscribe = null;
         }
     }
 
@@ -109,8 +117,6 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Error('Firestore or user session is unavailable for pending fallback submission.');
         }
 
-        await user.getIdToken(true);
-
         const now = firebase.firestore.FieldValue.serverTimestamp();
         const pendingPayload = {
             uid: String(user.uid || '').trim(),
@@ -126,20 +132,29 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const refs = [
-            window.db.collection('pendingApplication').doc(user.uid),
-            window.db.collection('pendingApprovals').doc(user.uid)
+            window.db.collection('pendingApproval').doc(user.uid)
         ];
 
         let hasWriteSuccess = false;
         let lastError = null;
 
         for (const ref of refs) {
-            try {
-                await ref.set(pendingPayload, { merge: true });
-                hasWriteSuccess = true;
-            } catch (error) {
-                lastError = error;
-                console.warn('Pending fallback write failed:', error);
+            for (let attempt = 1; attempt <= PENDING_SUBMIT_MAX_RETRIES; attempt += 1) {
+                try {
+                    await user.reload();
+                    await user.getIdToken(true);
+                    await ref.set(pendingPayload, { merge: true });
+                    hasWriteSuccess = true;
+                    break;
+                } catch (error) {
+                    lastError = error;
+                    console.warn(`Pending fallback write failed (attempt ${attempt}/${PENDING_SUBMIT_MAX_RETRIES}):`, error);
+
+                    const shouldRetry = attempt < PENDING_SUBMIT_MAX_RETRIES && isPermissionDeniedError(error);
+                    if (!shouldRetry) break;
+
+                    await delay(700 * attempt);
+                }
             }
         }
 
@@ -149,35 +164,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function getPendingSnapshotByUid(uid) {
-        let primarySnap = null;
-        let aliasSnap = null;
+        let pendingSnap = null;
 
         try {
-            primarySnap = await window.db.collection('pendingApplication').doc(uid).get();
+            pendingSnap = await window.db.collection('pendingApproval').doc(uid).get();
         } catch (error) {
-            console.warn('Could not read pendingApplication doc:', error);
+            console.warn('Could not read pendingApproval doc:', error);
         }
 
-        if (primarySnap?.exists) return primarySnap;
-
-        try {
-            aliasSnap = await window.db.collection('pendingApprovals').doc(uid).get();
-        } catch (error) {
-            console.warn('Could not read pendingApprovals doc:', error);
-        }
-
-        if (aliasSnap?.exists) return aliasSnap;
-        return primarySnap || aliasSnap || { exists: false, data: () => ({}) };
+        if (pendingSnap?.exists) return pendingSnap;
+        return pendingSnap || { exists: false, data: () => ({}) };
     }
 
     async function submitPendingApplicationFromWaitingIfNeeded(user, tenantData = {}) {
-        if (!window.functions || !user?.emailVerified) return false;
-        if (pendingSubmitAttemptedUid === user.uid) return false;
+        if (!user?.emailVerified) return false;
 
         const existingPendingSnap = await getPendingSnapshotByUid(user.uid);
         if (existingPendingSnap.exists) return true;
-
-        pendingSubmitAttemptedUid = user.uid;
+        if (pendingSubmitInFlight) return pendingSubmitInFlight;
+        if (Date.now() - pendingSubmitLastFailureAt < PENDING_RETRY_COOLDOWN_MS) return false;
 
         const signupDraft = getSignupDraftForUser(user);
         const localProfile = state?.getTenantProfile?.(user.uid) || {};
@@ -206,7 +211,6 @@ document.addEventListener('DOMContentLoaded', () => {
             ''
         ).trim();
 
-        const callable = window.functions.httpsCallable('submitPendingApplication');
         const payload = {
             firstName,
             lastName,
@@ -214,26 +218,54 @@ document.addEventListener('DOMContentLoaded', () => {
             termsCondition: signupDraft.termsCondition !== false
         };
 
-        try {
-            await user.getIdToken(true);
-            await callable(payload);
-        } catch (firstError) {
-            try {
-                await user.getIdToken(true);
-                await callable(payload);
-            } catch (secondError) {
-                console.warn('Pending callable failed on waiting page. Attempting Firestore fallback.', secondError || firstError);
+        pendingSubmitInFlight = (async () => {
+            if (!window.functions || typeof window.functions.httpsCallable !== 'function') {
                 try {
                     await submitPendingApplicationDirectFallback(user, payload);
                 } catch (fallbackError) {
-                    console.warn('Pending submission from waiting-approval failed:', fallbackError);
+                    console.warn('Pending fallback unavailable on waiting page:', fallbackError);
+                    pendingSubmitLastFailureAt = Date.now();
                     return false;
                 }
-            }
-        }
 
-        const pendingAfterSubmit = await getPendingSnapshotByUid(user.uid);
-        return Boolean(pendingAfterSubmit.exists);
+                const pendingAfterFallback = await getPendingSnapshotByUid(user.uid);
+                return Boolean(pendingAfterFallback.exists);
+            }
+
+            const callable = window.functions.httpsCallable('submitPendingApplication');
+
+            try {
+                await user.reload();
+                await user.getIdToken(true);
+                await callable(payload);
+            } catch (firstError) {
+                try {
+                    await user.reload();
+                    await user.getIdToken(true);
+                    await callable(payload);
+                } catch (secondError) {
+                    console.warn('Pending callable failed on waiting page. Attempting Firestore fallback.', secondError || firstError);
+                    try {
+                        await submitPendingApplicationDirectFallback(user, payload);
+                    } catch (fallbackError) {
+                        console.warn('Pending submission from waiting-approval failed:', fallbackError);
+                        pendingSubmitLastFailureAt = Date.now();
+                        return false;
+                    }
+                }
+            }
+
+            const pendingAfterSubmit = await getPendingSnapshotByUid(user.uid);
+            const ok = Boolean(pendingAfterSubmit.exists);
+            if (!ok) pendingSubmitLastFailureAt = Date.now();
+            return ok;
+        })();
+
+        try {
+            return await pendingSubmitInFlight;
+        } finally {
+            pendingSubmitInFlight = null;
+        }
     }
 
     async function evaluateApprovalState(user) {
@@ -329,7 +361,7 @@ document.addEventListener('DOMContentLoaded', () => {
             );
 
         pendingUnsubscribe = window.db
-            .collection('pendingApplication')
+            .collection('pendingApproval')
             .doc(user.uid)
             .onSnapshot(
                 () => {
@@ -337,18 +369,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 },
                 (error) => {
                     console.error('Pending application watcher failed on waiting-approval:', error);
-                }
-            );
-
-        pendingAliasUnsubscribe = window.db
-            .collection('pendingApprovals')
-            .doc(user.uid)
-            .onSnapshot(
-                () => {
-                    evaluateApprovalState(user);
-                },
-                (error) => {
-                    console.error('Pending approvals alias watcher failed on waiting-approval:', error);
                 }
             );
     }

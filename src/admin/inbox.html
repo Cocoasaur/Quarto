@@ -36,7 +36,6 @@
                 <button class="tab-btn active" onclick="switchInboxTab('announcements', event)">Announcements</button>
                 <button class="tab-btn" onclick="switchInboxTab('tickets', event)">Tickets</button>
                 <button class="tab-btn" onclick="switchInboxTab('promissory-notes', event)">Promissory Notes</button>
-                <button class="tab-btn" onclick="switchInboxTab('pending-approvals', event)">Pending Approvals</button>
             </div>
 
             <div class="tab-content active" id="announcements-tab">
@@ -52,11 +51,6 @@
             <div class="tab-content" id="promissory-notes-tab">
                 <div class="inbox-card-list" id="promissoryCards"></div>
                 <p class="inbox-empty-state" id="promissoryEmpty">No promissory note requests found.</p>
-            </div>
-
-            <div class="tab-content" id="pending-approvals-tab">
-                <div class="inbox-card-list" id="pendingApprovalsCards"></div>
-                <p class="inbox-empty-state" id="pendingApprovalsEmpty">No pending registration requests found.</p>
             </div>
         </div>
     </main>

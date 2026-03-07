@@ -77,7 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function getPendingSnapshotForUser(user) {
         const uid = String(user?.uid || '').trim();
         const email = String(user?.email || '').trim().toLowerCase();
-        const collections = ['pendingApplication', 'pendingApprovals', 'pendingApproval'];
+        const collections = ['pendingApproval'];
 
         for (const collectionName of collections) {
             try {
@@ -540,7 +540,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     await user.sendEmailVerification();
 
                     // Tenant onboarding is now backend-driven:
-                    // verify-code.js submits to pendingApplication/pendingApprovals via Cloud Function after email verification.
+                    // verify-code.js submits to pendingApproval via Cloud Function after email verification.
                     saveSignupDraft({
                         uid: user.uid,
                         email,

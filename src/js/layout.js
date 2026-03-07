@@ -332,7 +332,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Synchronize pending approvals for Admin
         if (isAdmin && window.db) {
             try {
-                const pendingCollections = ['pendingApprovals', 'pendingApplication'];
+                const pendingCollections = ['pendingApproval'];
                 const pendingSnaps = [];
                 for (const collectionName of pendingCollections) {
                     try {

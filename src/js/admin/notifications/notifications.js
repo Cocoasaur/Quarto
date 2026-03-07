@@ -1,5 +1,5 @@
 (function () {
-    const VALID_TABS = new Set(['announcements', 'tickets', 'promissory-notes', 'pending-approvals']);
+    const VALID_TABS = new Set(['announcements', 'tickets', 'promissory-notes']);
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
@@ -440,61 +440,6 @@
         }
     }
 
-    function renderPendingApprovalsTab() {
-        const cardsContainer = document.getElementById('pendingApprovalsCards');
-        const empty = document.getElementById('pendingApprovalsEmpty');
-        if (!cardsContainer || !empty) return;
-
-        const pendingApprovals = parseJSONArray(localStorage.getItem('quarto_pending_approvals')) || [];
-
-        const filtered = filterBySearch(pendingApprovals, [
-            'fullName',
-            'firstName',
-            'lastName',
-            'email',
-            'phone'
-        ]).sort((a, b) => toMillis(b.registrationDate || b.createdAt) - toMillis(a.registrationDate || a.createdAt));
-
-        if (filtered.length === 0) {
-            cardsContainer.innerHTML = '';
-            empty.style.display = 'block';
-            return;
-        }
-
-        empty.style.display = 'none';
-        cardsContainer.innerHTML = filtered
-            .map((item) => {
-                const uid = String(item.uid || '').trim();
-                const email = String(item.email || '').trim();
-                const firstName = String(item.firstName || '').trim();
-                const lastName = String(item.lastName || '').trim();
-                const displayName = [firstName, lastName].filter(Boolean).join(' ') || item.fullName || email || 'Unknown';
-                const submittedDate = formatDateTime(item.registrationDate || item.createdAt);
-
-                return `
-                    <article class="inbox-card inbox-card-pending" data-id="${escapeHtml(uid || email)}">
-                        <div class="inbox-card-header">
-                            <h3 class="inbox-card-title">${escapeHtml(displayName)} - New Registration</h3>
-                            <div class="inbox-badges">
-                                <span class="inbox-pill inbox-pill-status pending">Pending Approval</span>
-                            </div>
-                        </div>
-
-                        <div class="inbox-card-meta">
-                            <span><strong>Email:</strong> ${escapeHtml(safeText(email, 'N/A'))}</span>
-                            <span><strong>Phone:</strong> ${escapeHtml(safeText(item.phone, 'N/A'))}</span>
-                            <span><strong>Submitted:</strong> ${escapeHtml(submittedDate)}</span>
-                        </div>
-
-                        <div class="inbox-card-actions">
-                            <button class="btn-card btn-card-secondary" onclick="window.location.href='tenants.html'">Go to Tenants Page to Manage</button>
-                        </div>
-                    </article>
-                `;
-            })
-            .join('');
-    }
-
     function shouldRefreshInboxForStorageKey(storageKey) {
         if (!storageKey) return false;
 
@@ -705,7 +650,7 @@
         document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach((content) => content.classList.remove('active'));
 
-        const tabIndex = ['announcements', 'tickets', 'promissory-notes', 'pending-approvals'].indexOf(state.activeTab);
+        const tabIndex = ['announcements', 'tickets', 'promissory-notes'].indexOf(state.activeTab);
         const tabBtn = document.querySelectorAll('.tabs-header .tab-btn')[tabIndex];
         if (tabBtn) tabBtn.classList.add('active');
 
@@ -721,11 +666,6 @@
 
         if (state.activeTab === 'tickets') {
             renderTicketsTab();
-            return;
-        }
-
-        if (state.activeTab === 'pending-approvals') {
-            renderPendingApprovalsTab();
             return;
         }
 

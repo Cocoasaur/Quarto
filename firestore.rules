@@ -24,58 +24,17 @@ service cloud.firestore {
     // PENDING APPLICATIONS
     // Created/approved/rejected by backend Cloud Functions.
     // Applicants can read their own doc to check pending state.
-    match /pendingApplication/{applicationId} {
-      allow read: if isAdmin()
-        || isOwner(applicationId)
-        || (isLoggedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isLoggedIn()
-        && request.auth.token.email_verified == true
-        && applicationId == request.auth.uid
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == "pending";
-      allow update: if isAdmin()
-        || (isLoggedIn()
-          && request.auth.token.email_verified == true
-          && applicationId == request.auth.uid
-          && resource.data.uid == request.auth.uid
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.status == "pending");
-      allow delete: if isAdmin();
-    }
-
-    // Alias collection for pending applications.
-    // Keep this in sync with pendingApplication during migration.
     match /pendingApproval/{applicationId} {
       allow read: if isAdmin()
         || isOwner(applicationId)
         || (isLoggedIn() && resource.data.uid == request.auth.uid);
 
       allow create: if isLoggedIn()
-        && applicationId == request.auth.uid
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == "pending";
-
-      allow update: if isAdmin()
-        || (isLoggedIn()
-          && applicationId == request.auth.uid
-          && resource.data.uid == request.auth.uid
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.status == "pending");
-
-      allow delete: if isAdmin();
-    }
-
-    // Alias collection for pending applications.
-    // Keep this in sync with pendingApplication during migration.
-    match /pendingApprovals/{applicationId} {
-      allow read: if isAdmin()
-        || isOwner(applicationId)
-        || (isLoggedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isLoggedIn()
         && request.auth.token.email_verified == true
         && applicationId == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == "pending";
+
       allow update: if isAdmin()
         || (isLoggedIn()
           && request.auth.token.email_verified == true
@@ -83,6 +42,7 @@ service cloud.firestore {
           && resource.data.uid == request.auth.uid
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.status == "pending");
+
       allow delete: if isAdmin();
     }
 

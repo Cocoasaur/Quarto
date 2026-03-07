@@ -1,5 +1,5 @@
 (function () {
-    const PENDING_APPLICATION_COLLECTIONS = ['pendingApproval', 'pendingApprovals', 'pendingApplication'];
+    const PENDING_APPLICATION_COLLECTIONS = ['pendingApproval'];
     const TENANTS_COLLECTION = 'tenants';
     const MANAGED_TENANTS_COLLECTION = 'managed_tenants';
     const PENDING_STORAGE_KEY = 'quarto_pending_approvals';
@@ -371,12 +371,6 @@
         return `${code}: ${merged}`;
     }
 
-    function isInternalCallableError(error) {
-        const code = String(error?.code || '').trim().toLowerCase();
-        const message = String(error?.message || '').trim().toLowerCase();
-        return code.includes('internal') || message.includes('internal');
-    }
-
     function buildPendingPayload(record) {
         const now = firebase.firestore.FieldValue.serverTimestamp();
         const fallbackUid = String(record?.uid || record?.id || '').trim();
@@ -403,14 +397,8 @@
 
         const idCandidates = getPendingDocIdCandidates(record);
         for (const id of idCandidates) {
-            const [pendingLegacySnap, pendingSnap, pendingAliasSnap] = await Promise.all([
-                window.db.collection('pendingApproval').doc(id).get(),
-                window.db.collection('pendingApplication').doc(id).get(),
-                window.db.collection('pendingApprovals').doc(id).get()
-            ]);
-            if (pendingLegacySnap.exists || pendingSnap.exists || pendingAliasSnap.exists) {
-                return id;
-            }
+            const pendingSnap = await window.db.collection('pendingApproval').doc(id).get();
+            if (pendingSnap.exists) return id;
         }
 
         return '';
@@ -427,10 +415,7 @@
         }
 
         const payload = buildPendingPayload(record);
-        await Promise.all([
-            window.db.collection('pendingApplication').doc(fallbackId).set(payload, { merge: true }),
-            window.db.collection('pendingApprovals').doc(fallbackId).set(payload, { merge: true })
-        ]);
+        await window.db.collection('pendingApproval').doc(fallbackId).set(payload, { merge: true });
         return fallbackId;
     }
 
@@ -585,10 +570,6 @@
         await deletePendingEverywhere(record);
     }
 
-    async function rejectPendingDirect(record) {
-        await deletePendingEverywhere(record);
-    }
-
     async function approvePending(record) {
         if (!window.functions) {
             await approvePendingDirect(record);
@@ -658,28 +639,10 @@
             });
         } catch (error) {
             const message = getCallableErrorMessage(error);
-            if (!isInternalCallableError(error)) {
-                throw new Error(
-                    `rejectPendingApplication failed: ${message}. ` +
-                    'No fallback was used because authentication deletion is required.'
-                );
-            }
-
-            // Emergency fallback: still allow removing stuck pending applications from Firestore.
-            // Auth deletion is not possible client-side and must be retried via Cloud Function.
-            console.warn(`rejectPendingApplication failed with internal error (${message}). Falling back to direct Firestore rejection.`);
-            await rejectPendingDirect(record);
-
-            await cleanupLegacyPendingCopies(record);
-
-            if (record.uid) {
-                state?.setApprovalState?.(record.uid, 'rejected', record.email);
-            }
-
-            removePendingRecordLocally(record);
-
-            notify('Application Rejected', 'error');
-            return;
+            throw new Error(
+                `rejectPendingApplication failed: ${message}. ` +
+                'No fallback was used because authentication deletion is required.'
+            );
         }
 
         const resultData = callableResult?.data || {};

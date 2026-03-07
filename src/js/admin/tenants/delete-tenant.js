@@ -4,7 +4,7 @@
  */
 
 const tenantDeleteState = window.QuartoState || null;
-const PENDING_COLLECTIONS = ['pendingApplication', 'pendingApprovals', 'pendingApproval'];
+const PENDING_COLLECTIONS = ['pendingApproval'];
 
 function escapeDeleteText(value) {
     return String(value ?? '')

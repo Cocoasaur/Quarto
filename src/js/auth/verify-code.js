@@ -5,6 +5,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const resendMessage = document.getElementById('resendMessage');
     const state = window.QuartoState || null;
     const SIGNUP_DRAFT_KEY = 'quarto_signup_draft';
+    const PENDING_SUBMIT_MAX_RETRIES = 3;
+
+    function delay(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function isPermissionDeniedError(error) {
+        const code = String(error?.code || '').trim().toLowerCase();
+        const message = String(error?.message || '').trim().toLowerCase();
+        return code.includes('permission-denied') || message.includes('permission-denied');
+    }
 
     function getNamePartsFromProfile(profile) {
         const firstName = String(profile?.firstName || '').trim();
@@ -90,8 +101,6 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Error('Firestore or user session is unavailable for pending fallback submission.');
         }
 
-        await user.getIdToken(true);
-
         const now = firebase.firestore.FieldValue.serverTimestamp();
         const pendingPayload = {
             uid: String(user.uid || '').trim(),
@@ -107,20 +116,29 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const refs = [
-            db.collection('pendingApplication').doc(user.uid),
-            db.collection('pendingApprovals').doc(user.uid)
+            window.db.collection('pendingApproval').doc(user.uid)
         ];
 
         let hasWriteSuccess = false;
         let lastError = null;
 
         for (const ref of refs) {
-            try {
-                await ref.set(pendingPayload, { merge: true });
-                hasWriteSuccess = true;
-            } catch (error) {
-                lastError = error;
-                console.warn('Pending fallback write failed:', error);
+            for (let attempt = 1; attempt <= PENDING_SUBMIT_MAX_RETRIES; attempt += 1) {
+                try {
+                    await user.reload();
+                    await user.getIdToken(true);
+                    await ref.set(pendingPayload, { merge: true });
+                    hasWriteSuccess = true;
+                    break;
+                } catch (error) {
+                    lastError = error;
+                    console.warn(`Pending fallback write failed (attempt ${attempt}/${PENDING_SUBMIT_MAX_RETRIES}):`, error);
+
+                    const shouldRetry = attempt < PENDING_SUBMIT_MAX_RETRIES && isPermissionDeniedError(error);
+                    if (!shouldRetry) break;
+
+                    await delay(700 * attempt);
+                }
             }
         }
 
@@ -130,30 +148,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function getPendingSnapshotByUid(uid) {
-        let primarySnap = null;
-        let aliasSnap = null;
+        let pendingSnap = null;
 
         try {
-            primarySnap = await db.collection('pendingApplication').doc(uid).get();
+            pendingSnap = await window.db.collection('pendingApproval').doc(uid).get();
         } catch (error) {
-            console.warn('Could not read pendingApplication doc:', error);
+            console.warn('Could not read pendingApproval doc:', error);
         }
 
-        if (primarySnap?.exists) return primarySnap;
-
-        try {
-            aliasSnap = await db.collection('pendingApprovals').doc(uid).get();
-        } catch (error) {
-            console.warn('Could not read pendingApprovals doc:', error);
-        }
-
-        if (aliasSnap?.exists) return aliasSnap;
-        return primarySnap || aliasSnap || { exists: false, data: () => ({}) };
+        if (pendingSnap?.exists) return pendingSnap;
+        return pendingSnap || { exists: false, data: () => ({}) };
     }
 
     async function submitPendingApplicationIfNeeded(user, tenantProfile = {}) {
-        if (!window.functions || !user?.emailVerified) return;
+        if (!user?.emailVerified) return;
 
+        await user.reload();
         await user.getIdToken(true);
 
         const pendingSnap = await getPendingSnapshotByUid(user.uid);
@@ -189,7 +199,6 @@ document.addEventListener('DOMContentLoaded', () => {
             ''
         ).trim();
 
-        const callable = window.functions.httpsCallable('submitPendingApplication');
         const payload = {
             firstName,
             lastName,
@@ -197,11 +206,20 @@ document.addEventListener('DOMContentLoaded', () => {
             termsCondition: signupDraft.termsCondition !== false
         };
 
+        if (!window.functions || typeof window.functions.httpsCallable !== 'function') {
+            await submitPendingApplicationDirectFallback(user, payload);
+            clearSignupDraftForUser(user);
+            return;
+        }
+
+        const callable = window.functions.httpsCallable('submitPendingApplication');
+
         try {
             await callable(payload);
         } catch (firstError) {
             // Retry once after forcing token refresh in case email_verified claim is stale.
             try {
+                await user.reload();
                 await user.getIdToken(true);
                 await callable(payload);
             } catch (secondError) {
@@ -269,7 +287,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function redirectUser(user) {
         try {
             // Check 'admins' collection first
-            const adminDoc = await db.collection('admins').doc(user.uid).get();
+            const adminDoc = await window.db.collection('admins').doc(user.uid).get();
             if (adminDoc.exists) {
                 const { firstName, lastName } = getNamePartsFromProfile(adminDoc.data());
                 if (state) {
@@ -286,7 +304,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // Check existing tenant doc
-            const tenantDoc = await db.collection('tenants').doc(user.uid).get();
+            const tenantDoc = await window.db.collection('tenants').doc(user.uid).get();
             const tenantData = tenantDoc.exists ? (tenantDoc.data() || {}) : {};
             const approvalStateFromDoc = String(tenantData.approvalState || '').trim().toLowerCase();
 
@@ -324,7 +342,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.error('Pending application submit failed:', error);
             }
 
-            // Check pending application doc (supports both collection names)
+            // Check pending application doc
             const pendingDoc = await getPendingSnapshotByUid(user.uid);
             if (pendingDoc.exists || approvalStateFromDoc === 'pending') {
                 const pendingData = pendingDoc.exists ? (pendingDoc.data() || {}) : {};

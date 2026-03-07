@@ -15,7 +15,7 @@
     const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
     const PROMISSORY_COLLECTION = 'promissory_request';
     const ANNOUNCEMENTS_COLLECTION = 'managed_announcements';
-    const PENDING_APPROVAL_COLLECTIONS = ['pendingApproval', 'pendingApprovals', 'pendingApplication'];
+    const PENDING_APPROVAL_COLLECTIONS = ['pendingApproval'];
 
     function toMillis(value) {
         if (!value) return 0;

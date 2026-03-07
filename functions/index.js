@@ -12,16 +12,10 @@ const COLLECTIONS = {
   ADMINS: "admins",
   TENANTS: "tenants",
   MANAGED_TENANTS: "managed_tenants",
-  PENDING_APPLICATION: "pendingApplication",
-  PENDING_APPLICATION_ALIAS: "pendingApprovals",
-  PENDING_APPLICATION_LEGACY: "pendingApproval",
+  PENDING_APPLICATION: "pendingApproval",
   META: "_meta",
 };
-const PENDING_APPLICATION_COLLECTIONS = [
-  COLLECTIONS.PENDING_APPLICATION,
-  COLLECTIONS.PENDING_APPLICATION_ALIAS,
-  COLLECTIONS.PENDING_APPLICATION_LEGACY,
-];
+const PENDING_APPLICATION_COLLECTIONS = [COLLECTIONS.PENDING_APPLICATION];
 
 function normalizeText(value, maxLength = 160) {
   return String(value || "").trim().slice(0, maxLength);
@@ -166,22 +160,14 @@ exports.submitPendingApplication = onCall({ region: REGION }, async (request) =>
   }
 
   const pendingRef = db.collection(COLLECTIONS.PENDING_APPLICATION).doc(uid);
-  const pendingAliasRef = db.collection(COLLECTIONS.PENDING_APPLICATION_ALIAS).doc(uid);
-  const pendingLegacyRef = db.collection(COLLECTIONS.PENDING_APPLICATION_LEGACY).doc(uid);
   const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(uid);
 
-  const [pendingSnap, pendingAliasSnap, pendingLegacySnap, tenantSnap] = await Promise.all([
+  const [pendingSnap, tenantSnap] = await Promise.all([
     pendingRef.get(),
-    pendingAliasRef.get(),
-    pendingLegacyRef.get(),
     tenantRef.get(),
   ]);
 
-  const existingPendingSnap = pendingSnap.exists
-    ? pendingSnap
-    : pendingAliasSnap.exists
-      ? pendingAliasSnap
-      : pendingLegacySnap;
+  const existingPendingSnap = pendingSnap;
   const pendingData = existingPendingSnap.exists ? existingPendingSnap.data() || {} : {};
   const tenantData = tenantSnap.exists ? tenantSnap.data() || {} : {};
   const displayNameParts = deriveNameFromDisplayName(token.name);
@@ -236,11 +222,7 @@ exports.submitPendingApplication = onCall({ region: REGION }, async (request) =>
     updatedAt: now,
   };
 
-  await Promise.all([
-    pendingRef.set(pendingPayload, { merge: true }),
-    pendingAliasRef.set(pendingPayload, { merge: true }),
-    pendingLegacyRef.set(pendingPayload, { merge: true }),
-  ]);
+  await pendingRef.set(pendingPayload, { merge: true });
 
   logger.info("Pending application submitted", { uid, email });
 
@@ -266,19 +248,8 @@ exports.approvePendingApplication = onCall({ region: REGION }, async (request) =
   }
 
   const pendingRef = db.collection(COLLECTIONS.PENDING_APPLICATION).doc(pendingId);
-  const pendingAliasRef = db.collection(COLLECTIONS.PENDING_APPLICATION_ALIAS).doc(pendingId);
-  const pendingLegacyRef = db.collection(COLLECTIONS.PENDING_APPLICATION_LEGACY).doc(pendingId);
   const counterRef = db.collection(COLLECTIONS.META).doc("managed_tenants_counter");
-  const [pendingPrecheckSnap, pendingAliasPrecheckSnap, pendingLegacyPrecheckSnap] = await Promise.all([
-    pendingRef.get(),
-    pendingAliasRef.get(),
-    pendingLegacyRef.get(),
-  ]);
-  const precheckSnap = pendingPrecheckSnap.exists
-    ? pendingPrecheckSnap
-    : pendingAliasPrecheckSnap.exists
-      ? pendingAliasPrecheckSnap
-      : pendingLegacyPrecheckSnap;
+  const precheckSnap = await pendingRef.get();
   if (!precheckSnap.exists) {
     throw new HttpsError("not-found", "Pending application not found.");
   }
@@ -292,16 +263,7 @@ exports.approvePendingApplication = onCall({ region: REGION }, async (request) =
   };
 
   await db.runTransaction(async (tx) => {
-    const [pendingPrimarySnap, pendingAliasSnap, pendingLegacySnap] = await Promise.all([
-      tx.get(pendingRef),
-      tx.get(pendingAliasRef),
-      tx.get(pendingLegacyRef),
-    ]);
-    const pendingSnap = pendingPrimarySnap.exists
-      ? pendingPrimarySnap
-      : pendingAliasSnap.exists
-        ? pendingAliasSnap
-        : pendingLegacySnap;
+    const pendingSnap = await tx.get(pendingRef);
     if (!pendingSnap.exists) {
       throw new HttpsError("not-found", "Pending application not found.");
     }
@@ -397,13 +359,9 @@ exports.approvePendingApplication = onCall({ region: REGION }, async (request) =
     );
 
     tx.delete(pendingRef);
-    tx.delete(pendingAliasRef);
-    tx.delete(pendingLegacyRef);
 
     if (tenantUid && tenantUid !== pendingId) {
       tx.delete(db.collection(COLLECTIONS.PENDING_APPLICATION).doc(tenantUid));
-      tx.delete(db.collection(COLLECTIONS.PENDING_APPLICATION_ALIAS).doc(tenantUid));
-      tx.delete(db.collection(COLLECTIONS.PENDING_APPLICATION_LEGACY).doc(tenantUid));
     }
 
     resultPayload = {
@@ -489,18 +447,19 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
       pendingSnap = await findPendingByEmail(providedEmail);
     }
 
-    if (!pendingSnap || !pendingSnap.exists) {
+    const pendingExists = Boolean(pendingSnap?.exists);
+    if (!pendingExists && !providedUid && !providedEmail) {
       throw new HttpsError("not-found", "Pending application not found.");
     }
 
-    const pendingData = pendingSnap.data() || {};
+    const pendingData = pendingExists ? pendingSnap.data() || {} : {};
     const tenantUid = normalizeText(pendingData.uid || providedUid || pendingId, 160);
     const pendingEmail = normalizeEmail(pendingData.email || providedEmail);
 
-    if (requireAuthDeletion && !pendingEmail) {
+    if (requireAuthDeletion && !pendingEmail && !tenantUid) {
       throw new HttpsError(
         "failed-precondition",
-        "Pending application email is required to delete authentication."
+        "Pending application uid/email is required to delete authentication."
       );
     }
 
@@ -510,8 +469,11 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
 
     if (requireAuthDeletion) {
       try {
-        const userByEmail = await getAuth().getUserByEmail(pendingEmail);
-        authUidDeleted = normalizeText(userByEmail?.uid, 160);
+        const authUidToDelete = await resolveAuthUidForRejection({
+          tenantUid,
+          email: pendingEmail,
+        });
+        authUidDeleted = normalizeText(authUidToDelete, 160);
         if (authUidDeleted) {
           await getAuth().deleteUser(authUidDeleted);
         }
@@ -543,7 +505,7 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
       );
     }
 
-    const deleteIds = [...new Set([pendingId, providedUid, tenantUid, pendingSnap.id].filter(Boolean))];
+    const deleteIds = [...new Set([pendingId, providedUid, tenantUid, pendingSnap?.id].filter(Boolean))];
     const deletePromises = [];
 
     for (const collectionName of PENDING_APPLICATION_COLLECTIONS) {
@@ -582,7 +544,7 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
     await Promise.all(deletePromises);
 
     logger.info("Pending application rejected", {
-      pendingId: pendingId || pendingSnap.id,
+      pendingId: pendingId || pendingSnap?.id || "",
       authUidDeleted,
       authDeleted,
       adminUid: request.auth.uid,
@@ -590,7 +552,7 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
 
     return {
       ok: true,
-      pendingId: pendingId || pendingSnap.id,
+      pendingId: pendingId || pendingSnap?.id || "",
       authDeleted,
       authDeleteError,
       authUidDeleted,
