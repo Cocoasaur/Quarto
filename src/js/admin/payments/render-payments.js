@@ -1,290 +1,530 @@
 /**
  * render-payments.js
- * Renders the payments table in payments.html and wires up action buttons.
- * Firestore primary collection: payments
+ * Admin payments V2 renderer.
+ * Primary source: Firestore charges + payments (event records)
+ * Fallback source: legacy payments + managed_payments
  */
 
-const PAYMENT_STORAGE_KEY = 'quarto_payments';
-const RENDER_PAYMENTS_COLLECTION = 'payments';
-const RENDER_LEGACY_PAYMENTS_COLLECTION = 'managed_payments';
+(function () {
+    const state = window.QuartoPaymentsV2 = window.QuartoPaymentsV2 || {};
 
-let unsubscribePaymentsSync = null;
-
-function getPaymentsFromStorage() {
-    return JSON.parse(localStorage.getItem(PAYMENT_STORAGE_KEY) || '[]');
-}
-
-function setPaymentsToStorage(payments) {
-    const safe = Array.isArray(payments) ? payments : [];
-    localStorage.setItem(PAYMENT_STORAGE_KEY, JSON.stringify(safe));
-
-    if (window.QuartoState?.savePayments) {
-        window.QuartoState.savePayments(safe);
-    }
-}
-
-function toDateValue(value) {
-    if (!value) return null;
-
-    if (typeof value === 'object' && typeof value.toDate === 'function') {
-        const dateObj = value.toDate();
-        return Number.isNaN(dateObj.getTime()) ? null : dateObj;
-    }
-
-    const dateObj = new Date(value);
-    return Number.isNaN(dateObj.getTime()) ? null : dateObj;
-}
-
-function toYmd(value) {
-    const dateObj = toDateValue(value);
-    if (!dateObj) return '';
-    return dateObj.toISOString().split('T')[0];
-}
-
-function normalizeStatus(value) {
-    const raw = String(value || '').trim().toLowerCase();
-    if (raw === 'paid') return 'Paid';
-    if (raw === 'overdue') return 'Overdue';
-    return 'Pending';
-}
-
-function normalizePaymentRecord(raw, fallbackId = '') {
-    const amount = Number(raw?.amount);
-    const idRaw = raw?.id ?? fallbackId ?? Date.now();
-
-    return {
-        id: idRaw,
-        tenantId: raw?.tenantId ?? '',
-        tenant: raw?.tenant ?? '',
-        tenantEmail: raw?.tenantEmail ?? '',
-        room: raw?.room ?? '',
-        type: raw?.type ?? '',
-        method: raw?.method ?? '',
-        amount: Number.isFinite(amount) ? amount : 0,
-        dueDate: toYmd(raw?.dueDate),
-        paidOn: toYmd(raw?.paidOn),
-        status: normalizeStatus(raw?.status),
-        notes: raw?.notes ?? '',
-        previousStatus: raw?.previousStatus,
-        generatedNextPaymentId: raw?.generatedNextPaymentId
-    };
-}
-
-function sortPaymentsByDueDesc(payments) {
-    return [...payments].sort((a, b) => {
-        const aTime = toDateValue(a?.dueDate)?.getTime() || 0;
-        const bTime = toDateValue(b?.dueDate)?.getTime() || 0;
-        return bTime - aTime;
-    });
-}
-
-async function readPaymentsFromCollection(collectionName) {
-    if (!window.db) return [];
-
-    try {
-        const snapshot = await window.db.collection(collectionName).get();
-        return snapshot.docs.map((doc) => normalizePaymentRecord(doc.data(), doc.id));
-    } catch (error) {
-        console.warn(`Could not read ${collectionName}:`, error);
-        return [];
-    }
-}
-
-async function migrateLegacyPaymentsToPrimary(legacyPayments) {
-    if (!window.db || !Array.isArray(legacyPayments) || legacyPayments.length === 0) return;
-
-    const writes = legacyPayments
-        .map((payment) => {
-            const docId = String(payment?.id || '').trim();
-            if (!docId) return null;
-            return window.db.collection(RENDER_PAYMENTS_COLLECTION).doc(docId).set(payment, { merge: true });
-        })
-        .filter(Boolean);
-
-    if (writes.length === 0) return;
-
-    try {
-        await Promise.all(writes);
-    } catch (error) {
-        console.warn('Could not migrate legacy managed_payments into payments:', error);
-    }
-}
-
-async function hydratePaymentsFromFirestore() {
-    if (!window.db) return;
-
-    const primaryPayments = await readPaymentsFromCollection(RENDER_PAYMENTS_COLLECTION);
-    if (primaryPayments.length > 0) {
-        setPaymentsToStorage(sortPaymentsByDueDesc(primaryPayments));
-        return;
-    }
-
-    const legacyPayments = await readPaymentsFromCollection(RENDER_LEGACY_PAYMENTS_COLLECTION);
-    if (legacyPayments.length > 0) {
-        const normalizedLegacy = sortPaymentsByDueDesc(legacyPayments);
-        setPaymentsToStorage(normalizedLegacy);
-        await migrateLegacyPaymentsToPrimary(normalizedLegacy);
-    }
-}
-
-function startPaymentsRealtimeSync() {
-    if (!window.db) return;
-
-    if (typeof unsubscribePaymentsSync === 'function') {
-        unsubscribePaymentsSync();
-        unsubscribePaymentsSync = null;
-    }
-
-    unsubscribePaymentsSync = window.db.collection(RENDER_PAYMENTS_COLLECTION).onSnapshot(
-        (snapshot) => {
-            const payments = snapshot.docs.map((doc) => normalizePaymentRecord(doc.data(), doc.id));
-            setPaymentsToStorage(sortPaymentsByDueDesc(payments));
-            if (typeof window.renderPaymentsTable === 'function') {
-                window.renderPaymentsTable();
-            }
-        },
-        (error) => {
-            console.warn('Realtime sync failed for payments collection:', error);
-        }
-    );
-}
-
-window.renderPaymentsTable = function () {
-    if (window.updatePaymentStatuses) window.updatePaymentStatuses();
-
-    const paymentsTableBody = document.getElementById('paymentsTableBody');
-    if (!paymentsTableBody) {
-        console.error('paymentsTableBody not found.');
-        return;
-    }
-
-    paymentsTableBody.innerHTML = '';
-
-    const payments = sortPaymentsByDueDesc(getPaymentsFromStorage());
-
-    if (payments.length === 0) {
-        paymentsTableBody.innerHTML = '<tr><td colspan="8" style="text-align: center; padding: 20px;">No payments recorded yet.</td></tr>';
-        return;
-    }
-
-    payments.forEach((payment) => {
-        const row = document.createElement('tr');
-
-        let statusClass = '';
-        if (payment.status === 'Paid') statusClass = 'status-paid';
-        else if (payment.status === 'Pending') statusClass = 'status-pending';
-        else if (payment.status === 'Overdue') statusClass = 'status-overdue';
-
-        const paidOnDisplay = payment.paidOn ? payment.paidOn : '<span style="color:#9ca3af;">-</span>';
-        const isPaid = payment.status === 'Paid';
-
-        const checkBtnHtml = isPaid
-            ? `<button class="btn btn-sm btn-warning undo-payment-btn" onclick="window.undoPayment('${payment.id}')" title="Undo Mark as Paid">↩</button>`
-            : `<button class="btn btn-sm btn-success check-payment-btn" onclick="window.markPaymentAsPaid('${payment.id}')" title="Mark as Paid">✓</button>`;
-
-        row.innerHTML = `
-            <td>${payment.tenant || '-'}</td>
-            <td>${payment.room || '-'}</td>
-            <td>${payment.type || '-'}</td>
-            <td>PHP ${parseFloat(payment.amount || 0).toFixed(2)}</td>
-            <td>${payment.dueDate || '-'}</td>
-            <td>${paidOnDisplay}</td>
-            <td><span class="payment-status ${statusClass}">${payment.status}</span></td>
-            <td class="actions">
-                <button class="btn btn-sm btn-info view-payment-btn" onclick="window.viewPaymentDetails('${payment.id}')" title="View Details">View</button>
-                <button class="btn btn-sm btn-secondary print-payment-btn" onclick="window.printPaymentRecord('${payment.id}')" title="Print Record">Print</button>
-                ${checkBtnHtml}
-                <button class="btn btn-sm btn-danger delete-payment-btn" onclick="window.deletePayment('${payment.id}')" title="Delete Record">Delete</button>
-            </td>
-        `;
-
-        paymentsTableBody.appendChild(row);
-    });
-
-    if (window.updatePaymentStats) window.updatePaymentStats();
-};
-
-window.deletePayment = function (paymentId) {
-    const executeDelete = async () => {
-        let payments = getPaymentsFromStorage();
-        payments = payments.filter((p) => String(p.id) !== String(paymentId));
-        setPaymentsToStorage(payments);
-
-        if (window.db) {
-            const docId = String(paymentId);
-            const deletes = [
-                window.db.collection(RENDER_PAYMENTS_COLLECTION).doc(docId).delete().catch(() => { }),
-                window.db.collection(RENDER_LEGACY_PAYMENTS_COLLECTION).doc(docId).delete().catch(() => { }),
-            ];
-            await Promise.all(deletes);
-        }
-
-        window.renderPaymentsTable();
-        if (window.showNotification) window.showNotification('Payment record deleted.', 'error');
+    const CACHE_KEYS = {
+        CHARGES: 'quarto_charges_v2',
+        PAYMENT_EVENTS: 'quarto_payment_events_v2',
+        LEGACY_PAYMENTS: 'quarto_payments',
     };
 
-    const runDelete = () => {
-        executeDelete().catch((error) => {
-            console.error('Delete payment failed:', error);
-            if (window.showNotification) window.showNotification('Delete failed. Please try again.', 'error');
+    function normalizeText(value) {
+        return String(value || '').trim();
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
+    }
+
+    function toNumber(value, fallback = 0) {
+        const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+
+    function toYmd(value) {
+        if (!value) return '';
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            if (Number.isNaN(dateObj.getTime())) return '';
+            return dateObj.toISOString().split('T')[0];
+        }
+
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        return date.toISOString().split('T')[0];
+    }
+
+    function formatCurrency(value) {
+        return Number(value || 0).toLocaleString('en-PH', {
+            style: 'currency',
+            currency: 'PHP',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
         });
-    };
-
-    if (window.showGlobalConfirmation) {
-        window.showGlobalConfirmation(
-            'Delete Payment Record',
-            'This will permanently remove this payment record. This action cannot be undone.',
-            runDelete
-        );
-        return;
     }
 
-    if (confirm('This will permanently remove this payment record. Continue?')) {
-        runDelete();
+    function formatType(value) {
+        const raw = String(value || '').trim();
+        if (!raw) return 'Other';
+        return raw
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (char) => char.toUpperCase());
     }
-};
 
-window.updatePaymentStats = function () {
-    const payments = getPaymentsFromStorage();
-
-    const fmt = (value) => `PHP ${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const setText = (id, text) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = text;
-    };
-
-    const paidPayments = payments.filter((p) => p.status === 'Paid');
-    const pendingPayments = payments.filter((p) => p.status === 'Pending');
-    const overduePayments = payments.filter((p) => p.status === 'Overdue');
-
-    const totalRevenue = paidPayments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-    const pendingAmount = pendingPayments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-    const overdueAmount = overduePayments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-
-    setText('statTotalRevenue', fmt(totalRevenue));
-    setText('statPendingPayments', fmt(pendingAmount));
-    setText('statOverdueAmount', fmt(overdueAmount));
-    setText('statTotalTransactions', payments.length);
-
-    setText('badgeTotalRevenue', `${paidPayments.length} paid`);
-    setText('badgePendingPayments', `${pendingPayments.length} pending`);
-    setText('badgeOverdueAmount', `${overduePayments.length} overdue`);
-    setText('badgeTotalTransactions', `${payments.length} records`);
-};
-
-document.addEventListener('DOMContentLoaded', async () => {
-    window.renderPaymentsTable();
-    window.updatePaymentStats();
-
-    await hydratePaymentsFromFirestore();
-    window.renderPaymentsTable();
-    window.updatePaymentStats();
-    startPaymentsRealtimeSync();
-
-    window.addEventListener('beforeunload', () => {
-        if (typeof unsubscribePaymentsSync === 'function') {
-            unsubscribePaymentsSync();
-            unsubscribePaymentsSync = null;
+    function getStatusClass(status) {
+        if (typeof window.getPaymentStatusClass === 'function') {
+            return window.getPaymentStatusClass(status);
         }
+        const normalized = String(status || '').trim().toLowerCase().replace(/\s+/g, '-');
+        return normalized ? `status-${normalized}` : '';
+    }
+
+    function saveArrayCache(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(Array.isArray(value) ? value : []));
+        } catch (error) {
+            console.warn(`Failed to save ${key} cache:`, error);
+        }
+    }
+
+    function readArrayCache(key) {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+        } catch {
+            return [];
+        }
+    }
+
+    function normalizeChargeDoc(raw, id = '') {
+        const amountDue = Math.max(0, toNumber(raw?.amountDue, 0));
+        const amountPaid = Math.max(0, toNumber(raw?.amountPaid, 0));
+        const balance = Math.max(0, toNumber(raw?.balance, amountDue - amountPaid));
+
+        return {
+            id: normalizeText(raw?.id || id),
+            tenantUid: normalizeText(raw?.tenantUid),
+            tenantId: raw?.tenantId ?? '',
+            tenantEmail: normalizeEmail(raw?.tenantEmail),
+            tenantName: normalizeText(raw?.tenantName || raw?.tenant),
+            room: normalizeText(raw?.room),
+            chargeType: normalizeText(raw?.chargeType || 'other').toLowerCase(),
+            billingPeriod: normalizeText(raw?.billingPeriod),
+            dueDate: toYmd(raw?.dueDate),
+            amountDue,
+            amountPaid,
+            balance,
+            status: normalizeText(raw?.status || 'Pending') || 'Pending',
+            source: normalizeText(raw?.source),
+            createdAt: toYmd(raw?.createdAt),
+            updatedAt: toYmd(raw?.updatedAt),
+        };
+    }
+
+    function normalizePaymentEventDoc(raw, id = '') {
+        const totalAmount = Math.max(0, toNumber(raw?.totalAmount, toNumber(raw?.amount, 0)));
+        const allocatedAmount = Math.max(0, toNumber(raw?.allocatedAmount, totalAmount));
+        const unappliedAmount = Math.max(0, toNumber(raw?.unappliedAmount, Math.max(0, totalAmount - allocatedAmount)));
+        const allocations = Array.isArray(raw?.allocations)
+            ? raw.allocations.map((entry) => ({
+                chargeId: normalizeText(entry?.chargeId),
+                appliedAmount: Math.max(0, toNumber(entry?.appliedAmount, 0)),
+            })).filter((entry) => entry.chargeId)
+            : [];
+
+        return {
+            id: normalizeText(raw?.id || id),
+            tenantUid: normalizeText(raw?.tenantUid),
+            tenantId: raw?.tenantId ?? '',
+            tenantEmail: normalizeEmail(raw?.tenantEmail),
+            tenantName: normalizeText(raw?.tenantName || raw?.tenant),
+            room: normalizeText(raw?.room),
+            totalAmount,
+            allocatedAmount,
+            unappliedAmount,
+            method: normalizeText(raw?.method || 'Cash') || 'Cash',
+            referenceNumber: normalizeText(raw?.referenceNumber),
+            paidOn: toYmd(raw?.paidOn),
+            status: normalizeText(raw?.status || 'Posted') || 'Posted',
+            notes: normalizeText(raw?.notes),
+            allocations,
+            createdAt: toYmd(raw?.createdAt),
+            updatedAt: toYmd(raw?.updatedAt),
+            voidReason: normalizeText(raw?.voidReason),
+        };
+    }
+
+    function isV2PaymentEvent(raw) {
+        if (!raw || typeof raw !== 'object') return false;
+        const status = String(raw.status || '').trim().toLowerCase();
+        return status === 'posted' || status === 'voided' || Array.isArray(raw.allocations) || raw.totalAmount != null;
+    }
+
+    function normalizeLegacyStatus(status) {
+        const raw = String(status || '').trim().toLowerCase();
+        if (raw === 'overdue') return 'Overdue';
+        if (raw === 'paid') return 'Paid';
+        return 'Pending';
+    }
+
+    function toChargeTypeFromLegacy(type) {
+        const raw = String(type || '').trim().toLowerCase();
+        if (raw.includes('monthly')) return 'monthly_rent';
+        if (raw.includes('util')) return 'utilities';
+        if (raw.includes('deposit') || raw.includes('downpayment')) return 'deposit';
+        if (raw.includes('damage')) return 'damages';
+        return 'other';
+    }
+
+    function toBillingPeriodFromLegacy(record) {
+        const due = toYmd(record?.dueDate || record?.paidOn || record?.createdAt);
+        if (due) return due.slice(0, 7);
+        const now = new Date();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        return `${now.getFullYear()}-${month}`;
+    }
+
+    function sortCharges(list) {
+        return [...list].sort((a, b) => {
+            const dueSort = String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31'));
+            if (dueSort !== 0) return dueSort;
+            const tenantSort = String(a.tenantName || '').localeCompare(String(b.tenantName || ''));
+            if (tenantSort !== 0) return tenantSort;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+        });
+    }
+
+    function sortPaymentEvents(list) {
+        return [...list].sort((a, b) => {
+            const dateSort = String(b.paidOn || '').localeCompare(String(a.paidOn || ''));
+            if (dateSort !== 0) return dateSort;
+            return String(b.id || '').localeCompare(String(a.id || ''));
+        });
+    }
+
+    function buildLegacyFallback(primaryRows, legacyRows) {
+        const mergedLegacy = new Map();
+
+        legacyRows.forEach((row) => {
+            const id = normalizeText(row?.id);
+            if (!id || isV2PaymentEvent(row)) return;
+            mergedLegacy.set(id, { ...row, id, _source: 'managed_payments' });
+        });
+
+        primaryRows.forEach((row) => {
+            const id = normalizeText(row?.id);
+            if (!id || isV2PaymentEvent(row)) return;
+            mergedLegacy.set(id, { ...row, id, _source: 'payments' });
+        });
+
+        const charges = [];
+        const events = [];
+
+        [...mergedLegacy.values()].forEach((row) => {
+            const status = normalizeLegacyStatus(row.status);
+            const amount = Math.max(0, toNumber(row.amount, 0));
+            const billingPeriod = toBillingPeriodFromLegacy(row);
+            const chargeId = `legacy_${normalizeText(row.id)}`;
+            const paidOn = status === 'Paid' ? (toYmd(row.paidOn) || toYmd(row.dueDate)) : '';
+            const dueDate = toYmd(row.dueDate) || paidOn;
+
+            const amountPaid = status === 'Paid' ? amount : 0;
+            const balance = Math.max(0, amount - amountPaid);
+
+            charges.push(normalizeChargeDoc({
+                id: chargeId,
+                tenantUid: normalizeText(row.tenantUid),
+                tenantId: row.tenantId ?? '',
+                tenantEmail: normalizeEmail(row.tenantEmail),
+                tenantName: normalizeText(row.tenant),
+                room: normalizeText(row.room),
+                chargeType: toChargeTypeFromLegacy(row.type),
+                billingPeriod,
+                dueDate,
+                amountDue: amount,
+                amountPaid,
+                balance,
+                status,
+                source: 'migrated',
+            }, chargeId));
+
+            if (status === 'Paid') {
+                const eventId = `legacy_evt_${normalizeText(row.id)}`;
+                events.push(normalizePaymentEventDoc({
+                    id: eventId,
+                    tenantUid: normalizeText(row.tenantUid),
+                    tenantId: row.tenantId ?? '',
+                    tenantEmail: normalizeEmail(row.tenantEmail),
+                    tenantName: normalizeText(row.tenant),
+                    room: normalizeText(row.room),
+                    totalAmount: amount,
+                    allocatedAmount: amount,
+                    unappliedAmount: 0,
+                    method: normalizeText(row.method || 'Cash') || 'Cash',
+                    referenceNumber: normalizeText(row.referenceNumber),
+                    paidOn,
+                    status: 'Posted',
+                    notes: normalizeText(row.notes),
+                    allocations: [{ chargeId, appliedAmount: amount }],
+                }, eventId));
+            }
+        });
+
+        return {
+            charges: sortCharges(charges),
+            paymentEvents: sortPaymentEvents(events),
+        };
+    }
+
+    async function fetchV2Charges() {
+        if (!window.db) return [];
+        const snap = await window.db.collection('charges').get();
+        return sortCharges(snap.docs.map((doc) => normalizeChargeDoc(doc.data(), doc.id)));
+    }
+
+    async function fetchV2PaymentEvents() {
+        if (!window.db) return [];
+        const snap = await window.db.collection('payments').get();
+        const events = snap.docs
+            .map((doc) => normalizePaymentEventDoc(doc.data(), doc.id))
+            .filter((row) => {
+                const status = String(row.status || '').trim().toLowerCase();
+                return status === 'posted' || status === 'voided' || row.totalAmount > 0;
+            });
+        return sortPaymentEvents(events);
+    }
+
+    async function fetchLegacyCollections() {
+        if (!window.db) return { primaryRows: [], legacyRows: [] };
+
+        const [primarySnap, legacySnap] = await Promise.all([
+            window.db.collection('payments').get().catch(() => null),
+            window.db.collection('managed_payments').get().catch(() => null),
+        ]);
+
+        const primaryRows = primarySnap ? primarySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
+        const legacyRows = legacySnap ? legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
+        return { primaryRows, legacyRows };
+    }
+
+    function syncCompatibilityCache(charges, paymentEvents) {
+        const legacyRows = [];
+
+        (charges || []).forEach((charge) => {
+            if (String(charge.status || '').toLowerCase() === 'voided') return;
+            legacyRows.push({
+                id: `charge:${charge.id}`,
+                tenantId: charge.tenantId,
+                tenantEmail: charge.tenantEmail,
+                tenant: charge.tenantName,
+                room: charge.room,
+                type: formatType(charge.chargeType),
+                amount: charge.amountDue,
+                dueDate: charge.dueDate,
+                paidOn: '',
+                status: String(charge.status || '').toLowerCase() === 'paid' ? 'Paid' : (String(charge.status || '').toLowerCase() === 'overdue' ? 'Overdue' : 'Pending'),
+                method: 'N/A',
+            });
+        });
+
+        (paymentEvents || []).forEach((event) => {
+            if (String(event.status || '').toLowerCase() !== 'posted') return;
+            legacyRows.push({
+                id: `event:${event.id}`,
+                tenantId: event.tenantId,
+                tenantEmail: event.tenantEmail,
+                tenant: event.tenantName,
+                room: event.room,
+                type: 'Payment Event',
+                amount: event.totalAmount,
+                dueDate: event.paidOn,
+                paidOn: event.paidOn,
+                status: 'Paid',
+                method: event.method,
+            });
+        });
+
+        saveArrayCache(CACHE_KEYS.LEGACY_PAYMENTS, legacyRows);
+        if (window.QuartoState?.savePayments) {
+            window.QuartoState.savePayments(legacyRows);
+        }
+    }
+
+    function renderChargeRows(charges) {
+        const tbody = document.getElementById('chargesTableBody');
+        if (!tbody) return;
+
+        tbody.innerHTML = '';
+
+        if (!charges.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px;">No charge records found.</td></tr>';
+            return;
+        }
+
+        charges.forEach((charge) => {
+            const row = document.createElement('tr');
+            const statusClass = getStatusClass(charge.status);
+            row.dataset.searchText = [
+                charge.tenantName,
+                charge.tenantEmail,
+                charge.room,
+                charge.billingPeriod,
+                charge.chargeType,
+                charge.status,
+            ].join(' ').toLowerCase();
+            row.dataset.status = String(charge.status || '').toLowerCase();
+            row.dataset.tableType = 'charge';
+
+            row.innerHTML = `
+                <td>${charge.tenantName || '-'}</td>
+                <td>${formatType(charge.chargeType)}</td>
+                <td>${charge.billingPeriod || '-'}</td>
+                <td>${charge.dueDate || '-'}</td>
+                <td>${formatCurrency(charge.amountDue)}</td>
+                <td>${formatCurrency(charge.amountPaid)}</td>
+                <td>${formatCurrency(charge.balance)}</td>
+                <td><span class="payment-status ${statusClass}">${charge.status || '-'}</span></td>
+            `;
+
+            tbody.appendChild(row);
+        });
+    }
+
+    function renderPaymentEventRows(paymentEvents) {
+        const tbody = document.getElementById('paymentEventsTableBody');
+        if (!tbody) return;
+
+        tbody.innerHTML = '';
+
+        if (!paymentEvents.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px;">No payment events found.</td></tr>';
+            return;
+        }
+
+        paymentEvents.forEach((event) => {
+            const row = document.createElement('tr');
+            const statusClass = getStatusClass(event.status);
+            const isVoided = String(event.status || '').toLowerCase() === 'voided';
+            row.dataset.searchText = [
+                event.tenantName,
+                event.tenantEmail,
+                event.room,
+                event.method,
+                event.referenceNumber,
+                event.voidReason,
+                event.status,
+                event.paidOn,
+            ].join(' ').toLowerCase();
+            row.dataset.status = String(event.status || '').toLowerCase();
+            row.dataset.tableType = 'event';
+
+            const methodLine = `${event.method || '-'}${event.referenceNumber ? ` • Ref: ${event.referenceNumber}` : ''}`;
+            const voidReasonLine = isVoided
+                ? `<div class="void-reason">${event.voidReason ? `Reason: ${escapeHtml(event.voidReason)}` : 'Reason: N/A'}</div>`
+                : '';
+
+            row.innerHTML = `
+                <td>${event.paidOn || '-'}</td>
+                <td>${event.tenantName || '-'}</td>
+                <td>${escapeHtml(methodLine)}${voidReasonLine}</td>
+                <td>${formatCurrency(event.totalAmount)}</td>
+                <td>${formatCurrency(event.allocatedAmount)}</td>
+                <td>${formatCurrency(event.unappliedAmount)}</td>
+                <td><span class="payment-status ${statusClass}">${event.status || '-'}</span></td>
+                <td class="actions">
+                    <button class="btn btn-sm btn-secondary" onclick="window.printPaymentEventReceipt('${event.id}')" title="Print Receipt">Print</button>
+                    ${isVoided
+                    ? `<button class="btn btn-sm btn-danger" disabled title="Already Voided">Voided</button>`
+                    : `<button class="btn btn-sm btn-danger" onclick="window.voidPaymentEvent('${event.id}')" title="Void Payment">Void</button>`
+                }
+                </td>
+            `;
+
+            tbody.appendChild(row);
+        });
+    }
+
+    function renderStats(charges, paymentEvents) {
+        const openCharges = (charges || []).filter((charge) => {
+            const status = String(charge.status || '').toLowerCase();
+            return status !== 'voided' && charge.balance > 0;
+        });
+
+        const overdueCharges = openCharges.filter((charge) => String(charge.status || '').toLowerCase() === 'overdue');
+        const postedEvents = (paymentEvents || []).filter((event) => String(event.status || '').toLowerCase() === 'posted');
+
+        const totalOutstanding = openCharges.reduce((sum, charge) => sum + Number(charge.balance || 0), 0);
+        const overdueBalance = overdueCharges.reduce((sum, charge) => sum + Number(charge.balance || 0), 0);
+        const collected = postedEvents.reduce((sum, event) => sum + Number(event.totalAmount || 0), 0);
+
+        const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        };
+
+        setText('statTotalOutstanding', formatCurrency(totalOutstanding));
+        setText('statOverdueBalance', formatCurrency(overdueBalance));
+        setText('statCollected', formatCurrency(collected));
+        setText('statOpenCharges', openCharges.length);
+
+        setText('badgeTotalOutstanding', `${openCharges.length} open`);
+        setText('badgeOverdueBalance', `${overdueCharges.length} overdue`);
+        setText('badgeCollected', `${postedEvents.length} posted`);
+        setText('badgeOpenCharges', `${charges.length} total charges`);
+    }
+
+    function renderAll() {
+        renderChargeRows(state.charges || []);
+        renderPaymentEventRows(state.paymentEvents || []);
+        renderStats(state.charges || [], state.paymentEvents || []);
+
+        if (typeof window.filterPayments === 'function') {
+            window.filterPayments();
+        }
+    }
+
+    async function loadData() {
+        try {
+            const [v2Charges, v2Events] = await Promise.all([
+                fetchV2Charges(),
+                fetchV2PaymentEvents(),
+            ]);
+
+            let charges = v2Charges;
+            let paymentEvents = v2Events;
+
+            if (charges.length === 0 && paymentEvents.length === 0) {
+                const { primaryRows, legacyRows } = await fetchLegacyCollections();
+                const legacy = buildLegacyFallback(primaryRows, legacyRows);
+                charges = legacy.charges;
+                paymentEvents = legacy.paymentEvents;
+            }
+
+            state.charges = charges;
+            state.paymentEvents = paymentEvents;
+
+            saveArrayCache(CACHE_KEYS.CHARGES, charges);
+            saveArrayCache(CACHE_KEYS.PAYMENT_EVENTS, paymentEvents);
+            syncCompatibilityCache(charges, paymentEvents);
+        } catch (error) {
+            console.error('Failed to load payment tracking data from Firestore:', error);
+
+            state.charges = readArrayCache(CACHE_KEYS.CHARGES);
+            state.paymentEvents = readArrayCache(CACHE_KEYS.PAYMENT_EVENTS);
+
+            if (window.showNotification) {
+                window.showNotification('Using local cache: Firestore sync unavailable.', 'error');
+            }
+        }
+
+        renderAll();
+    }
+
+    async function refresh() {
+        await loadData();
+    }
+
+    state.refresh = refresh;
+
+    window.refreshPaymentsV2 = refresh;
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        await refresh();
     });
-});
+})();

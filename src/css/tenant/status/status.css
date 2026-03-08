@@ -141,6 +141,11 @@
     color: #92400e;
 }
 
+.badge-partially-paid {
+    background: #fde68a;
+    color: #92400e;
+}
+
 .badge-rejected {
     background: #fee2e2;
     color: #991b1b;

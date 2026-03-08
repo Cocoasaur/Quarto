@@ -3,6 +3,9 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 const tenantStatusState = window.QuartoState || null;
+const paymentStatusEngine = window.QuartoPaymentStatus || null;
+const TENANT_TIME_ZONE = 'Asia/Manila';
+let statusRealtimeUnsubs = [];
 
 function normalizeEmail(value) {
     return String(value || '').trim().toLowerCase();
@@ -91,11 +94,66 @@ function mapPaymentStatus(rawStatus) {
     if (key === 'pending') {
         return { label: 'Pending', className: 'badge-pending' };
     }
+    if (key === 'partially paid' || key === 'partially_paid' || key === 'partially-paid') {
+        return { label: 'Partially Paid', className: 'badge-partially-paid' };
+    }
     if (key === 'unpaid' || key === 'inactive' || key === 'no active lease') {
-        return { label: 'Unpaid', className: 'badge-unpaid' };
+        return { label: 'Pending', className: 'badge-pending' };
     }
 
-    return { label: 'Unpaid', className: 'badge-unpaid' };
+    return { label: 'Pending', className: 'badge-pending' };
+}
+
+function mapDownpaymentStatus(rawStatus) {
+    const key = String(rawStatus || '').trim().toLowerCase();
+    if (key === 'paid' || key === 'exempt') {
+        return { label: key === 'exempt' ? 'Exempt' : 'Paid', className: 'badge-paid' };
+    }
+    if (key === 'overdue') {
+        return { label: 'Overdue', className: 'badge-overdue' };
+    }
+    if (key === 'partially paid' || key === 'partially_paid' || key === 'partially-paid') {
+        return { label: 'Partially Paid', className: 'badge-partially-paid' };
+    }
+    if (key === 'missing') {
+        return { label: 'Missing', className: 'badge-pending' };
+    }
+    return { label: 'Pending', className: 'badge-pending' };
+}
+
+function derivePaymentStatusFromCharges(rows) {
+    const charges = Array.isArray(rows) ? rows : [];
+    if (charges.length === 0) return '';
+
+    if (paymentStatusEngine?.deriveTenantStatus) {
+        const todayYmd = paymentStatusEngine.getCurrentYmdInTimezone
+            ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
+            : '';
+        return paymentStatusEngine.deriveTenantStatus(charges, todayYmd, TENANT_TIME_ZONE);
+    }
+
+    let hasOpenBalance = false;
+    let hasOverdue = false;
+    let hasPartial = false;
+
+    charges.forEach((charge) => {
+        const status = String(charge?.status || '').trim().toLowerCase();
+        if (status === 'voided') return;
+
+        const amountDue = Number(charge?.amountDue || 0);
+        const amountPaid = Number(charge?.amountPaid || 0);
+        const balance = Number(charge?.balance ?? (amountDue - amountPaid));
+        if (!(balance > 0)) return;
+
+        hasOpenBalance = true;
+        if (status === 'overdue') hasOverdue = true;
+        if (status === 'partially paid' || status === 'partially_paid') hasPartial = true;
+    });
+
+    if (!hasOpenBalance) return 'paid';
+    if (hasOverdue) return 'overdue';
+    if (hasPartial) return 'partially paid';
+    return 'pending';
 }
 
 function getManagedSortScore(record) {
@@ -191,6 +249,7 @@ function renderLoadingState() {
     setText('moveInDate', '...');
     setBadge('accountStatus', 'Loading...', 'badge-pending');
     setBadge('paymentStatus', 'Loading...', 'badge-pending');
+    setBadge('downpaymentStatus', 'Loading...', 'badge-pending');
 }
 
 function renderFallbackFromCache(user) {
@@ -213,46 +272,90 @@ function renderFallbackFromCache(user) {
         floor: '',
         moveInDate: cachedTenant.checkin || cachedTenant.registrationDate || null,
         accountStatus: approvalState || 'pending',
-        paymentStatus: cachedTenant.status || cachedTenant.paymentStatus || 'unpaid',
+        paymentStatus: cachedTenant.status || cachedTenant.paymentStatus || 'pending',
+        downpaymentStatus: cachedTenant.downpaymentState || 'missing',
         hasTenantRecord: Boolean(cachedTenant.uid || cachedTenant.email)
     });
 }
 
-async function loadTenantStatusFromFirestore(user) {
+function clearStatusSubscriptions() {
+    (statusRealtimeUnsubs || []).forEach((unsubscribe) => {
+        if (typeof unsubscribe === 'function') unsubscribe();
+    });
+    statusRealtimeUnsubs = [];
+}
+
+function subscribeTenantStatusRealtime(user) {
     const uid = normalizeText(user?.uid);
-    const email = normalizeEmail(user?.email);
 
-    const tenantRef = window.db.collection('tenants').doc(uid);
-    const managedByUidRef = window.db.collection('managed_tenants').where('uid', '==', uid).limit(3);
-    const fetches = [tenantRef.get(), managedByUidRef.get()];
-
-    if (email) {
-        fetches.push(window.db.collection('managed_tenants').where('email', '==', email).limit(3).get());
+    if (!uid || !window.db?.collection) {
+        renderFallbackFromCache(user);
+        return;
     }
 
-    const [tenantSnap, managedUidSnap, managedEmailSnap] = await Promise.all(fetches);
-    const tenantProfile = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+    const liveState = {
+        tenantProfile: {},
+        tenantExists: false,
+        charges: [],
+    };
 
-    const managedCandidates = [
-        ...(managedUidSnap?.docs || []).map((doc) => ({ ...(doc.data() || {}), _docId: doc.id })),
-        ...(managedEmailSnap?.docs || []).map((doc) => ({ ...(doc.data() || {}), _docId: doc.id }))
-    ];
-    const managedTenant = pickManagedTenantRecord(managedCandidates);
+    const renderLiveState = async () => {
+        const roomFromCharges = (liveState.charges || [])
+            .map((charge) => normalizeText(charge?.room))
+            .find(Boolean) || '';
+        const roomNumber = resolveRoomNumber(null, liveState.tenantProfile) || roomFromCharges;
+        const floor = await fetchFloorByRoom(roomNumber);
+        const moveInDate = resolveMoveInValue(null, liveState.tenantProfile);
+        const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
+            ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
+            : '';
+        const billingSnapshot = paymentStatusEngine?.deriveTenantBillingSnapshot
+            ? paymentStatusEngine.deriveTenantBillingSnapshot(liveState.tenantProfile || {}, liveState.charges || [], todayYmd, TENANT_TIME_ZONE)
+            : { paymentStatus: derivePaymentStatusFromCharges(liveState.charges || []), downpaymentState: 'missing' };
+        const paymentStatus = normalizeText(
+            billingSnapshot?.paymentStatus
+            || derivePaymentStatusFromCharges(liveState.charges || [])
+            || 'pending'
+        );
+        const downpaymentStatus = normalizeText(
+            billingSnapshot?.downpaymentState
+            || liveState.tenantProfile?.downpaymentState
+            || 'missing'
+        );
+        const accountStatus = normalizeText(liveState.tenantProfile?.approvalState || 'pending');
 
-    const roomNumber = resolveRoomNumber(managedTenant, tenantProfile);
-    const floor = await fetchFloorByRoom(roomNumber);
-    const moveInDate = resolveMoveInValue(managedTenant, tenantProfile);
-    const paymentStatus = normalizeText(managedTenant?.status || managedTenant?.paymentStatus || '');
-    const accountStatus = normalizeText(tenantProfile?.approvalState || managedTenant?.approvalState || '');
+        renderStatus({
+            roomNumber,
+            floor,
+            moveInDate,
+            accountStatus,
+            paymentStatus,
+            downpaymentStatus,
+            hasTenantRecord: Boolean(liveState.tenantExists)
+        });
+    };
 
-    renderStatus({
-        roomNumber,
-        floor,
-        moveInDate,
-        accountStatus,
-        paymentStatus,
-        hasTenantRecord: tenantSnap.exists || Boolean(managedTenant)
+    const tenantRef = window.db.collection('tenants').doc(uid);
+    const chargesByUidRef = window.db.collection('charges').where('tenantUid', '==', uid).limit(200);
+
+    const unsubTenant = tenantRef.onSnapshot((snapshot) => {
+        liveState.tenantExists = snapshot.exists;
+        liveState.tenantProfile = snapshot.exists ? (snapshot.data() || {}) : {};
+        void renderLiveState();
+    }, (error) => {
+        console.error('Tenant profile realtime listener failed:', error);
+        renderFallbackFromCache(user);
     });
+
+    const unsubCharges = chargesByUidRef.onSnapshot((snapshot) => {
+        liveState.charges = (snapshot.docs || []).map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+        void renderLiveState();
+    }, (error) => {
+        console.error('Charges realtime listener failed:', error);
+        renderFallbackFromCache(user);
+    });
+
+    statusRealtimeUnsubs = [unsubTenant, unsubCharges];
 }
 
 async function initStatusPage() {
@@ -265,12 +368,14 @@ async function initStatusPage() {
 
     window.auth.onAuthStateChanged(async (user) => {
         if (!user) {
+            clearStatusSubscriptions();
             window.location.href = '../auth/sign-in.html';
             return;
         }
 
         try {
-            await loadTenantStatusFromFirestore(user);
+            clearStatusSubscriptions();
+            subscribeTenantStatusRealtime(user);
         } catch (error) {
             console.error('Failed to load tenant status from Firestore:', error);
             renderFallbackFromCache(user);

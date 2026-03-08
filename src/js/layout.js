@@ -244,6 +244,51 @@ document.addEventListener("DOMContentLoaded", async () => {
         window.addEventListener('beforeunload', detach);
     }
 
+    function bindTenantRealtimeAccessGuard() {
+        if (!window.db || !window.auth) return;
+
+        let unsubscribe = null;
+
+        const handleLogout = () => {
+            if (state?.clearActiveSession) {
+                state.clearActiveSession();
+            }
+            window.auth.signOut().then(() => {
+                redirect('../auth/sign-in.html');
+            }).catch(() => {
+                redirect('../auth/sign-in.html');
+            });
+        };
+
+        window.auth.onAuthStateChanged((user) => {
+            if (unsubscribe) {
+                unsubscribe();
+                unsubscribe = null;
+            }
+
+            if (user && user.uid) {
+                unsubscribe = window.db.collection('tenants').doc(user.uid).onSnapshot((doc) => {
+                    // If the doc is deleted entirely
+                    if (!doc.exists) {
+                        handleLogout();
+                    } else {
+                        // Or if the approval state changes to rejected
+                        const data = doc.data() || {};
+                        if (data.approvalState === 'rejected') {
+                            handleLogout();
+                        }
+                    }
+                }, (error) => {
+                    console.warn("Realtime access guard error:", error);
+                    // If the user loses read access to their own doc, they are likely deleted
+                    if (error.code === 'permission-denied') {
+                        handleLogout();
+                    }
+                });
+            }
+        });
+    }
+
     try {
         // Fetch Components concurrently
         const [sidebarHtml, topbarHtml] = await Promise.all([
@@ -406,6 +451,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         if (isTenant) {
             bindTenantRequestCollectionSync();
+            bindTenantRealtimeAccessGuard();
         }
 
         // Dispatch Event

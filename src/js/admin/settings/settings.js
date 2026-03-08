@@ -4,7 +4,9 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadSettings();
+    loadSettings().catch((error) => {
+        console.warn('Settings load fallback to local cache only:', error);
+    });
 
     const propertyForm = document.getElementById('propertyForm');
     if (propertyForm) {
@@ -17,7 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-function loadSettings() {
+async function loadSettings() {
     // Property Info
     const propertyInfo = JSON.parse(localStorage.getItem('quarto_property_info')) || {
         propertyName: '',
@@ -75,6 +77,22 @@ function loadSettings() {
     };
     const dueDateSelect = document.getElementById('dueDate');
     if (dueDateSelect) dueDateSelect.value = paymentSettings.dueDate;
+
+    if (window.db && dueDateSelect) {
+        try {
+            const paymentSnap = await window.db.collection('settings').doc('payment').get();
+            if (paymentSnap.exists) {
+                const remote = paymentSnap.data() || {};
+                const remoteDueDay = String(remote.dueDate ?? remote.dueDay ?? '').trim();
+                if (remoteDueDay) {
+                    dueDateSelect.value = remoteDueDay;
+                    localStorage.setItem('quarto_payment_settings', JSON.stringify({ dueDate: remoteDueDay }));
+                }
+            }
+        } catch (error) {
+            console.warn('Could not load payment settings from Firestore:', error);
+        }
+    }
 }
 
 function handlePropertySave(e) {
@@ -93,5 +111,16 @@ function handlePaymentSettingsSave(e) {
         dueDate: document.getElementById('dueDate').value
     };
     localStorage.setItem('quarto_payment_settings', JSON.stringify(paymentSettings));
+
+    if (window.db) {
+        window.db.collection('settings').doc('payment').set({
+            dueDate: paymentSettings.dueDate,
+            dueDay: Number(paymentSettings.dueDate),
+            updatedAt: new Date().toISOString()
+        }, { merge: true }).catch((error) => {
+            console.warn('Could not sync payment settings to Firestore:', error);
+        });
+    }
+
     if (window.showNotification) window.showNotification('Payment settings saved successfully!', 'success');
 }

@@ -140,6 +140,8 @@ function updateChart(chartType, period, buttonEl) {
         suffix = '';
     }
 
+    if (!chart) return;
+
     const newData = getChartData(chartType, period);
 
     chart.data.labels = newData.labels;
@@ -153,6 +155,7 @@ function updateChart(chartType, period, buttonEl) {
 
 window.updateAllCharts = function() {
     try {
+        if (!revenueChart || !occupancyChart || !paymentChart) return;
         const revenuePeriod = document.querySelector('.chart-card:nth-child(1) .chart-btn.active').textContent.toLowerCase();
         updateChart('revenue', revenuePeriod, null);
     

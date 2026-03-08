@@ -56,7 +56,12 @@ function filterTenants() {
         const tenantName = row.cells[0].textContent.toLowerCase();
         const roomNumber = row.cells[1].textContent;
         const tenantId = row.getAttribute('data-id');
-        const tenant = (window.tenants || []).find(item => String(item.id) === String(tenantId));
+        const tenant = (window.tenants || []).find((item) => {
+            const rowId = String(tenantId || '').trim();
+            return String(item?.id || '').trim() === rowId
+                || String(item?._docId || '').trim() === rowId
+                || String(item?.uid || '').trim() === rowId;
+        });
         const tenantEmail = String(tenant?.email || '').toLowerCase();
 
         const matchesSearch = tenantName.includes(searchText) || roomNumber.includes(searchText) || tenantEmail.includes(searchText);

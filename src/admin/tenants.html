@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="../css/admin/tenants/send-notice.css">
     <link rel="stylesheet" href="../css/admin/tenants/render-tenants.css">
     <script src="../js/shared/local-state.js"></script>
+    <script src="../js/shared/payment-status-engine.js"></script>
     <script src="../js/layout.js" defer></script>
 </head>
 
@@ -27,7 +28,8 @@
                 </p>
             </div>
             <div class="header-actions">
-                <button class="btn-primary pending-approvals-btn" id="pendingApprovalsBtn" aria-label="Pending Approvals">
+                <button class="btn-primary pending-approvals-btn" id="pendingApprovalsBtn"
+                    aria-label="Pending Approvals">
                     Pending Approvals
                     <span class="pending-approvals-badge" id="pendingApprovalsBadge" hidden>0</span>
                 </button>
@@ -67,6 +69,7 @@
     <script src="../js/admin/tenants/view-tenant.js"></script>
     <script src="../js/admin/tenants/edit-tenant.js"></script>
     <script src="../js/admin/tenants/delete-tenant.js"></script>
+    <script src="../js/admin/payments/payments-simplified.js"></script>
     <script src="../js/admin/tenants/record-payment.js"></script>
     <script src="../js/admin/tenants/send-notice.js"></script>
 

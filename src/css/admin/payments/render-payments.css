@@ -9,17 +9,17 @@
 
 .data-table .actions {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 6px;
     justify-content: flex-start;
-    width: 30px;
+    min-width: max-content;
 }
 
 .data-table .actions .btn-sm {
-    padding: 7px 1px;
+    padding: 7px 10px;
     font-size: 0.85rem;
     line-height: 1.2;
-    flex: 0 1 calc(50% - 4px);
+    flex: 0 0 auto;
     text-align: center;
 }
 

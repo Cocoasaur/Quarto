@@ -1,0 +1,686 @@
+/**
+ * payments-simplified.js
+ * Simplified flat payment system for admin payments page.
+ * CRUD operations on the managed_payments collection.
+ */
+
+(function () {
+    const TIME_ZONE = 'Asia/Manila';
+
+    const pageState = {
+        payments: [],
+        tenants: [],
+    };
+
+    /* ── Helpers ─────────────────────────────────────────────────── */
+
+    function normalizeText(value) {
+        return String(value || '').trim();
+    }
+
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
+    }
+
+    function toNumber(value, fallback = 0) {
+        const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+
+    function roundMoney(value) {
+        return Number(Math.max(0, toNumber(value, 0)).toFixed(2));
+    }
+
+    function formatCurrency(value) {
+        return Number(value || 0).toLocaleString('en-PH', {
+            style: 'currency',
+            currency: 'PHP',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function getCurrentYmd() {
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: TIME_ZONE,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+        const parts = formatter.formatToParts(new Date());
+        const year = parts.find((p) => p.type === 'year')?.value || '1970';
+        const month = parts.find((p) => p.type === 'month')?.value || '01';
+        const day = parts.find((p) => p.type === 'day')?.value || '01';
+        return `${year}-${month}-${day}`;
+    }
+
+    function toYmd(value) {
+        if (!value) return '';
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const d = value.toDate();
+            if (!Number.isNaN(d.getTime())) return d.toISOString().split('T')[0];
+        }
+        if (typeof value === 'object' && typeof value.seconds === 'number') {
+            const d = new Date(value.seconds * 1000);
+            if (!Number.isNaN(d.getTime())) return d.toISOString().split('T')[0];
+        }
+        const raw = normalizeText(value);
+        if (!raw) return '';
+        const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toISOString().split('T')[0];
+    }
+
+    function formatDate(value) {
+        const ymd = toYmd(value);
+        if (!ymd) return '-';
+        const d = new Date(ymd + 'T00:00:00');
+        if (Number.isNaN(d.getTime())) return ymd;
+        return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    }
+
+    function getServerTimestamp() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+        return new Date().toISOString();
+    }
+
+    function notify(message, type = 'success') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+        window.alert(String(message));
+    }
+
+    function composeTenantName(tenant) {
+        const parts = [tenant?.firstName, tenant?.lastName]
+            .map((p) => normalizeText(p))
+            .filter(Boolean)
+            .join(' ');
+        return parts || normalizeText(tenant?.fullName) || normalizeText(tenant?.name) || '';
+    }
+
+    /* ── Payment Status Derivation ───────────────────────────────── */
+
+    function derivePaymentStatus(payment) {
+        const status = normalizeText(payment?.status).toLowerCase();
+        if (status === 'paid') return 'Paid';
+
+        const dueDate = toYmd(payment?.dueDate);
+        const today = getCurrentYmd();
+        if (dueDate && dueDate < today) return 'Overdue';
+        return 'Pending';
+    }
+
+    function getStatusClass(status) {
+        const s = normalizeText(status).toLowerCase().replace(/\s+/g, '-');
+        return s ? `status-${s}` : '';
+    }
+
+    /* ── Normalize Document ──────────────────────────────────────── */
+
+    function normalizePaymentDoc(raw, docId = '') {
+        const amount = roundMoney(raw?.amount);
+        return {
+            id: normalizeText(raw?.id || docId),
+            tenantUid: normalizeText(raw?.tenantUid),
+            tenantName: normalizeText(raw?.tenantName || raw?.tenant),
+            tenantEmail: normalizeEmail(raw?.tenantEmail),
+            room: normalizeText(raw?.room),
+            type: normalizeText(raw?.type) || 'Monthly Rent',
+            amount,
+            dueDate: toYmd(raw?.dueDate),
+            paidOn: toYmd(raw?.paidOn),
+            status: normalizeText(raw?.status) || 'Pending',
+            method: normalizeText(raw?.method) || 'Cash',
+            referenceNumber: normalizeText(raw?.referenceNumber),
+            notes: normalizeText(raw?.notes),
+            createdAt: raw?.createdAt || null,
+            updatedAt: raw?.updatedAt || null,
+        };
+    }
+
+    /* ── Data Loading ────────────────────────────────────────────── */
+
+    async function loadTenants() {
+        if (!window.db) return [];
+        const snap = await window.db.collection('managed_tenants').get();
+        return snap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+    }
+
+    async function loadPayments() {
+        if (!window.db) return [];
+        const snap = await window.db.collection('managed_payments').get();
+        const today = getCurrentYmd();
+
+        return snap.docs.map((doc) => {
+            const payment = normalizePaymentDoc(doc.data(), doc.id);
+            // Re-derive status for non-paid items
+            if (payment.status !== 'Paid') {
+                payment.status = derivePaymentStatus(payment);
+            }
+            return payment;
+        }).sort((a, b) => {
+            // Show by due date ascending, then by name
+            const byDate = String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31'));
+            if (byDate !== 0) return byDate;
+            return String(a.tenantName || '').localeCompare(String(b.tenantName || ''));
+        });
+    }
+
+    /* ── Rendering ───────────────────────────────────────────────── */
+
+    function renderStats() {
+        const payments = pageState.payments;
+        const paid = payments.filter((p) => p.status === 'Paid');
+        const pending = payments.filter((p) => p.status === 'Pending');
+        const overdue = payments.filter((p) => p.status === 'Overdue');
+
+        const totalRevenue = paid.reduce((sum, p) => sum + p.amount, 0);
+        const pendingAmount = pending.reduce((sum, p) => sum + p.amount, 0);
+        const overdueAmount = overdue.reduce((sum, p) => sum + p.amount, 0);
+
+        const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+        };
+
+        setText('statTotalRevenue', formatCurrency(totalRevenue));
+        setText('statPendingPayments', formatCurrency(pendingAmount));
+        setText('statOverdueAmount', formatCurrency(overdueAmount));
+        setText('statTotalTransactions', String(payments.length));
+
+        setText('badgeTotalRevenue', `${paid.length} paid`);
+        setText('badgePendingPayments', `${pending.length} pending`);
+        setText('badgeOverdueAmount', `${overdue.length} overdue`);
+        setText('badgeTotalTransactions', `${payments.length} records`);
+    }
+
+    function renderPaymentsTable() {
+        const tbody = document.getElementById('paymentsTableBody');
+        if (!tbody) return;
+
+        tbody.innerHTML = '';
+
+        if (!pageState.payments.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px;">No payment records found.</td></tr>';
+            return;
+        }
+
+        pageState.payments.forEach((payment) => {
+            const row = document.createElement('tr');
+            const sc = getStatusClass(payment.status);
+            const isPaid = payment.status === 'Paid';
+
+            row.dataset.searchText = [
+                payment.tenantName,
+                payment.tenantEmail,
+                payment.room,
+                payment.type,
+                payment.status,
+                payment.method,
+                payment.dueDate,
+                payment.paidOn,
+            ].join(' ').toLowerCase();
+            row.dataset.status = payment.status.toLowerCase();
+            row.dataset.tenantUid = payment.tenantUid;
+
+            row.innerHTML = `
+                <td>${escapeHtml(payment.tenantName || '-')}</td>
+                <td>${escapeHtml(payment.room || '-')}</td>
+                <td>${escapeHtml(payment.type || '-')}</td>
+                <td>${formatCurrency(payment.amount)}</td>
+                <td>${payment.dueDate || '-'}</td>
+                <td>${payment.paidOn || '-'}</td>
+                <td><span class="payment-status ${sc}">${escapeHtml(payment.status)}</span></td>
+                <td class="actions">
+                    <button class="btn btn-sm btn-info" onclick="window.viewPaymentDetails('${payment.id}')" title="View">View</button>
+                    <button class="btn btn-sm btn-secondary" onclick="window.printPaymentReceipt('${payment.id}')" title="Print">Print</button>
+                    ${isPaid
+                    ? '<button class="btn btn-sm btn-success" disabled title="Already Paid">✓</button>'
+                    : `<button class="btn btn-sm btn-success" onclick="window.markPaymentAsPaid('${payment.id}')" title="Mark as Paid">✓</button>`
+                }
+                    <button class="btn btn-sm btn-danger" onclick="window.deletePaymentRecord('${payment.id}')" title="Delete">Delete</button>
+                </td>
+            `;
+
+            tbody.appendChild(row);
+        });
+    }
+
+    function renderAll() {
+        renderPaymentsTable();
+        renderStats();
+        if (typeof window.filterPayments === 'function') {
+            window.filterPayments();
+        }
+    }
+
+    /* ── Refresh ─────────────────────────────────────────────────── */
+
+    async function refresh() {
+        try {
+            const [payments, tenants] = await Promise.all([
+                loadPayments(),
+                loadTenants(),
+            ]);
+            pageState.payments = payments;
+            pageState.tenants = tenants;
+        } catch (error) {
+            console.error('Failed to load payment data:', error);
+            notify('Failed to load payment data.', 'error');
+        }
+
+        renderAll();
+    }
+
+    window.refreshPayments = refresh;
+    window.refreshPaymentsV2 = refresh; // backward compat
+
+    /* ── Update Tenant Status ────────────────────────────────────── */
+
+    async function updateTenantPaymentStatus(tenantUid) {
+        if (!tenantUid || !window.db) return;
+
+        try {
+            const paymentsSnap = await window.db.collection('managed_payments')
+                .where('tenantUid', '==', tenantUid).get();
+            const payments = paymentsSnap.docs.map((doc) => normalizePaymentDoc(doc.data(), doc.id));
+
+            let status = 'Paid';
+            const unpaid = payments.filter((p) => p.status !== 'Paid');
+            if (unpaid.some((p) => derivePaymentStatus(p) === 'Overdue')) {
+                status = 'Overdue';
+            } else if (unpaid.length > 0) {
+                status = 'Pending';
+            }
+
+            const snap = await window.db.collection('managed_tenants')
+                .where('uid', '==', tenantUid).limit(5).get();
+            const payload = {
+                status,
+                paymentStatus: status,
+                updatedAt: getServerTimestamp(),
+            };
+
+            if (snap.empty) {
+                await window.db.collection('managed_tenants').doc(tenantUid).set(payload, { merge: true });
+            } else {
+                await Promise.all(snap.docs.map((doc) => doc.ref.set(payload, { merge: true })));
+            }
+        } catch (error) {
+            console.warn('Failed to update tenant payment status:', error);
+        }
+    }
+
+    /* ── Add Payment Modal ───────────────────────────────────────── */
+
+    window.showAddPaymentModal = function () {
+        const tenantOptions = pageState.tenants
+            .filter((t) => {
+                const s = normalizeText(t.status || t.paymentStatus).toLowerCase();
+                return s !== 'past' && s !== 'inactive' && s !== 'deleted' && s !== 'rejected';
+            })
+            .map((t) => {
+                const name = composeTenantName(t);
+                const uid = normalizeText(t.uid);
+                const room = normalizeText(t.room);
+                return { uid, name, room };
+            })
+            .filter((t) => t.uid)
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+        const tenantSelectHtml = tenantOptions.map((t) =>
+            `<option value="${escapeHtml(t.uid)}" data-room="${escapeHtml(t.room)}">${escapeHtml(t.name)} — Room ${escapeHtml(t.room || 'N/A')}</option>`
+        ).join('');
+
+        const modal = new Modal({
+            title: '+ Add Payment',
+            width: 'medium',
+            content: `
+                <form id="addPaymentForm" autocomplete="off" style="display:grid; gap:12px;">
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Tenant</label>
+                        <select id="addPaymentTenant" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                            <option value="">Select a tenant...</option>
+                            ${tenantSelectHtml}
+                        </select>
+                    </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Room</label>
+                            <input type="text" id="addPaymentRoom" readonly style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px; background:#f8fafc;" />
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Type</label>
+                            <select id="addPaymentType" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                                <option value="Monthly Rent">Monthly Rent</option>
+                                <option value="Deposit">Deposit</option>
+                                <option value="Utilities">Utilities</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
+                            <input type="number" id="addPaymentAmount" min="0.01" step="0.01" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>
+                            <input type="date" id="addPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                    </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
+                            <select id="addPaymentMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                                <option value="Cash">Cash</option>
+                                <option value="GCash">GCash</option>
+                                <option value="Bank">Bank</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
+                            <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
+                        <textarea id="addPaymentNotes" rows="3" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                    </div>
+                </form>
+            `,
+            confirmText: 'Add Payment',
+            cancelText: 'Cancel',
+            onConfirm: async () => {
+                const tenantSelect = document.getElementById('addPaymentTenant');
+                const tenantUid = normalizeText(tenantSelect?.value);
+                const tenantName = tenantSelect?.selectedOptions?.[0]?.textContent?.split(' — ')[0] || '';
+                const room = normalizeText(document.getElementById('addPaymentRoom')?.value);
+                const type = normalizeText(document.getElementById('addPaymentType')?.value) || 'Monthly Rent';
+                const amount = toNumber(document.getElementById('addPaymentAmount')?.value, 0);
+                const dueDate = normalizeText(document.getElementById('addPaymentDueDate')?.value);
+                const method = normalizeText(document.getElementById('addPaymentMethod')?.value) || 'Cash';
+                const referenceNumber = normalizeText(document.getElementById('addPaymentReference')?.value);
+                const notes = normalizeText(document.getElementById('addPaymentNotes')?.value);
+
+                if (!tenantUid) { notify('Please select a tenant.', 'error'); return; }
+                if (amount <= 0) { notify('Amount must be greater than zero.', 'error'); return; }
+                if (!dueDate) { notify('Due date is required.', 'error'); return; }
+
+                const confirmBtn = modal.overlay?.querySelector('.confirm-action');
+                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Saving...'; }
+
+                try {
+                    const docRef = window.db.collection('managed_payments').doc();
+                    const today = getCurrentYmd();
+                    const status = dueDate < today ? 'Overdue' : 'Pending';
+
+                    await docRef.set({
+                        id: docRef.id,
+                        tenantUid,
+                        tenantName: normalizeText(tenantName),
+                        tenantEmail: '',
+                        room,
+                        type,
+                        amount: roundMoney(amount),
+                        dueDate,
+                        paidOn: '',
+                        status,
+                        method,
+                        referenceNumber,
+                        notes,
+                        createdAt: getServerTimestamp(),
+                        updatedAt: getServerTimestamp(),
+                    });
+
+                    await updateTenantPaymentStatus(tenantUid);
+                    modal.close();
+                    notify('Payment added successfully.', 'success');
+                    await refresh();
+                } catch (error) {
+                    console.error('Failed to add payment:', error);
+                    notify('Failed to add payment: ' + (error.message || 'Unknown error'), 'error');
+                } finally {
+                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Add Payment'; }
+                }
+            },
+        });
+
+        modal.open();
+
+        // Auto-fill room when tenant is selected
+        setTimeout(() => {
+            const tenantSelect = document.getElementById('addPaymentTenant');
+            const roomInput = document.getElementById('addPaymentRoom');
+            if (tenantSelect && roomInput) {
+                tenantSelect.addEventListener('change', () => {
+                    const selected = tenantSelect.selectedOptions?.[0];
+                    roomInput.value = selected?.dataset?.room || '';
+                });
+            }
+        }, 100);
+    };
+
+    /* ── View Payment ────────────────────────────────────────────── */
+
+    window.viewPaymentDetails = function (paymentId) {
+        const payment = pageState.payments.find((p) => p.id === paymentId);
+        if (!payment) { notify('Payment record not found.', 'error'); return; }
+
+        const sc = getStatusClass(payment.status);
+
+        const modal = new Modal({
+            title: 'Payment Details',
+            width: 'medium',
+            showFooter: false,
+            cancelText: 'Close',
+            content: `
+                <div class="payment-view-modal">
+                    <div class="pvm-header-row">
+                        <div class="pvm-name">${escapeHtml(payment.tenantName || 'Unknown Tenant')}</div>
+                        <span class="pvm-status-badge payment-status ${sc}">${escapeHtml(payment.status)}</span>
+                    </div>
+                    <div class="pvm-divider"></div>
+                    <div class="pvm-grid">
+                        <div class="pvm-info-block"><span class="pvm-label">Room</span><span class="pvm-value">${escapeHtml(payment.room || 'N/A')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Type</span><span class="pvm-value">${escapeHtml(payment.type || 'N/A')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Amount</span><span class="pvm-amount">${formatCurrency(payment.amount)}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Due Date</span><span class="pvm-value">${formatDate(payment.dueDate)}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Paid On</span><span class="pvm-value">${payment.paidOn ? formatDate(payment.paidOn) : 'Not yet'}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Method</span><span class="pvm-value">${escapeHtml(payment.method || 'N/A')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Reference #</span><span class="pvm-value">${escapeHtml(payment.referenceNumber || 'N/A')}</span></div>
+                    </div>
+                    ${payment.notes ? `
+                        <div class="pvm-divider"></div>
+                        <div class="pvm-notes-block">
+                            <span class="pvm-label">Notes</span>
+                            <p class="pvm-notes">${escapeHtml(payment.notes)}</p>
+                        </div>
+                    ` : ''}
+                </div>
+            `,
+        });
+
+        modal.open();
+    };
+
+    /* ── Print Receipt ───────────────────────────────────────────── */
+
+    window.printPaymentReceipt = function (paymentId) {
+        const payment = pageState.payments.find((p) => p.id === paymentId);
+        if (!payment) { notify('Payment record not found.', 'error'); return; }
+
+        const printedOn = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+
+        const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Payment Receipt - ${escapeHtml(payment.tenantName)}</title>
+<style>
+body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
+.header { display:flex; justify-content:space-between; margin-bottom: 18px; }
+.title { font-size: 20px; font-weight: 700; }
+.meta { font-size: 12px; color: #475569; }
+.grid { display:grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; margin-bottom: 16px; }
+.label { font-size: 12px; color: #64748b; }
+.value { font-weight: 600; }
+.amount-box { margin-top: 16px; background:#f1f5f9; border-radius:8px; padding:14px; text-align:center; }
+.amount-value { font-size:22px; font-weight:700; color:#059669; }
+</style>
+</head>
+<body>
+<div class="header">
+    <div class="title">Payment Receipt</div>
+    <div class="meta">Printed: ${escapeHtml(printedOn)}</div>
+</div>
+<div class="grid">
+    <div><div class="label">Payment ID</div><div class="value">${escapeHtml(payment.id)}</div></div>
+    <div><div class="label">Status</div><div class="value">${escapeHtml(payment.status)}</div></div>
+    <div><div class="label">Tenant</div><div class="value">${escapeHtml(payment.tenantName || 'N/A')}</div></div>
+    <div><div class="label">Room</div><div class="value">${escapeHtml(payment.room || 'N/A')}</div></div>
+    <div><div class="label">Type</div><div class="value">${escapeHtml(payment.type || 'N/A')}</div></div>
+    <div><div class="label">Due Date</div><div class="value">${escapeHtml(formatDate(payment.dueDate))}</div></div>
+    <div><div class="label">Paid On</div><div class="value">${escapeHtml(payment.paidOn ? formatDate(payment.paidOn) : 'N/A')}</div></div>
+    <div><div class="label">Method</div><div class="value">${escapeHtml(payment.method || 'N/A')}</div></div>
+    <div><div class="label">Reference #</div><div class="value">${escapeHtml(payment.referenceNumber || 'N/A')}</div></div>
+</div>
+<div class="amount-box">
+    <div class="label">Amount</div>
+    <div class="amount-value">${formatCurrency(payment.amount)}</div>
+</div>
+${payment.notes ? `<div style="margin-top:14px;"><div class="label">Notes</div><div style="font-size:13px; color:#6b7280; font-style:italic;">${escapeHtml(payment.notes)}</div></div>` : ''}
+<script>window.onload = function() { window.print(); };<\/script>
+</body>
+</html>`;
+
+        const printWindow = window.open('', '_blank', 'width=900,height=700');
+        if (!printWindow) return;
+        printWindow.document.write(html);
+        printWindow.document.close();
+    };
+
+    /* ── Mark as Paid ────────────────────────────────────────────── */
+
+    window.markPaymentAsPaid = function (paymentId) {
+        const payment = pageState.payments.find((p) => p.id === paymentId);
+        if (!payment) { notify('Payment record not found.', 'error'); return; }
+
+        if (payment.status === 'Paid') {
+            notify('This payment is already marked as paid.', 'info');
+            return;
+        }
+
+        const modal = new Modal({
+            title: 'Mark as Paid',
+            width: 'small',
+            content: `
+                <div style="display:grid; gap:12px;">
+                    <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
+                        <input type="date" id="markPaidDate" value="${getCurrentYmd()}" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
+                        <select id="markPaidMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                            <option value="Cash" ${payment.method === 'Cash' ? 'selected' : ''}>Cash</option>
+                            <option value="GCash" ${payment.method === 'GCash' ? 'selected' : ''}>GCash</option>
+                            <option value="Bank" ${payment.method === 'Bank' ? 'selected' : ''}>Bank</option>
+                            <option value="Other" ${payment.method === 'Other' ? 'selected' : ''}>Other</option>
+                        </select>
+                    </div>
+                </div>
+            `,
+            confirmText: 'Confirm Paid',
+            cancelText: 'Cancel',
+            onConfirm: async () => {
+                const paidOn = normalizeText(document.getElementById('markPaidDate')?.value) || getCurrentYmd();
+                const method = normalizeText(document.getElementById('markPaidMethod')?.value) || 'Cash';
+
+                const confirmBtn = modal.overlay?.querySelector('.confirm-action');
+                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Saving...'; }
+
+                try {
+                    await window.db.collection('managed_payments').doc(paymentId).set({
+                        status: 'Paid',
+                        paidOn,
+                        method,
+                        updatedAt: getServerTimestamp(),
+                    }, { merge: true });
+
+                    await updateTenantPaymentStatus(payment.tenantUid);
+                    modal.close();
+                    notify('Payment marked as paid.', 'success');
+                    await refresh();
+                } catch (error) {
+                    console.error('Failed to mark as paid:', error);
+                    notify('Failed to update: ' + (error.message || 'Unknown error'), 'error');
+                } finally {
+                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm Paid'; }
+                }
+            },
+        });
+
+        modal.open();
+    };
+
+    /* ── Delete Payment ──────────────────────────────────────────── */
+
+    window.deletePaymentRecord = function (paymentId) {
+        const payment = pageState.payments.find((p) => p.id === paymentId);
+        if (!payment) { notify('Payment record not found.', 'error'); return; }
+
+        const modal = new Modal({
+            title: 'Delete Payment',
+            width: 'small',
+            content: `
+                <p style="margin:0; color:#374151;">Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
+                <p style="margin:8px 0 0; font-size:13px; color:#dc2626;">This action cannot be undone.</p>
+            `,
+            confirmText: 'Delete',
+            cancelText: 'Cancel',
+            onConfirm: async () => {
+                const confirmBtn = modal.overlay?.querySelector('.confirm-action');
+                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Deleting...'; }
+
+                try {
+                    await window.db.collection('managed_payments').doc(paymentId).delete();
+                    await updateTenantPaymentStatus(payment.tenantUid);
+                    modal.close();
+                    notify('Payment deleted.', 'success');
+                    await refresh();
+                } catch (error) {
+                    console.error('Failed to delete payment:', error);
+                    notify('Failed to delete: ' + (error.message || 'Unknown error'), 'error');
+                } finally {
+                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
+                }
+            },
+        });
+
+        modal.open();
+    };
+
+    /* ── Init ────────────────────────────────────────────────────── */
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        await refresh();
+    });
+})();

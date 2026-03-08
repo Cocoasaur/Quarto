@@ -5,17 +5,6 @@
 
 const tenantState = window.QuartoState || null;
 
-function normalizeTenantStatusValue(value) {
-    if (tenantState?.normalizeTenantStatus) {
-        return tenantState.normalizeTenantStatus(value);
-    }
-
-    const normalized = String(value || '').trim().toLowerCase();
-    if (normalized === 'paid' || normalized === 'active') return 'Paid';
-    if (normalized === 'overdue') return 'Overdue';
-    return 'Unpaid';
-}
-
 function escapeAttr(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -313,7 +302,6 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
     const checkin = String(nextTenant?.checkin || nextTenant?.checkIn || '').trim();
     const leaseEnd = String(nextTenant?.leaseEnd || '').trim();
     const duration = String(nextTenant?.duration || '').trim();
-    const status = normalizeTenantStatusValue(nextTenant?.status || nextTenant?.paymentStatus);
 
     const managedPayload = {
         room,
@@ -322,8 +310,6 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
         leaseEnd,
         duration,
         rent,
-        status,
-        paymentStatus: status,
         updatedAt
     };
 
@@ -341,8 +327,6 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
             leaseEnd,
             duration,
             rent,
-            status,
-            paymentStatus: status,
             updatedAt
         };
         await window.db.collection('tenants').doc(tenantUid).set(tenantPayload, { merge: true });
@@ -361,7 +345,6 @@ async function saveEditedTenant(updatedTenant) {
     const originalTenant = { ...tenants[index] };
     const previousRoom = String(originalTenant?.room || '').trim();
     const safeCheckin = String(updatedTenant?.checkin || updatedTenant?.checkIn || '').trim();
-    const safeStatus = normalizeTenantStatusValue(updatedTenant?.status || updatedTenant?.paymentStatus);
     const safeRent = toRentNumber(updatedTenant?.rent, originalTenant?.rent);
 
     const nextTenant = {
@@ -371,9 +354,7 @@ async function saveEditedTenant(updatedTenant) {
         checkIn: safeCheckin,
         leaseEnd: String(updatedTenant?.leaseEnd || '').trim(),
         duration: String(updatedTenant?.duration || '').trim(),
-        rent: safeRent,
-        status: safeStatus,
-        paymentStatus: safeStatus
+        rent: safeRent
     };
 
     tenants[index] = nextTenant;
@@ -415,36 +396,12 @@ async function saveEditedTenant(updatedTenant) {
 }
 
 function syncTenantStatusToPayments(tenant) {
-    const tenantStatus = normalizeTenantStatusValue(tenant?.status);
-    const normalizedEmail = tenantState?.normalizeEmail
-        ? tenantState.normalizeEmail(tenant?.email)
-        : String(tenant?.email || '').trim().toLowerCase();
-
-    const payments = tenantState?.getPayments ? tenantState.getPayments() : (JSON.parse(localStorage.getItem('quarto_payments')) || []);
-
-    const nextPayments = payments.map(payment => {
-        const byTenantId = String(payment?.tenantId || '') === String(tenant?.id || '');
-        const byEmail = normalizedEmail
-            && (tenantState?.normalizeEmail ? tenantState.normalizeEmail(payment?.tenantEmail) : String(payment?.tenantEmail || '').toLowerCase()) === normalizedEmail;
-
-        if (!(byTenantId || byEmail)) return payment;
-
-        const paymentType = String(payment?.type || '').trim().toLowerCase();
-        const isInitialRecord = paymentType === 'downpayment' || String(payment?.notes || '').toLowerCase().includes('auto-created on tenant registration');
-        if (!isInitialRecord) return payment;
-
-        return {
-            ...payment,
-            status: tenantStatus === 'Unpaid' ? 'Pending' : tenantStatus,
-            paidOn: tenantStatus === 'Paid' ? (payment.paidOn || tenant.checkin || new Date().toISOString().split('T')[0]) : ''
-        };
-    });
-
-    tenantState?.savePayments?.(nextPayments);
+    // Payment and charge lifecycle are now derived from charge balances (V2).
+    // Keep this hook as a non-mutating compatibility point for existing edit flow.
+    void tenant;
 }
 
 window.openEditTenantModal = function (tenantData) {
-    const tenantStatus = normalizeTenantStatusValue(tenantData?.status || tenantData?.paymentStatus);
     const tenantCheckin = String(tenantData?.checkin || tenantData?.checkIn || '').trim();
     const tenantRent = toRentNumber(tenantData?.rent, 0);
 
@@ -503,14 +460,6 @@ window.openEditTenantModal = function (tenantData) {
                         <label>Monthly Rent</label>
                         <input type="number" name="rent" id="editRentInput" min="0" step="0.01" value="${escapeAttr(tenantRent)}" placeholder="0.00">
                     </div>
-                    <div class="modal-form-group">
-                        <label>Payment Status</label>
-                        <select name="paymentStatus" id="editPaymentStatus" required>
-                            <option value="Paid" ${tenantStatus === 'Paid' ? 'selected' : ''}>Paid</option>
-                            <option value="Unpaid" ${tenantStatus === 'Unpaid' ? 'selected' : ''}>Unpaid</option>
-                            <option value="Overdue" ${tenantStatus === 'Overdue' ? 'selected' : ''}>Overdue</option>
-                        </select>
-                    </div>
                 </div>
             </div>
         </form>
@@ -554,7 +503,6 @@ window.openEditTenantModal = function (tenantData) {
         const room = String(formData.get('room') || '').trim();
         const checkin = String(formData.get('checkin') || '').trim();
         const leaseEnd = String(formData.get('leaseEnd') || '').trim();
-        const paymentStatus = normalizeTenantStatusValue(formData.get('paymentStatus'));
         const rent = toRentNumber(formData.get('rent'), tenantData?.rent);
         const duration = calculateLeaseDurationDays(checkin, leaseEnd);
 
@@ -572,8 +520,7 @@ window.openEditTenantModal = function (tenantData) {
                 checkin,
                 leaseEnd,
                 duration,
-                rent,
-                status: paymentStatus
+                rent
             });
 
             if (didSave) {
@@ -593,7 +540,12 @@ window.openEditTenantModal = function (tenantData) {
 window.editTenant = function (row) {
     const tenantId = row?.getAttribute('data-id');
     const tenantList = window.tenants || (tenantState?.getTenants ? tenantState.getTenants() : []);
-    const tenantData = tenantList.find(item => String(item.id) === String(tenantId));
+    const tenantData = tenantList.find((item) => {
+        const rowId = String(tenantId || '').trim();
+        return String(item?.id || '').trim() === rowId
+            || String(item?._docId || '').trim() === rowId
+            || String(item?.uid || '').trim() === rowId;
+    });
     if (tenantData) {
         window.openEditTenantModal(tenantData);
     }

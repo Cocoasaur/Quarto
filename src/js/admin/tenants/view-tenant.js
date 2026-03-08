@@ -26,7 +26,12 @@ function formatRegistrationDate(value) {
 window.viewTenant = function (row) {
     const tenantId = row?.getAttribute('data-id');
     const storedTenants = window.tenants || (tenantViewState?.getTenants ? tenantViewState.getTenants() : []);
-    const tenant = storedTenants.find(item => String(item.id) === String(tenantId));
+    const tenant = storedTenants.find((item) => {
+        const rowId = String(tenantId || '').trim();
+        return String(item?.id || '').trim() === rowId
+            || String(item?._docId || '').trim() === rowId
+            || String(item?.uid || '').trim() === rowId;
+    });
 
     if (!tenant) {
         if (typeof window.showNotification === 'function') {
@@ -37,7 +42,8 @@ window.viewTenant = function (row) {
 
     const statusLabel = tenantViewState?.normalizeTenantStatus
         ? tenantViewState.normalizeTenantStatus(tenant.status || tenant.paymentStatus)
-        : String(tenant.status || tenant.paymentStatus || 'Unpaid');
+        : String(tenant.status || tenant.paymentStatus || 'Pending');
+    const statusClass = statusLabel.toLowerCase().replace(/\s+/g, '-');
 
     const contentHtml = `
         <div class="view-tenant-grid">
@@ -91,7 +97,7 @@ window.viewTenant = function (row) {
                         </div>
                         <div class="info-row">
                             <span class="info-label">Payment Status:</span>
-                            <span class="info-value"><span class="status-badge ${escapeTenantView(statusLabel.toLowerCase())}">${escapeTenantView(statusLabel)}</span></span>
+                            <span class="info-value"><span class="status-badge ${escapeTenantView(statusClass)}">${escapeTenantView(statusLabel)}</span></span>
                         </div>
                     </div>
                 </div>

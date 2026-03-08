@@ -1,159 +1,175 @@
 /**
  * record-payment.js
- * Handles the Record Payment modal for tenants.
- * Called from the View Tenant modal's "Record Payment" button.
+ * Simplified record payment modal for tenant context.
+ * Writes a flat payment doc to managed_payments.
  */
 
-const TENANT_RECORD_PAYMENT_COLLECTION = 'payments';
-const TENANT_RECORD_LEGACY_PAYMENT_COLLECTION = 'managed_payments';
+(function () {
+    function normalizeText(value) {
+        return String(value || '').trim();
+    }
 
-function syncRecordedPaymentToFirestore(payment) {
-    if (!window.db || !payment) return;
+    function notify(message, type = 'success') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+        window.alert(String(message || 'Action completed.'));
+    }
 
-    const docId = String(payment.id || '').trim();
-    if (!docId) return;
+    function getCurrentYmd() {
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Manila',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+        const parts = formatter.formatToParts(new Date());
+        const year = parts.find((p) => p.type === 'year')?.value || '1970';
+        const month = parts.find((p) => p.type === 'month')?.value || '01';
+        const day = parts.find((p) => p.type === 'day')?.value || '01';
+        return `${year}-${month}-${day}`;
+    }
 
-    const writes = [
-        window.db.collection(TENANT_RECORD_PAYMENT_COLLECTION).doc(docId).set(payment),
-        window.db.collection(TENANT_RECORD_LEGACY_PAYMENT_COLLECTION).doc(docId).set(payment)
-    ];
+    function getServerTimestamp() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+        return new Date().toISOString();
+    }
 
-    Promise.all(writes).catch((err) => {
-        console.error('Firestore sync error (record payment):', err);
-    });
-}
+    function roundMoney(value) {
+        const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+        return Number(Math.max(0, Number.isFinite(parsed) ? parsed : 0).toFixed(2));
+    }
 
-window.showRecordPaymentModal = function (tenantData) {
-    const formHtml = `
-        <form id="recordPaymentForm" autocomplete="off">
-            <div class="modal-form-section">
-                <!-- Tenant Info (Auto-filled, readonly) -->
-                <div class="modal-form-group">
-                    <label>Tenant Name</label>
-                    <input type="text" name="tenantName" value="${tenantData.fullName} - auto-filled" readonly class="input-readonly">
-                </div>
-                
-                <div class="modal-form-group">
-                    <label>Room Number</label>
-                    <input type="text" name="roomNumber" value="${tenantData.room || 'N/A'}" readonly class="input-readonly">
-                </div>
+    window.showRecordPaymentModal = function (tenantData) {
+        const tenantUid = normalizeText(tenantData?.uid);
+        if (!tenantUid) {
+            notify('Tenant UID is required before recording payments.', 'error');
+            return;
+        }
 
-                <!-- Payment Details Section -->
-                <div class="payment-details-header">Payment Details:</div>
-                
-                <div class="modal-form-row">
-                    <div class="modal-form-group">
-                        <label>Amount Paid</label>
-                        <div class="input-with-prefix">
-                            <span class="input-prefix">₱</span>
-                            <input type="number" name="amountPaid" step="0.01" placeholder="0.00" required>
+        const tenantName = [tenantData?.firstName, tenantData?.lastName].filter(Boolean).join(' ') || tenantData?.fullName || 'Tenant';
+        const room = normalizeText(tenantData?.room);
+
+        const modal = new Modal({
+            title: 'Record Payment',
+            width: 'medium',
+            content: `
+                <form id="tenantRecordPaymentForm" autocomplete="off" style="display:grid; gap:12px;">
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Tenant</label>
+                        <input type="text" value="${tenantName}" readonly class="input-readonly" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px; background:#f8fafc;" />
+                    </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
+                            <input type="number" id="tenantPaymentAmount" min="0.01" step="0.01" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>
+                            <input type="date" id="tenantPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                     </div>
-                    <div class="modal-form-group">
-                        <label>Payment Date</label>
-                        <input type="date" name="paymentDate" required>
-                    </div>
-                </div>
-
-                <div class="modal-form-row">
-                    <div class="modal-form-group">
-                        <label>Payment Method:</label>
-                        <div class="payment-method-toggle">
-                            <button type="button" class="method-btn active" data-method="Cash">Cash</button>
-                            <button type="button" class="method-btn" data-method="GCash">
-                                <span class="gcash-icon">G</span> GCash
-                            </button>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
+                            <select id="tenantPaymentMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                                <option value="Cash">Cash</option>
+                                <option value="GCash">GCash</option>
+                                <option value="Bank">Bank</option>
+                                <option value="Other">Other</option>
+                            </select>
                         </div>
-                        <input type="hidden" name="paymentMethod" value="Cash">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Type</label>
+                            <select id="tenantPaymentType" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                                <option value="Monthly Rent">Monthly Rent</option>
+                                <option value="Deposit">Deposit</option>
+                                <option value="Utilities">Utilities</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
                     </div>
-                    <div class="modal-form-group">
-                        <label>Reference Number</label>
-                        <input type="text" name="referenceNumber" placeholder="Optional">
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
+                        <textarea id="tenantPaymentNotes" rows="3" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
                     </div>
-                </div>
+                </form>
+            `,
+            confirmText: 'Post Payment',
+            cancelText: 'Cancel',
+            onConfirm: async () => {
+                const amount = Number(document.getElementById('tenantPaymentAmount')?.value || 0);
+                const dueDate = normalizeText(document.getElementById('tenantPaymentDueDate')?.value);
+                const method = normalizeText(document.getElementById('tenantPaymentMethod')?.value) || 'Cash';
+                const type = normalizeText(document.getElementById('tenantPaymentType')?.value) || 'Monthly Rent';
+                const notes = normalizeText(document.getElementById('tenantPaymentNotes')?.value);
 
-                <div class="modal-form-group">
-                    <label>Notes:</label>
-                    <textarea name="notes" rows="3" placeholder="Leave a note..."></textarea>
-                </div>
-            </div>
-        </form>
-    `;
+                if (!Number.isFinite(amount) || amount <= 0) {
+                    notify('Amount must be greater than zero.', 'error');
+                    return;
+                }
 
-    const modal = new Modal({
-        title: 'Record Payment',
-        content: formHtml,
-        width: 'medium',
-        showCloseButton: false,
-        confirmText: 'Save Payment',
-        cancelText: 'Cancel',
-        onConfirm: () => {
-            const form = document.getElementById('recordPaymentForm');
-            if (form) form.requestSubmit();
-        }
-    });
+                const confirmBtn = modal.overlay?.querySelector('.confirm-action');
+                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Posting...'; }
 
-    modal.open();
+                try {
+                    const docRef = window.db.collection('managed_payments').doc();
+                    const today = getCurrentYmd();
 
-    const overlay = modal.overlay;
+                    await docRef.set({
+                        id: docRef.id,
+                        tenantUid,
+                        tenantName: normalizeText(tenantName),
+                        tenantEmail: normalizeText(tenantData?.email) || '',
+                        room,
+                        type,
+                        amount: roundMoney(amount),
+                        dueDate: dueDate || today,
+                        paidOn: today,
+                        status: 'Paid',
+                        method,
+                        referenceNumber: '',
+                        notes,
+                        createdAt: getServerTimestamp(),
+                        updatedAt: getServerTimestamp(),
+                    });
 
-    // Set default payment date to today
-    const today = new Date().toISOString().split('T')[0];
-    overlay.querySelector('input[name="paymentDate"]').value = today;
+                    modal.close();
+                    notify('Payment posted successfully.', 'success');
 
-    // Payment Method Toggle Logic
-    const methodBtns = overlay.querySelectorAll('.method-btn');
-    const methodInput = overlay.querySelector('input[name="paymentMethod"]');
+                    // Update tenant status
+                    try {
+                        const snap = await window.db.collection('managed_tenants')
+                            .where('uid', '==', tenantUid).limit(5).get();
+                        const statusPayload = {
+                            status: 'Paid',
+                            paymentStatus: 'Paid',
+                            updatedAt: getServerTimestamp(),
+                        };
+                        if (snap.empty) {
+                            await window.db.collection('managed_tenants').doc(tenantUid).set(statusPayload, { merge: true });
+                        } else {
+                            await Promise.all(snap.docs.map((doc) => doc.ref.set(statusPayload, { merge: true })));
+                        }
+                    } catch (_) { /* status update is best-effort */ }
 
-    methodBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            methodBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            methodInput.value = btn.dataset.method;
+                    if (typeof window.refreshPayments === 'function') {
+                        await window.refreshPayments();
+                    } else if (typeof window.refreshPaymentsV2 === 'function') {
+                        await window.refreshPaymentsV2();
+                    }
+                } catch (error) {
+                    console.error('Record payment failed:', error);
+                    notify('Failed to post payment: ' + (error.message || 'Unknown error'), 'error');
+                } finally {
+                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Post Payment'; }
+                }
+            },
         });
-    });
 
-    // Form Submission
-    overlay.querySelector('#recordPaymentForm').addEventListener('submit', (e) => {
-        e.preventDefault();
-
-        const formData = new FormData(e.target);
-
-        const newPayment = {
-            id: Date.now(),
-            tenant: tenantData.fullName,
-            room: tenantData.room,
-            type: 'Monthly Rent',
-            amount: parseFloat(formData.get('amountPaid')),
-            dueDate: formData.get('paymentDate'), // Using payment date as due date for simplicity
-            paidOn: formData.get('paymentDate'),
-            status: 'Paid',
-            method: formData.get('paymentMethod'),
-            referenceNumber: formData.get('referenceNumber'),
-            notes: formData.get('notes')
-        };
-
-        // Save to localStorage
-        let payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-        payments.unshift(newPayment); // Add to beginning
-        localStorage.setItem('quarto_payments', JSON.stringify(payments));
-
-        // Sync to Firestore (new primary collection: payments)
-        syncRecordedPaymentToFirestore({
-            ...newPayment,
-            tenantEmail: tenantData.email || ''
-        });
-
-        modal.close();
-
-        // Show success notification
-        if (window.showNotification) {
-            window.showNotification(`Payment of ₱${newPayment.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} recorded for ${tenantData.fullName}!`, 'success');
-        }
-
-        // Refresh payments table if we're on the payments page
-        if (typeof window.renderPaymentsTable === 'function') {
-            window.renderPaymentsTable();
-        }
-    });
-};
+        modal.open();
+    };
+})();

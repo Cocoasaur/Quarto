@@ -1,177 +1,842 @@
 /**
  * dashboard-stats.js
- * This script calculates and displays statistics on the admin dashboard.
- * It retrieves data from localStorage and updates the stat cards.
+ * Firestore-first admin dashboard loader:
+ * - Stats cards
+ * - Recent Activity
+ * - Due Soon
+ * - window.dashboardData for charts
  */
 
-document.addEventListener('DOMContentLoaded', () => {
-    // A slight delay to ensure other scripts might have initialized/updated data.
-    setTimeout(updateDashboardStats, 100);
+(function () {
+    const TIME_ZONE = 'Asia/Manila';
+    const DASHBOARD_CACHE_KEY = 'quarto_dashboard_v2_snapshot';
+    const DASHBOARD_BASELINE_KEY = 'quarto_dashboard_stats';
+    const RECENT_ACTIVITY_LIMIT = 10;
+    const DUE_SOON_LIMIT = 12;
+    const DUE_SOON_DAYS = 30;
+    const REFRESH_INTERVAL_MS = 60000;
 
-    let debounceTimer;
-    // Listen for storage changes to keep dashboard live
-    window.addEventListener('storage', (event) => {
-        if (event.key === 'quarto_tenants' || event.key === 'quarto_rooms' || event.key === 'quarto_payments') {
-            clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(updateDashboardStats, 50); // Debounce to prevent rapid updates
+    let refreshPromise = null;
+
+    function normalizeText(value) {
+        return String(value || '').trim();
+    }
+
+    function normalizeEmail(value) {
+        return normalizeText(value).toLowerCase();
+    }
+
+    function isPlainObject(value) {
+        return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function toNumber(value, fallback = 0) {
+        const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+
+    function pad2(value) {
+        return String(value).padStart(2, '0');
+    }
+
+    function safeParseJSON(raw, fallback) {
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed ?? fallback;
+        } catch {
+            return fallback;
         }
-    });
+    }
 
-});
+    function getYmdForDate(date, timeZone = TIME_ZONE) {
+        if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+        const parts = formatter.formatToParts(date);
+        const year = parts.find((part) => part.type === 'year')?.value || '1970';
+        const month = parts.find((part) => part.type === 'month')?.value || '01';
+        const day = parts.find((part) => part.type === 'day')?.value || '01';
+        return `${year}-${month}-${day}`;
+    }
 
-/**
- * Gathers all current statistical data from localStorage.
- * @returns {object} An object containing the calculated stats.
- */
-function getCurrentStats() {
-    const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-    const rooms = JSON.parse(localStorage.getItem('quarto_rooms')) || [];
-    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const normalizeStatus = (value) => String(value || '').trim().toLowerCase();
-    const normalizeTenantPaymentStatus = (value) => {
-        const normalized = normalizeStatus(value);
-        if (normalized === 'active' || normalized === 'paid') return 'paid';
-        if (normalized === 'overdue') return 'overdue';
-        return 'unpaid';
-    };
-    const normalizeRoom = (value) => String(value || '').trim().toLowerCase();
-    const isCurrentTenantAssignment = (tenant) => {
-        const tenantStatus = normalizeTenantPaymentStatus(tenant?.status || tenant?.paymentStatus);
-        return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
-    };
+    function getCurrentYmdInTimezone() {
+        return getYmdForDate(new Date(), TIME_ZONE);
+    }
 
-    // Count as occupied if room status says occupied OR a current tenant is assigned there.
-    let occupiedRooms = 0;
-    if (rooms.length > 0) {
-        const assignedRoomSet = new Set(
+    function parseDate(value) {
+        if (!value) return null;
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj?.getTime?.()) ? null : dateObj;
+        }
+
+        if (typeof value === 'object' && typeof value.seconds === 'number') {
+            const dateObj = new Date(value.seconds * 1000);
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj;
+        }
+
+        if (value instanceof Date) {
+            return Number.isNaN(value.getTime()) ? null : value;
+        }
+
+        const raw = normalizeText(value);
+        if (!raw) return null;
+
+        if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+            const [year, month, day] = raw.split('-').map((part) => Number(part));
+            const dateObj = new Date(Date.UTC(year, month - 1, day));
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj;
+        }
+
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    async function waitForAuthReady(timeoutMs = 2000) {
+        if (!window.auth || typeof window.auth.onAuthStateChanged !== 'function') {
+            return;
+        }
+
+        if (window.auth.currentUser) return;
+
+        await new Promise((resolve) => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+            };
+
+            const timer = window.setTimeout(() => {
+                if (typeof unsubscribe === 'function') unsubscribe();
+                finish();
+            }, timeoutMs);
+
+            const unsubscribe = window.auth.onAuthStateChanged(() => {
+                window.clearTimeout(timer);
+                if (typeof unsubscribe === 'function') unsubscribe();
+                finish();
+            });
+        });
+    }
+
+    function toMillis(value) {
+        if (!value) return 0;
+
+        if (typeof value === 'object' && typeof value.toMillis === 'function') {
+            return value.toMillis();
+        }
+
+        const dateObj = parseDate(value);
+        if (!dateObj) return 0;
+        return dateObj.getTime();
+    }
+
+    function toYmd(value) {
+        const dateObj = parseDate(value);
+        if (!dateObj) return '';
+        return getYmdForDate(dateObj, TIME_ZONE);
+    }
+
+    function addDaysToYmd(ymd, days) {
+        const match = normalizeText(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return '';
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const dateObj = new Date(Date.UTC(year, month - 1, day));
+        dateObj.setUTCDate(dateObj.getUTCDate() + Number(days || 0));
+        return `${dateObj.getUTCFullYear()}-${pad2(dateObj.getUTCMonth() + 1)}-${pad2(dateObj.getUTCDate())}`;
+    }
+
+    function formatCurrency(value) {
+        return Number(value || 0).toLocaleString('en-PH', {
+            style: 'currency',
+            currency: 'PHP',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function formatDateShort(ymd) {
+        const match = normalizeText(ymd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return 'No due date';
+        const dateObj = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+        return new Intl.DateTimeFormat('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: 'UTC',
+        }).format(dateObj);
+    }
+
+    function formatRelativeTime(msValue) {
+        const millis = Number(msValue || 0);
+        if (!Number.isFinite(millis) || millis <= 0) return 'Just now';
+
+        const diffMs = Date.now() - millis;
+        if (diffMs < 0) return 'Just now';
+
+        const minutes = Math.floor(diffMs / 60000);
+        if (minutes < 1) return 'Just now';
+        if (minutes < 60) return `${minutes} min ago`;
+
+        const hours = Math.floor(minutes / 60);
+        if (hours < 24) return `${hours} hr ago`;
+
+        const days = Math.floor(hours / 24);
+        if (days < 7) return `${days} day${days > 1 ? 's' : ''} ago`;
+
+        return formatDateShort(toYmd(new Date(millis)));
+    }
+
+    function toTitleCaseWords(value) {
+        return normalizeText(value)
+            .replace(/_/g, ' ')
+            .toLowerCase()
+            .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+
+    function normalizeRoomAvailability(value) {
+        const raw = normalizeText(value).toLowerCase();
+        if (raw === 'occupied') return 'Occupied';
+        if (raw === 'maintenance' || raw === 'under maintenance') return 'Maintenance';
+        if (raw === 'vacant' || raw === 'available') return 'Vacant';
+        return 'Vacant';
+    }
+
+    function normalizeChargeStatus(value) {
+        const raw = normalizeText(value).toLowerCase();
+        if (raw === 'voided') return 'Voided';
+        if (raw === 'paid') return 'Paid';
+        if (raw === 'overdue') return 'Overdue';
+        if (raw === 'partially paid' || raw === 'partially_paid') return 'Partially Paid';
+        return 'Pending';
+    }
+
+    function normalizePaymentStatus(value) {
+        const raw = normalizeText(value).toLowerCase();
+        if (raw === 'voided') return 'Voided';
+        if (raw === 'posted' || raw === 'paid') return 'Posted';
+        return toTitleCaseWords(raw || 'posted');
+    }
+
+    function normalizeRoomKey(value) {
+        return normalizeText(value).toLowerCase();
+    }
+
+    function normalizeTenantDoc(raw, id = '') {
+        const data = isPlainObject(raw) ? raw : {};
+        return {
+            _docId: normalizeText(id),
+            id: data.id ?? '',
+            uid: normalizeText(data.uid),
+            email: normalizeEmail(data.email),
+            room: normalizeText(data.room || data.roomNumber),
+            rent: toNumber(data.rent, 0),
+            status: normalizeTenantStatus(data.status),
+            paymentStatus: normalizePaymentStatus(data.paymentStatus),
+            firstName: normalizeText(data.firstName),
+            lastName: normalizeText(data.lastName),
+            fullName: normalizeText(data.fullName),
+            checkin: normalizeText(data.checkin || data.moveInDate).split('T')[0]
+        };
+    }
+
+    function normalizeRoomDoc(raw, id = '') {
+        const data = isPlainObject(raw) ? raw : {};
+        const roomNumber = normalizeText(data.roomNumber ?? data.number);
+        return {
+            _docId: normalizeText(id),
+            id: normalizeText(data.id || id),
+            roomNumber: roomNumber || normalizeText(id),
+            availability: normalizeRoomAvailability(data.availability ?? data.status),
+            status: normalizeRoomAvailability(data.availability ?? data.status),
+        };
+    }
+
+    function normalizeManagedPaymentDoc(raw, id = '') {
+        const data = isPlainObject(raw) ? raw : {};
+        const amount = Math.max(0, toNumber(data.amount, 0));
+        return {
+            _docId: normalizeText(id),
+            id: normalizeText(data.id || id),
+            tenantUid: normalizeText(data.tenantUid),
+            tenantName: normalizeText(data.tenantName || data.tenant),
+            tenantEmail: normalizeEmail(data.tenantEmail),
+            room: normalizeText(data.room),
+            type: normalizeText(data.type || 'Monthly Rent'),
+            amount,
+            dueDate: toYmd(data.dueDate),
+            paidOn: toYmd(data.paidOn),
+            status: normalizeText(data.status) || 'Pending',
+            method: normalizeText(data.method || 'Cash'),
+            createdAtMillis: toMillis(data.createdAt),
+            updatedAtMillis: toMillis(data.updatedAt),
+        };
+    }
+
+    function normalizePaymentDoc(raw, id = '') {
+        const data = isPlainObject(raw) ? raw : {};
+        const totalAmount = Math.max(0, toNumber(data.totalAmount, toNumber(data.amount, 0)));
+        const paidOn = toYmd(data.paidOn || data.createdAt || data.updatedAt);
+        const createdAtMillis = toMillis(data.createdAt);
+        const updatedAtMillis = toMillis(data.updatedAt);
+        const paidOnMillis = toMillis(data.paidOn);
+
+        return {
+            _docId: normalizeText(id),
+            id: normalizeText(data.id || id),
+            tenantUid: normalizeText(data.tenantUid),
+            tenantId: data.tenantId ?? '',
+            tenantName: normalizeText(data.tenantName || data.tenant),
+            tenantEmail: normalizeEmail(data.tenantEmail),
+            room: normalizeText(data.room),
+            totalAmount,
+            amount: totalAmount,
+            paidOn,
+            status: normalizePaymentStatus(data.status),
+            method: normalizeText(data.method || 'Cash') || 'Cash',
+            referenceNumber: normalizeText(data.referenceNumber),
+            notes: normalizeText(data.notes),
+            createdAtYmd: toYmd(data.createdAt),
+            createdAtMillis,
+            updatedAtMillis,
+            sortMillis: paidOnMillis || updatedAtMillis || createdAtMillis || 0,
+        };
+    }
+
+    function normalizeAuditDoc(raw, id = '') {
+        const data = isPlainObject(raw) ? raw : {};
+        return {
+            _docId: normalizeText(id),
+            id: normalizeText(data.id || id),
+            action: normalizeText(data.action).toUpperCase(),
+            entityType: normalizeText(data.entityType).toLowerCase(),
+            entityId: normalizeText(data.entityId),
+            actorUid: normalizeText(data.actorUid),
+            tenantUid: normalizeText(data.tenantUid),
+            reason: normalizeText(data.reason),
+            before: isPlainObject(data.before) ? data.before : null,
+            after: isPlainObject(data.after) ? data.after : null,
+            createdAtMillis: toMillis(data.createdAt || data.updatedAt),
+        };
+    }
+
+    function createEmptySnapshot() {
+        return {
+            tenants: [],
+            rooms: [],
+            managedPayments: [],
+            payments: [],
+            paymentAudit: [],
+            fetchedAt: new Date().toISOString(),
+        };
+    }
+
+    function normalizeSnapshot(raw) {
+        const source = isPlainObject(raw) ? raw : {};
+        return {
+            tenants: Array.isArray(source.tenants) ? source.tenants.map((item, idx) => normalizeTenantDoc(item, String(item?._docId || idx))) : [],
+            rooms: Array.isArray(source.rooms) ? source.rooms.map((item, idx) => normalizeRoomDoc(item, String(item?._docId || idx))) : [],
+            managedPayments: Array.isArray(source.managedPayments) ? source.managedPayments.map((item, idx) => normalizeManagedPaymentDoc(item, String(item?._docId || idx))) : [],
+            payments: Array.isArray(source.payments) ? source.payments.map((item, idx) => normalizePaymentDoc(item, String(item?._docId || idx))) : [],
+            paymentAudit: Array.isArray(source.paymentAudit) ? source.paymentAudit.map((item, idx) => normalizeAuditDoc(item, String(item?._docId || idx))) : [],
+            fetchedAt: normalizeText(source.fetchedAt) || new Date().toISOString(),
+        };
+    }
+
+    function saveSnapshotToCache(snapshot) {
+        try {
+            localStorage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify(snapshot));
+        } catch (error) {
+            console.warn('Failed to save dashboard snapshot cache:', error);
+        }
+    }
+
+    function readSnapshotFromCache() {
+        const raw = safeParseJSON(localStorage.getItem(DASHBOARD_CACHE_KEY), null);
+        if (!raw) return null;
+        return normalizeSnapshot(raw);
+    }
+
+    async function fetchSnapshotFromFirestore() {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        await waitForAuthReady();
+
+        const [tenantsSnap, roomsSnap, managedPaymentsSnap, paymentsSnap, auditSnap] = await Promise.all([
+            window.db.collection('managed_tenants').get(),
+            window.db.collection('rooms').get(),
+            window.db.collection('managed_payments').get(),
+            window.db.collection('payments').get().catch(() => ({ docs: [] })),
+            window.db.collection('payment_audit').get().catch(() => ({ docs: [] })),
+        ]);
+
+        const snapshot = normalizeSnapshot({
+            tenants: tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            rooms: roomsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            managedPayments: managedPaymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            payments: paymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            paymentAudit: auditSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            fetchedAt: new Date().toISOString(),
+        });
+
+        snapshot.paymentAudit.sort((a, b) => Number(b.createdAtMillis || 0) - Number(a.createdAtMillis || 0));
+        snapshot.payments.sort((a, b) => Number(b.sortMillis || 0) - Number(a.sortMillis || 0));
+        snapshot.managedPayments.sort((a, b) => {
+            const left = normalizeText(a.dueDate || '9999-12-31');
+            const right = normalizeText(b.dueDate || '9999-12-31');
+            if (left !== right) return left.localeCompare(right);
+            return normalizeText(a.id).localeCompare(normalizeText(b.id));
+        });
+
+        return snapshot;
+    }
+
+    async function loadDashboardSnapshot() {
+        try {
+            const snapshot = await fetchSnapshotFromFirestore();
+            saveSnapshotToCache(snapshot);
+            return { snapshot, source: 'firestore', error: null };
+        } catch (error) {
+            console.warn('Dashboard Firestore load failed. Using cache fallback if available.', error);
+            const cached = readSnapshotFromCache();
+            if (cached) return { snapshot: cached, source: 'cache', error };
+            return { snapshot: createEmptySnapshot(), source: 'empty', error };
+        }
+    }
+
+    function isCurrentTenantAssignment(tenant) {
+        const normalized = normalizeText(tenant?.status || tenant?.paymentStatus).toLowerCase();
+        return normalized !== 'past' && normalized !== 'inactive' && normalized !== 'deleted';
+    }
+
+    function isPostedPayment(payment) {
+        const status = normalizeText(payment?.status).toLowerCase();
+        return status === 'posted' || status === 'paid';
+    }
+
+    function isUnpaidManagedPayment(payment) {
+        const status = normalizeText(payment?.status).toLowerCase();
+        return status !== 'paid';
+    }
+
+    function computeCurrentStats(snapshot) {
+        const tenants = Array.isArray(snapshot?.tenants) ? snapshot.tenants : [];
+        const rooms = Array.isArray(snapshot?.rooms) ? snapshot.rooms : [];
+        const managedPayments = Array.isArray(snapshot?.managedPayments) ? snapshot.managedPayments : [];
+        const payments = Array.isArray(snapshot?.payments) ? snapshot.payments : [];
+        const todayYmd = getCurrentYmdInTimezone();
+        const monthKey = todayYmd.slice(0, 7);
+
+        const activeTenantRoomSet = new Set(
             tenants
-                .filter(isCurrentTenantAssignment)
-                .map(tenant => normalizeRoom(tenant.room))
+                .filter((tenant) => isCurrentTenantAssignment(tenant))
+                .map((tenant) => normalizeRoomKey(tenant.room))
                 .filter(Boolean)
         );
 
-        occupiedRooms = rooms.filter((room) => {
-            const roomKey = normalizeRoom(room.number);
-            const byRoomStatus = normalizeStatus(room.status) === 'occupied';
-            const byAssignedTenant = roomKey && assignedRoomSet.has(roomKey);
-            return byRoomStatus || byAssignedTenant;
-        }).length;
-    }
+        let occupiedRooms = 0;
+        let totalRooms = 0;
 
-    // Fallback for old datasets where rooms are not yet present.
-    if (rooms.length === 0 && tenants.length > 0) {
-        const uniqueAssignedRooms = new Set(
-            tenants
-                .filter(isCurrentTenantAssignment)
-                .map(tenant => normalizeRoom(tenant.room))
-                .filter(Boolean)
-        );
-        occupiedRooms = uniqueAssignedRooms.size;
-    }
+        if (rooms.length > 0) {
+            occupiedRooms = rooms.filter((room) => {
+                const byStatus = normalizeText(room.availability || room.status).toLowerCase() === 'occupied';
+                const byAssignedTenant = activeTenantRoomSet.has(normalizeRoomKey(room.roomNumber));
+                return byStatus || byAssignedTenant;
+            }).length;
+            totalRooms = rooms.length;
+        } else {
+            occupiedRooms = activeTenantRoomSet.size;
+            totalRooms = occupiedRooms;
+        }
 
-    return {
-        monthlyRevenue: tenants
-            .filter(tenant => normalizeTenantPaymentStatus(tenant.status || tenant.paymentStatus) === 'paid')
-            .reduce((sum, tenant) => sum + parseFloat(String(tenant.rent || '0').replace(/,/g, '')), 0),
-        occupiedRooms: occupiedRooms,
-        totalRooms: rooms.length > 0 ? rooms.length : occupiedRooms,
-        pendingPayments: payments.filter(p => normalizeStatus(p.status) === 'pending').length,
-        maintenanceIssues: rooms.filter(room => {
-            const status = normalizeStatus(room.status);
+        // Revenue from managed_payments that are paid this month
+        const monthlyRevenue = managedPayments
+            .filter((p) => normalizeText(p.status).toLowerCase() === 'paid')
+            .filter((p) => {
+                const month = normalizeText(p.paidOn).slice(0, 7);
+                return month === monthKey;
+            })
+            .reduce((sum, p) => sum + toNumber(p.amount, 0), 0);
+
+        const pendingPayments = managedPayments.filter((p) => isUnpaidManagedPayment(p)).length;
+        const maintenanceIssues = rooms.filter((room) => {
+            const status = normalizeText(room.availability || room.status).toLowerCase();
             return status === 'maintenance' || status === 'under maintenance';
-        }).length,
-        timestamp: new Date().toISOString()
-    };
-}
+        }).length;
 
-
-function updateDashboardStats() {
-    // Get the baseline from the last time the page was loaded.
-    const previousStats = JSON.parse(localStorage.getItem('quarto_dashboard_stats')) || {};
-
-    // Calculate the most current stats.
-    const currentStats = getCurrentStats();
-
-    updateStatCard('monthlyRevenue', `₱${currentStats.monthlyRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, calculatePercentageChange(previousStats.monthlyRevenue, currentStats.monthlyRevenue));
-
-    const prevOccupancyRatio = (previousStats.totalRooms > 0) ? (previousStats.occupiedRooms / previousStats.totalRooms) : 0;
-    const currentOccupancyRatio = (currentStats.totalRooms > 0) ? (currentStats.occupiedRooms / currentStats.totalRooms) : 0;
-    updateStatCard('roomsOccupied', `${currentStats.occupiedRooms}/${currentStats.totalRooms}`, calculatePercentageChange(prevOccupancyRatio, currentOccupancyRatio, true));
-
-    updateStatCard('pendingPayments', currentStats.pendingPayments, calculatePercentageChange(previousStats.pendingPayments, currentStats.pendingPayments));
-
-    updateStatCard('maintenanceIssues', currentStats.maintenanceIssues, calculatePercentageChange(previousStats.maintenanceIssues, currentStats.maintenanceIssues));
-
-    // Expose data for charts
-    window.dashboardData = {
-        tenants: JSON.parse(localStorage.getItem('quarto_tenants')) || [],
-        rooms: JSON.parse(localStorage.getItem('quarto_rooms')) || [],
-        payments: JSON.parse(localStorage.getItem('quarto_payments')) || []
-    };
-
-    // Trigger chart update if charts are initialized
-    if (window.updateAllCharts) {
-        window.updateAllCharts();
+        return {
+            monthlyRevenue,
+            occupiedRooms,
+            totalRooms,
+            pendingPayments,
+            maintenanceIssues,
+            timestamp: new Date().toISOString(),
+        };
     }
 
-    // Save the current stats as the new baseline for the next visit.
-    localStorage.setItem('quarto_dashboard_stats', JSON.stringify(currentStats));
-}
-
-function updateStatCard(elementId, value, badgeInfo) {
-    const valueEl = document.getElementById(elementId);
-    const badgeEl = document.getElementById(`${elementId}Badge`);
-
-    if (valueEl) valueEl.textContent = value;
-    if (!badgeEl || !badgeInfo) return;
-
-    const badgeText = String(badgeInfo.text || '').trim();
-    if (!badgeText) {
-        badgeEl.textContent = '';
-        badgeEl.className = 'stat-badge';
-        badgeEl.style.display = 'none';
-        return;
-    }
-
-    badgeEl.style.display = '';
-
-    badgeEl.textContent = badgeText;
-    badgeEl.className = 'stat-badge'; // Reset classes
-
-    switch (badgeInfo.direction) {
-        case 'increase':
-            badgeEl.classList.add('increased');
-            break;
-        case 'decrease':
-            badgeEl.classList.add('decreased');
-            break;
-        default:
-            badgeEl.classList.add('neutral');
-            break;
-    }
-}
-
-function calculatePercentageChange(previous, current, isRatio = false) {
-    if (previous === undefined || previous === null || isNaN(previous)) {
-        return { text: 'New data', direction: 'neutral' };
-    }
-
-    if (previous === current) {
-        return { text: '', direction: 'neutral' };
-    }
-
-    if (previous === 0) {
-        if (current > 0) {
-            return { text: 'Increased', direction: 'increase' };
+    function calculatePercentageChange(previous, current) {
+        if (previous === undefined || previous === null || Number.isNaN(Number(previous))) {
+            return { text: 'New data', direction: 'neutral' };
         }
-        return { text: '', direction: 'neutral' };
-    }
 
-    const percentage = ((current - previous) / previous) * 100;
+        if (Number(previous) === Number(current)) {
+            return { text: '', direction: 'neutral' };
+        }
 
-    if (percentage > 0) {
-        return { text: `Increased by ${percentage.toFixed(1)}%`, direction: 'increase' };
-    } else {
+        if (Number(previous) === 0) {
+            if (Number(current) > 0) return { text: 'Increased', direction: 'increase' };
+            return { text: '', direction: 'neutral' };
+        }
+
+        const percentage = ((Number(current) - Number(previous)) / Number(previous)) * 100;
+        if (percentage > 0) {
+            return { text: `Increased by ${percentage.toFixed(1)}%`, direction: 'increase' };
+        }
         return { text: `Decreased by ${Math.abs(percentage).toFixed(1)}%`, direction: 'decrease' };
     }
-}
+
+    function updateStatCard(elementId, value, badgeInfo) {
+        const valueEl = document.getElementById(elementId);
+        const badgeEl = document.getElementById(`${elementId}Badge`);
+
+        if (valueEl) valueEl.textContent = value;
+        if (!badgeEl || !badgeInfo) return;
+
+        const badgeText = normalizeText(badgeInfo.text);
+        if (!badgeText) {
+            badgeEl.textContent = '';
+            badgeEl.className = 'stat-badge';
+            badgeEl.style.display = 'none';
+            return;
+        }
+
+        badgeEl.style.display = '';
+        badgeEl.textContent = badgeText;
+        badgeEl.className = 'stat-badge';
+
+        if (badgeInfo.direction === 'increase') {
+            badgeEl.classList.add('increased');
+            return;
+        }
+        if (badgeInfo.direction === 'decrease') {
+            badgeEl.classList.add('decreased');
+            return;
+        }
+        badgeEl.classList.add('neutral');
+    }
+
+    function getTenantDisplayName(record) {
+        const directName = normalizeText(record?.tenantName || record?.fullName);
+        if (directName) return directName;
+
+        const first = normalizeText(record?.firstName);
+        const last = normalizeText(record?.lastName);
+        const fromParts = `${first} ${last}`.trim();
+        if (fromParts) return fromParts;
+
+        const fromEmail = normalizeEmail(record?.tenantEmail || record?.email);
+        if (fromEmail) return fromEmail;
+
+        return 'Unknown Tenant';
+    }
+
+    function getActivityLabel(entry, paymentMap, chargeMap) {
+        const action = normalizeText(entry?.action).toUpperCase();
+        const payment = paymentMap.get(normalizeText(entry?.entityId));
+        const charge = chargeMap.get(normalizeText(entry?.entityId));
+
+        const tenantName = getTenantDisplayName(
+            payment || charge || entry?.after || entry?.before || {}
+        );
+        const paymentAmount = toNumber(payment?.totalAmount, toNumber(entry?.after?.totalAmount, 0));
+        const chargeAmount = toNumber(charge?.amountDue, toNumber(entry?.after?.amountDue, 0));
+        const chargeDueDate = normalizeText(charge?.dueDate || entry?.after?.dueDate);
+        const reason = normalizeText(entry?.reason || payment?.voidReason || charge?.voidReason);
+
+        if (action === 'POST_PAYMENT') {
+            return {
+                icon: '💵',
+                text: `Posted payment for ${tenantName} (${formatCurrency(paymentAmount)})`,
+            };
+        }
+
+        if (action === 'VOID_PAYMENT') {
+            const reasonPart = reason ? ` • Reason: ${reason}` : '';
+            return {
+                icon: '↩️',
+                text: `Voided payment for ${tenantName}${reasonPart}`,
+            };
+        }
+
+        if (action === 'CREATE_CHARGE') {
+            const duePart = chargeDueDate ? ` • Due ${formatDateShort(chargeDueDate)}` : '';
+            return {
+                icon: '🧾',
+                text: `Created charge for ${tenantName} (${formatCurrency(chargeAmount)})${duePart}`,
+            };
+        }
+
+        if (action === 'VOID_CHARGE') {
+            const reasonPart = reason ? ` • Reason: ${reason}` : '';
+            return {
+                icon: '🧹',
+                text: `Voided charge for ${tenantName}${reasonPart}`,
+            };
+        }
+
+        if (action === 'MIGRATION_WRITE') {
+            return {
+                icon: '🔁',
+                text: `Migration write recorded for ${tenantName}`,
+            };
+        }
+
+        return {
+            icon: '📝',
+            text: `${toTitleCaseWords(action || 'system_update')} for ${tenantName}`,
+        };
+    }
+
+    function renderRecentActivity(snapshot) {
+        const container = document.getElementById('recentActivityList');
+        if (!container) return;
+
+        const paymentMap = new Map((snapshot.payments || []).map((payment) => [normalizeText(payment.id), payment]));
+        const chargeMap = new Map((snapshot.managedPayments || []).map((p) => [normalizeText(p.id), p]));
+
+        let rows = [];
+
+        if (Array.isArray(snapshot.paymentAudit) && snapshot.paymentAudit.length > 0) {
+            rows = snapshot.paymentAudit
+                .slice()
+                .sort((a, b) => Number(b.createdAtMillis || 0) - Number(a.createdAtMillis || 0))
+                .slice(0, RECENT_ACTIVITY_LIMIT)
+                .map((entry) => {
+                    const label = getActivityLabel(entry, paymentMap, chargeMap);
+                    return {
+                        icon: label.icon,
+                        text: label.text,
+                        time: formatRelativeTime(entry.createdAtMillis),
+                    };
+                });
+        } else {
+            rows = (snapshot.payments || [])
+                .filter((payment) => {
+                    const status = normalizeText(payment.status).toLowerCase();
+                    return status === 'posted' || status === 'voided';
+                })
+                .sort((a, b) => Number(b.sortMillis || 0) - Number(a.sortMillis || 0))
+                .slice(0, RECENT_ACTIVITY_LIMIT)
+                .map((payment) => {
+                    const status = normalizeText(payment.status).toLowerCase();
+                    const icon = status === 'voided' ? '↩️' : '💵';
+                    const verb = status === 'voided' ? 'Voided payment' : 'Posted payment';
+                    const tenantName = getTenantDisplayName(payment);
+                    return {
+                        icon,
+                        text: `${verb} for ${tenantName} (${formatCurrency(payment.totalAmount)})`,
+                        time: formatRelativeTime(payment.sortMillis),
+                    };
+                });
+        }
+
+        if (rows.length === 0) {
+            container.innerHTML = '<p class="activity-time">No recent activity yet.</p>';
+            return;
+        }
+
+        container.innerHTML = rows.map((row) => `
+            <div class="activity-item">
+                <div class="activity-icon">${escapeHtml(row.icon)}</div>
+                <div>
+                    <p class="activity-text">${escapeHtml(row.text)}</p>
+                    <span class="activity-time">${escapeHtml(row.time)}</span>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function getDueSoonBadgeClass(status) {
+        const raw = normalizeText(status).toLowerCase();
+        if (raw === 'overdue') return 'overdue';
+        return 'pending';
+    }
+
+    function getInitials(name) {
+        const parts = normalizeText(name).split(/\s+/).filter(Boolean);
+        if (parts.length === 0) return '?';
+        if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+        return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+    }
+
+    function formatChargeType(value) {
+        return toTitleCaseWords(value || 'other');
+    }
+
+    function renderDueSoon(snapshot, todayYmd) {
+        const container = document.getElementById('dueSoonList');
+        if (!container) return;
+
+        const horizonYmd = addDaysToYmd(todayYmd, DUE_SOON_DAYS);
+
+        const rows = (snapshot.managedPayments || [])
+            .filter((p) => isUnpaidManagedPayment(p))
+            .filter((p) => normalizeText(p.dueDate))
+            .filter((p) => normalizeText(p.dueDate) <= horizonYmd)
+            .sort((a, b) => {
+                const dueSort = normalizeText(a.dueDate).localeCompare(normalizeText(b.dueDate));
+                if (dueSort !== 0) return dueSort;
+                return normalizeText(a.id).localeCompare(normalizeText(b.id));
+            })
+            .slice(0, DUE_SOON_LIMIT);
+
+        if (rows.length === 0) {
+            container.innerHTML = '<p class="activity-time">No due-soon payments in the next 30 days.</p>';
+            return;
+        }
+
+        container.innerHTML = rows.map((payment) => {
+            const tenantName = getTenantDisplayName(payment);
+            const amount = formatCurrency(toNumber(payment.amount, 0));
+            const dueDateLabel = formatDateShort(payment.dueDate);
+            const roomLabel = normalizeText(payment.room) ? ` • Room ${normalizeText(payment.room)}` : '';
+            const sub = `${toTitleCaseWords(payment.type || 'Payment')} • Due ${dueDateLabel}${roomLabel}`;
+            const dueDate = toYmd(payment.dueDate);
+            const statusLabel = dueDate && dueDate < todayYmd ? 'Overdue' : 'Pending';
+            const badgeClass = getDueSoonBadgeClass(statusLabel);
+
+            return `
+                <div class="due-item">
+                    <div class="due-main">
+                        <div class="due-avatar">${escapeHtml(getInitials(tenantName))}</div>
+                        <div>
+                            <p class="due-name">${escapeHtml(tenantName)}</p>
+                            <p class="due-sub">${escapeHtml(sub)}</p>
+                        </div>
+                    </div>
+                    <div class="due-status">
+                        <span class="amount">${escapeHtml(amount)}</span>
+                        <span class="status-badge ${escapeHtml(badgeClass)}">${escapeHtml(statusLabel)}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderStatCards(currentStats, previousStats) {
+        updateStatCard(
+            'monthlyRevenue',
+            formatCurrency(currentStats.monthlyRevenue),
+            calculatePercentageChange(previousStats.monthlyRevenue, currentStats.monthlyRevenue)
+        );
+
+        const previousRatio = Number(previousStats.totalRooms || 0) > 0
+            ? Number(previousStats.occupiedRooms || 0) / Number(previousStats.totalRooms || 1)
+            : 0;
+        const currentRatio = Number(currentStats.totalRooms || 0) > 0
+            ? Number(currentStats.occupiedRooms || 0) / Number(currentStats.totalRooms || 1)
+            : 0;
+
+        updateStatCard(
+            'roomsOccupied',
+            `${currentStats.occupiedRooms}/${currentStats.totalRooms}`,
+            calculatePercentageChange(previousRatio, currentRatio)
+        );
+
+        updateStatCard(
+            'pendingPayments',
+            String(currentStats.pendingPayments),
+            calculatePercentageChange(previousStats.pendingPayments, currentStats.pendingPayments)
+        );
+
+        updateStatCard(
+            'maintenanceIssues',
+            String(currentStats.maintenanceIssues),
+            calculatePercentageChange(previousStats.maintenanceIssues, currentStats.maintenanceIssues)
+        );
+    }
+
+    async function updateDashboardStats() {
+        const previousStats = safeParseJSON(localStorage.getItem(DASHBOARD_BASELINE_KEY), {}) || {};
+        const { snapshot, source, error } = await loadDashboardSnapshot();
+        const todayYmd = getCurrentYmdInTimezone();
+        const currentStats = computeCurrentStats(snapshot);
+
+        renderStatCards(currentStats, previousStats);
+        renderRecentActivity(snapshot);
+        renderDueSoon(snapshot, todayYmd);
+
+        window.dashboardData = {
+            tenants: snapshot.tenants,
+            rooms: snapshot.rooms,
+            managedPayments: snapshot.managedPayments,
+            payments: snapshot.payments,
+            paymentAudit: snapshot.paymentAudit,
+            source,
+            fetchedAt: snapshot.fetchedAt,
+        };
+
+        if (typeof window.updateAllCharts === 'function') {
+            window.updateAllCharts();
+        }
+
+        localStorage.setItem(DASHBOARD_BASELINE_KEY, JSON.stringify(currentStats));
+
+        if (source !== 'firestore' && error) {
+            console.warn('Dashboard rendered from cache/empty fallback due to Firestore error:', error);
+        }
+    }
+
+    function refreshDashboard() {
+        if (refreshPromise) return refreshPromise;
+
+        refreshPromise = updateDashboardStats()
+            .catch((error) => {
+                console.error('Failed to refresh dashboard stats:', error);
+            })
+            .finally(() => {
+                refreshPromise = null;
+            });
+
+        return refreshPromise;
+    }
+
+    window.updateDashboardStats = refreshDashboard;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        refreshDashboard();
+
+        window.addEventListener('focus', () => {
+            refreshDashboard();
+        });
+
+        window.addEventListener('storage', (event) => {
+            if (event.key === DASHBOARD_CACHE_KEY || event.key === 'quarto_managed_payments' || event.key === 'quarto_payments') {
+                refreshDashboard();
+            }
+        });
+
+        window.setInterval(() => {
+            refreshDashboard();
+        }, REFRESH_INTERVAL_MS);
+    });
+})();

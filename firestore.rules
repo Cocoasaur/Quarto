@@ -58,18 +58,36 @@ service cloud.firestore {
 
     // ADMIN-MANAGED DASHBOARD DATA
     match /managed_tenants/{docId} {
-      allow read: if isLoggedIn();
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 
+    // PAYMENT LOGGING (simplified flat model)
     match /managed_payments/{docId} {
-      allow read: if isLoggedIn();
+      allow read: if isAdmin()
+        || (isLoggedIn() && resource.data.tenantUid == request.auth.uid);
       allow write: if isAdmin();
     }
 
+    // OLD V2 collections — kept read-only for safety, no new writes
+    // TODO: Delete these rules once you confirm no data needs preserving
     match /payments/{docId} {
-      allow read: if isLoggedIn();
-      allow write: if isAdmin();
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /charges/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /payment_audit/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /settings/{docId} {
+      allow read, write: if isAdmin();
     }
 
     match /managed_announcements/{docId} {

@@ -18,20 +18,19 @@
         <div class="page-header">
             <div class="title-group">
                 <h1 class="page-title">Payments History</h1>
-                <p class="page-subtitle">View your payment records.</p>
+                <p class="page-subtitle">View your payment records and current balances.</p>
             </div>
         </div>
 
-        <!-- Stats Grid -->
         <div class="stats-grid">
             <div class="stat-card" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: white;">
                 <div class="stat-title">Due Balance</div>
-                <div class="stat-value">₱-----</div> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="tenantDueBalance">₱0.00</div>
             </div>
             <div class="stat-card" style="background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white;">
                 <div class="stat-title">Next Payment Due</div>
-                <div class="stat-value">mm/dd/yyyy</div> <!-- Need Backend Implementation -->
-                <span class="stat-badge">Last Payment: mm/dd/yyyy</span> <!-- Need Backend Implementation -->
+                <div class="stat-value" id="tenantNextPaymentDue">N/A</div>
+                <span class="stat-badge" id="tenantLastPaymentBadge">Last Payment: N/A</span>
             </div>
         </div>
 
@@ -47,6 +46,7 @@
                         <th>Description</th>
                         <th>Amount</th>
                         <th>Status</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody id="paymentsHistoryTableBody">
@@ -57,6 +57,11 @@
 
     </main>
 
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
+    <script src="../js/tenant/my-payments/my-payments.js"></script>
 </body>
 
 </html>

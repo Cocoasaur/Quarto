@@ -174,39 +174,6 @@ async function fetchAssignedRoomForUser(user) {
     normalizeRoomNumberValue(record?.room ?? record?.roomNumber ?? record?.roomNo ?? "");
 
   try {
-    const byUidSnap = await window.db
-      .collection("managed_tenants")
-      .where("uid", "==", user.uid)
-      .limit(1)
-      .get();
-
-    if (!byUidSnap.empty) {
-      const room = readRoomFromRecord(byUidSnap.docs[0].data() || {});
-      if (room) return room;
-    }
-  } catch (error) {
-    console.warn("Could not fetch assigned room by UID from managed_tenants:", error);
-  }
-
-  const email = String(user.email || "").trim().toLowerCase();
-  if (email) {
-    try {
-      const byEmailSnap = await window.db
-        .collection("managed_tenants")
-        .where("email", "==", email)
-        .limit(1)
-        .get();
-
-      if (!byEmailSnap.empty) {
-        const room = readRoomFromRecord(byEmailSnap.docs[0].data() || {});
-        if (room) return room;
-      }
-    } catch (error) {
-      console.warn("Could not fetch assigned room by email from managed_tenants:", error);
-    }
-  }
-
-  try {
     const tenantSnap = await window.db.collection("tenants").doc(user.uid).get();
     if (tenantSnap.exists) {
       const room = readRoomFromRecord(tenantSnap.data() || {});

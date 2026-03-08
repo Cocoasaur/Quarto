@@ -111,7 +111,19 @@
         return records;
     }
 
+    function isRejectActionAvailable() {
+        return Boolean(window.functions?.httpsCallable);
+    }
+
+    function getRejectUnavailableReason() {
+        return 'Reject requires Cloud Functions (with Auth deletion).';
+    }
+
     function buildModalContent(records) {
+        const rejectAvailable = isRejectActionAvailable();
+        const rejectTitle = rejectAvailable ? 'Reject application' : getRejectUnavailableReason();
+        const rejectLabel = rejectAvailable ? 'Reject' : 'Reject (Functions required)';
+
         if (!records.length) {
             return `
                 <div class="pending-approvals-empty">
@@ -134,7 +146,14 @@
                     </div>
                     <div class="pending-approval-actions">
                         <button type="button" class="pending-approval-btn accept" data-action="accept" data-pending-id="${escapeHtml(key)}">Accept</button>
-                        <button type="button" class="pending-approval-btn reject" data-action="reject" data-pending-id="${escapeHtml(key)}">Reject</button>
+                        <button
+                            type="button"
+                            class="pending-approval-btn reject"
+                            data-action="reject"
+                            data-pending-id="${escapeHtml(key)}"
+                            ${rejectAvailable ? '' : 'disabled aria-disabled="true"'}
+                            title="${escapeHtml(rejectTitle)}"
+                        >${escapeHtml(rejectLabel)}</button>
                     </div>
                 </article>
             `;
@@ -517,12 +536,12 @@
             id: managedTenantId,
             lastName,
             leaseEnd: '',
-            paymentStatus: 'Unpaid',
+            paymentStatus: 'Pending',
             phone,
             registrationDate,
             rent: 0,
             room: '',
-            status: 'Unpaid',
+            status: 'Pending',
             uid: tenantUid
         };
 
@@ -720,6 +739,11 @@
             const pendingId = actionButton.dataset.pendingId;
             const record = findPendingRecordByKey(records, pendingId);
             if (!record) return;
+
+            if (action === 'reject' && !isRejectActionAvailable()) {
+                notify(getRejectUnavailableReason(), 'error');
+                return;
+            }
 
             actionButton.disabled = true;
 

@@ -1,497 +1,611 @@
 /**
  * payment-actions.js
- * Handles all payment action logic:
- *  - Auto status engine (Pending → Overdue)
- *  - Auto next-month payment generation
- *  - Mark as Paid
- *  - View Payment Details Modal
- *  - Print Payment Record (PDF)
+ * Spark-compatible V2 actions:
+ *  - Print payment event receipt
+ *  - Void payment event (client transaction)
  */
 
-// ─────────────────────────────────────────────────────────────
-// UTILITY: Add N months to a date string (YYYY-MM-DD)
-// ─────────────────────────────────────────────────────────────
-function addMonths(dateStr, months) {
-    const d = new Date(dateStr + 'T00:00:00');
-    const day = d.getDate();
-    d.setMonth(d.getMonth() + months);
-    // Handle month-end overflow (e.g. Jan 31 + 1 month → Feb 28)
-    if (d.getDate() < day) d.setDate(0);
-    return d.toISOString().split('T')[0];
-}
+(function () {
+    const state = window.QuartoPaymentsV2 = window.QuartoPaymentsV2 || {
+        charges: [],
+        paymentEvents: [],
+        refresh: null,
+    };
 
-const PAYMENT_ACTIONS_COLLECTION = 'payments';
-const PAYMENT_ACTIONS_LEGACY_COLLECTION = 'managed_payments';
+    const TIME_ZONE = 'Asia/Manila';
 
-function syncPaymentToFirestore(payment) {
-    if (!window.db || !payment) return;
+    function normalizeText(value) {
+        return String(value || '').trim();
+    }
 
-    const docId = String(payment.id || '').trim();
-    if (!docId) return;
+    function toNumber(value, fallback = 0) {
+        const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
 
-    const payload = { ...payment };
-    const writes = [
-        window.db.collection(PAYMENT_ACTIONS_COLLECTION).doc(docId).set(payload),
-        window.db.collection(PAYMENT_ACTIONS_LEGACY_COLLECTION).doc(docId).set(payload)
-    ];
+    function roundMoney(value) {
+        return Number(Math.max(0, toNumber(value, 0)).toFixed(2));
+    }
 
-    Promise.all(writes).catch((err) => {
-        console.error('Firestore sync error (payment upsert):', err);
-    });
-}
+    function formatCurrency(value) {
+        const amount = Number(value || 0);
+        return amount.toLocaleString('en-PH', {
+            style: 'currency',
+            currency: 'PHP',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
 
-function deletePaymentFromFirestore(paymentId) {
-    if (!window.db) return;
+    function getCurrentYmdInTimezone(timeZone = TIME_ZONE) {
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        });
+        const parts = formatter.formatToParts(new Date());
+        const year = parts.find((item) => item.type === 'year')?.value || '1970';
+        const month = parts.find((item) => item.type === 'month')?.value || '01';
+        const day = parts.find((item) => item.type === 'day')?.value || '01';
+        return `${year}-${month}-${day}`;
+    }
 
-    const docId = String(paymentId || '').trim();
-    if (!docId) return;
-
-    const deletes = [
-        window.db.collection(PAYMENT_ACTIONS_COLLECTION).doc(docId).delete(),
-        window.db.collection(PAYMENT_ACTIONS_LEGACY_COLLECTION).doc(docId).delete()
-    ];
-
-    Promise.all(deletes).catch((err) => {
-        console.error('Firestore sync error (payment delete):', err);
-    });
-}
-
-// ─────────────────────────────────────────────────────────────
-// AUTO STATUS ENGINE
-// Runs every page load — marks overdue payments and generates
-// pending monthly rent entries for active tenants.
-// ─────────────────────────────────────────────────────────────
-window.updatePaymentStatuses = function () {
-    let payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    let changed = false;
-    const changedPayments = [];
-
-    payments.forEach(p => {
-        if (p.status === 'Pending' && p.dueDate) {
-            const due = new Date(p.dueDate + 'T00:00:00');
-            // 1 day grace period: overdue only if dueDate < today
-            if (due < today) {
-                p.status = 'Overdue';
-                changed = true;
-                changedPayments.push({ ...p });
+    function toYmd(value) {
+        if (!value) return '';
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const fromTimestamp = value.toDate();
+            if (!Number.isNaN(fromTimestamp.getTime())) {
+                return fromTimestamp.toISOString().split('T')[0];
             }
         }
-    });
-
-    if (changed) {
-        localStorage.setItem('quarto_payments', JSON.stringify(payments));
-        changedPayments.forEach((payment) => syncPaymentToFirestore(payment));
-    }
-};
-
-// ─────────────────────────────────────────────────────────────
-// MARK AS PAID
-// ─────────────────────────────────────────────────────────────
-window.markPaymentAsPaid = function (paymentId) {
-    let payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const idx = payments.findIndex(p => p.id == paymentId);
-    if (idx === -1) return;
-
-    const payment = payments[idx];
-
-    // Already paid — do nothing
-    if (payment.status === 'Paid') {
-        if (window.showNotification) window.showNotification('This payment is already marked as Paid.', 'error');
-        return;
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        return date.toISOString().split('T')[0];
     }
 
-    const today = new Date().toISOString().split('T')[0];
-    // Store the previous status before marking as paid
-    payment.previousStatus = payment.status;
-    payment.status = 'Paid';
-    payment.paidOn = today;
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
 
-    // ── Auto-generate next monthly rent entry ──────────────────
-    // Only generate if no future pending/overdue monthly rent exists for this tenant
-    const nextDueDate = addMonths(payment.dueDate, 1);
+    function getStatusClass(status) {
+        const normalized = String(status || '').trim().toLowerCase().replace(/\s+/g, '-');
+        if (!normalized) return '';
+        return `status-${normalized}`;
+    }
 
-    const alreadyExists = payments.some(p =>
-        p.tenantId == payment.tenantId &&
-        p.dueDate === nextDueDate &&
-        p.type === 'Monthly Rent'
-    );
+    function compareYmd(a, b) {
+        const left = toYmd(a);
+        const right = toYmd(b);
+        if (!left && !right) return 0;
+        if (!left) return 1;
+        if (!right) return -1;
+        return left.localeCompare(right);
+    }
 
-    if (!alreadyExists) {
-        const nextPayment = {
-            id: Date.now(),
-            tenantId: payment.tenantId,
-            tenant: payment.tenant,
-            tenantEmail: payment.tenantEmail || '',
-            room: payment.room,
-            type: 'Monthly Rent',
-            method: 'N/A',
-            amount: payment.amount,
-            dueDate: nextDueDate,
-            paidOn: '',
-            status: 'Pending',
-            notes: 'Auto-generated monthly rent.'
+    function isVoidStatus(status) {
+        return normalizeText(status).toLowerCase() === 'voided';
+    }
+
+    function normalizeChargeType(value) {
+        return normalizeText(value).toLowerCase().replace(/\s+/g, '_');
+    }
+
+    function isDownpaymentExempt(tenant) {
+        const value = tenant?.downpaymentExempt;
+        if (typeof value === 'boolean') return value;
+        const lowered = normalizeText(value).toLowerCase();
+        return lowered === 'true' || lowered === '1' || lowered === 'yes';
+    }
+
+    function deriveChargeStatus({ status, balance, amountDue, amountPaid, dueDate, todayYmd }) {
+        const shared = window.QuartoPaymentStatus;
+        if (shared?.deriveChargeStatus) {
+            return shared.deriveChargeStatus({
+                status,
+                balance,
+                amountDue,
+                amountPaid,
+                dueDate,
+                todayYmd,
+                timeZone: TIME_ZONE,
+            });
+        }
+
+        if (isVoidStatus(status)) return 'Voided';
+
+        const safeDue = toYmd(dueDate);
+        const safeToday = toYmd(todayYmd) || getCurrentYmdInTimezone();
+        const safeAmountDue = roundMoney(amountDue);
+        const safeAmountPaid = roundMoney(amountPaid);
+        const safeBalance = roundMoney(balance ?? (safeAmountDue - safeAmountPaid));
+
+        if (safeBalance <= 0) return 'Paid';
+        if (safeDue && safeDue < safeToday) return 'Overdue';
+        if (safeAmountPaid > 0 && safeAmountPaid < safeAmountDue) return 'Partially Paid';
+        return 'Pending';
+    }
+
+    function deriveTenantBillingSnapshot(tenant, charges, todayYmd = '') {
+        const shared = window.QuartoPaymentStatus;
+        if (shared?.deriveTenantBillingSnapshot) {
+            return shared.deriveTenantBillingSnapshot(
+                tenant || {},
+                Array.isArray(charges) ? charges : [],
+                todayYmd,
+                TIME_ZONE
+            );
+        }
+
+        const list = Array.isArray(charges) ? charges : [];
+        const safeToday = toYmd(todayYmd) || getCurrentYmdInTimezone();
+        const downpaymentRequired = !isDownpaymentExempt(tenant);
+
+        const activeCharges = list
+            .filter((charge) => !isVoidStatus(charge?.status))
+            .map((charge) => {
+                const amountDue = roundMoney(charge?.amountDue);
+                const amountPaid = roundMoney(charge?.amountPaid);
+                const balance = roundMoney(charge?.balance ?? (amountDue - amountPaid));
+                const dueDate = toYmd(charge?.dueDate);
+                const runtimeStatus = deriveChargeStatus({
+                    status: charge?.status,
+                    amountDue,
+                    amountPaid,
+                    balance,
+                    dueDate,
+                    todayYmd: safeToday,
+                });
+                return { ...charge, amountDue, amountPaid, balance, dueDate, runtimeStatus };
+            });
+
+        const openCharges = activeCharges.filter((charge) => charge.balance > 0);
+        const nearestOpenDueDate = [...openCharges]
+            .filter((charge) => charge.dueDate)
+            .sort((a, b) => compareYmd(a.dueDate, b.dueDate))[0]?.dueDate || '';
+
+        const depositCharges = activeCharges.filter((charge) => normalizeChargeType(charge.chargeType) === 'deposit');
+        const openDeposits = depositCharges.filter((charge) => charge.balance > 0);
+
+        let downpaymentState = 'Paid';
+        if (!downpaymentRequired) downpaymentState = 'Exempt';
+        else if (!depositCharges.length) downpaymentState = 'Missing';
+        else if (!openDeposits.length) downpaymentState = 'Paid';
+        else if (openDeposits.some((charge) => charge.runtimeStatus === 'Overdue')) downpaymentState = 'Overdue';
+        else if (openDeposits.some((charge) => charge.runtimeStatus === 'Partially Paid' || charge.amountPaid > 0)) downpaymentState = 'Partially Paid';
+        else downpaymentState = 'Pending';
+
+        let paymentStatus = 'Paid';
+        if (openCharges.some((charge) => charge.runtimeStatus === 'Overdue')) paymentStatus = 'Overdue';
+        else if (openCharges.some((charge) => charge.runtimeStatus === 'Partially Paid')) paymentStatus = 'Partially Paid';
+        else if (openCharges.length > 0) paymentStatus = 'Pending';
+        else if (downpaymentRequired && downpaymentState !== 'Paid') {
+            if (downpaymentState === 'Overdue') paymentStatus = 'Overdue';
+            else if (downpaymentState === 'Partially Paid') paymentStatus = 'Partially Paid';
+            else paymentStatus = 'Pending';
+        }
+
+        return {
+            paymentStatus,
+            downpaymentState,
+            nextDueDate: nearestOpenDueDate,
         };
-        payments.unshift(nextPayment);
-
-        // Link the generated payment ID so we can undo it later
-        payment.generatedNextPaymentId = nextPayment.id;
-
-        syncPaymentToFirestore(nextPayment);
     }
 
-    // Note: payment object is already modified in-place (it's a reference to payments[idx]),
-    // so we do NOT reassign payments[idx] here — doing so after unshift would write to the wrong index.
-    localStorage.setItem('quarto_payments', JSON.stringify(payments));
+    function buildManagedTenantStatusPayload(tenantUid, billingSnapshot, actorUid, extra = {}) {
+        const status = normalizeText(billingSnapshot?.paymentStatus || billingSnapshot?.status) || 'Pending';
+        return {
+            uid: normalizeText(tenantUid),
+            status,
+            paymentStatus: status,
+            downpaymentState: normalizeText(billingSnapshot?.downpaymentState),
+            nextDueDate: toYmd(billingSnapshot?.nextDueDate || billingSnapshot?.nearestOpenDueDate),
+            updatedAt: getServerTimestampValue(),
+            updatedBy: normalizeText(actorUid),
+            ...extra,
+        };
+    }
 
-    // ── Update tenant status to Paid ────────────────────────────
-    if (payment.tenantId) {
-        let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-        const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
-        if (tenantIdx !== -1 && tenants[tenantIdx].status !== 'Paid') {
-            tenants[tenantIdx].status = 'Paid';
-            tenants[tenantIdx].paymentStatus = 'Paid';
-            localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
+    function getServerTimestampValue() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+        return new Date().toISOString();
+    }
 
-            // Keep window.tenants in sync if it exists
-            if (window.tenants) {
-                const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
-                if (wIdx !== -1) {
-                    window.tenants[wIdx].status = 'Paid';
-                    window.tenants[wIdx].paymentStatus = 'Paid';
+    function notify(message, type = 'success') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+        window.alert(String(message || 'Action completed.'));
+    }
+
+    function getErrorMessage(error) {
+        const code = normalizeText(error?.code);
+        const message = normalizeText(error?.message) || 'Unknown error';
+        const details = (() => {
+            const raw = error?.details;
+            if (typeof raw === 'string') return raw.trim();
+            if (raw == null) return '';
+            try {
+                return JSON.stringify(raw);
+            } catch (_) {
+                return '';
+            }
+        })();
+
+        const merged = details ? `${message} | details: ${details}` : message;
+        return code ? `${code}: ${merged}` : merged;
+    }
+
+    async function requireAdminActor() {
+        if (!window.auth || !window.db) {
+            throw new Error('Firebase is not initialized.');
+        }
+
+        const actorUid = normalizeText(window.auth.currentUser?.uid);
+        if (!actorUid) throw new Error('You must be signed in as admin.');
+
+        const adminSnap = await window.db.collection('admins').doc(actorUid).get();
+        if (!adminSnap.exists) throw new Error('Admin access required.');
+        return actorUid;
+    }
+
+    function findPaymentEvent(paymentId) {
+        return (state.paymentEvents || []).find((event) => String(event.id) === String(paymentId));
+    }
+
+    function getChargeLookup() {
+        const lookup = new Map();
+        (state.charges || []).forEach((charge) => {
+            lookup.set(String(charge.id), charge);
+        });
+        return lookup;
+    }
+
+    async function voidPaymentClient(paymentId, reason) {
+        if (!window.db) throw new Error('Firestore is not initialized.');
+        const actorUid = await requireAdminActor();
+        const todayYmd = getCurrentYmdInTimezone();
+        const paymentRef = window.db.collection('payments').doc(String(paymentId));
+
+        const paymentPreSnap = await paymentRef.get();
+        if (!paymentPreSnap.exists) throw new Error('Payment record not found.');
+        const paymentPre = paymentPreSnap.data() || {};
+        const tenantUidPre = normalizeText(paymentPre.tenantUid);
+        if (!tenantUidPre) throw new Error('Payment record is missing tenantUid.');
+
+        const tenantChargeRefSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUidPre).get();
+        const tenantChargeIds = tenantChargeRefSnap.docs.map((doc) => String(doc.id));
+
+        const managedRefSnap = await window.db.collection('managed_tenants').where('uid', '==', tenantUidPre).limit(5).get();
+        const managedDocs = managedRefSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+        const managedDocIds = managedDocs.map((doc) => String(doc._docId));
+        const statusTenantProfile = managedDocs[0] || {};
+
+        let resultPayload = null;
+
+        await window.db.runTransaction(async (tx) => {
+            const paymentSnap = await tx.get(paymentRef);
+            if (!paymentSnap.exists) throw new Error('Payment record not found.');
+
+            const payment = paymentSnap.data() || {};
+            if (normalizeText(payment.status).toLowerCase() === 'voided') {
+                resultPayload = { paymentId, alreadyVoided: true };
+                return;
+            }
+
+            const tenantUid = normalizeText(payment.tenantUid);
+            if (!tenantUid) throw new Error('Payment record is missing tenantUid.');
+            if (tenantUid !== tenantUidPre) {
+                throw new Error('Payment tenant mismatch detected. Please retry.');
+            }
+
+            const allocations = Array.isArray(payment.allocations) ? payment.allocations : [];
+            const allocationRefs = allocations
+                .map((allocation) => ({
+                    chargeId: normalizeText(allocation?.chargeId),
+                    appliedAmount: roundMoney(allocation?.appliedAmount),
+                }))
+                .filter((allocation) => allocation.chargeId && allocation.appliedAmount > 0);
+
+            const allChargeIds = new Set([
+                ...tenantChargeIds.map((id) => String(id)),
+                ...allocationRefs.map((allocation) => String(allocation.chargeId)),
+            ]);
+            const chargeSnapshotsById = new Map();
+            for (const chargeId of allChargeIds) {
+                const chargeRef = window.db.collection('charges').doc(chargeId);
+                const chargeSnap = await tx.get(chargeRef);
+                if (!chargeSnap.exists) continue;
+                chargeSnapshotsById.set(chargeId, {
+                    ref: chargeRef,
+                    data: chargeSnap.data() || {},
+                });
+            }
+
+            const chargeWrites = [];
+            const nextChargesById = new Map();
+
+            for (const allocation of allocationRefs) {
+                const snapshotRow = chargeSnapshotsById.get(String(allocation.chargeId));
+                if (!snapshotRow) continue;
+
+                const charge = snapshotRow.data || {};
+                if (isVoidStatus(charge.status)) continue;
+
+                const amountDue = roundMoney(charge.amountDue);
+                const amountPaid = roundMoney(charge.amountPaid);
+                const nextAmountPaid = roundMoney(Math.max(0, amountPaid - allocation.appliedAmount));
+                const nextBalance = roundMoney(Math.max(0, amountDue - nextAmountPaid));
+                const nextStatus = deriveChargeStatus({
+                    status: charge.status,
+                    amountDue,
+                    amountPaid: nextAmountPaid,
+                    balance: nextBalance,
+                    dueDate: charge.dueDate,
+                    todayYmd,
+                });
+
+                chargeWrites.push({
+                    ref: snapshotRow.ref,
+                    payload: {
+                        amountPaid: nextAmountPaid,
+                        balance: nextBalance,
+                        status: nextStatus,
+                        updatedAt: getServerTimestampValue(),
+                        updatedBy: actorUid,
+                    },
+                });
+
+                nextChargesById.set(String(snapshotRow.ref.id), {
+                    id: snapshotRow.ref.id,
+                    ...charge,
+                    amountDue,
+                    amountPaid: nextAmountPaid,
+                    balance: nextBalance,
+                    status: nextStatus,
+                });
+            }
+
+            for (const [chargeId, snapshotRow] of chargeSnapshotsById.entries()) {
+                if (nextChargesById.has(chargeId)) continue;
+                nextChargesById.set(chargeId, {
+                    id: chargeId,
+                    ...(snapshotRow.data || {}),
+                });
+            }
+
+            const billingSnapshot = deriveTenantBillingSnapshot(statusTenantProfile, [...nextChargesById.values()], todayYmd);
+            const tenantStatus = billingSnapshot.paymentStatus || 'Pending';
+            const statusPayload = buildManagedTenantStatusPayload(tenantUid, billingSnapshot, actorUid, {
+                downpaymentExempt: Boolean(isDownpaymentExempt(statusTenantProfile)),
+            });
+
+            chargeWrites.forEach(({ ref, payload }) => {
+                tx.set(ref, payload, { merge: true });
+            });
+
+            if (managedDocIds.length === 0) {
+                tx.set(window.db.collection('managed_tenants').doc(tenantUid), statusPayload, { merge: true });
+            } else {
+                managedDocIds.forEach((docId) => {
+                    const ref = window.db.collection('managed_tenants').doc(String(docId));
+                    tx.set(ref, statusPayload, { merge: true });
+                });
+            }
+
+            const before = {
+                id: paymentId,
+                status: payment.status || 'Posted',
+                totalAmount: toNumber(payment.totalAmount, 0),
+                paidOn: toYmd(payment.paidOn),
+                allocations: allocationRefs,
+            };
+
+            tx.set(paymentRef, {
+                status: 'Voided',
+                voidReason: reason,
+                voidedAt: getServerTimestampValue(),
+                voidedBy: actorUid,
+                updatedAt: getServerTimestampValue(),
+                updatedBy: actorUid,
+            }, { merge: true });
+
+            const auditRef = window.db.collection('payment_audit').doc();
+            tx.set(auditRef, {
+                id: auditRef.id,
+                action: 'VOID_PAYMENT',
+                entityType: 'payment',
+                entityId: String(paymentId),
+                tenantUid,
+                actorUid,
+                reason,
+                before,
+                after: {
+                    ...before,
+                    status: 'Voided',
+                    voidReason: reason,
+                },
+                createdAt: getServerTimestampValue(),
+            });
+
+            resultPayload = {
+                paymentId,
+                alreadyVoided: false,
+                tenantUid,
+                tenantStatus,
+            };
+        });
+
+        return {
+            ok: true,
+            ...resultPayload,
+        };
+    }
+
+    async function callVoidPayment(paymentId, reason) {
+        return voidPaymentClient(paymentId, reason);
+    }
+
+    window.getPaymentStatusClass = getStatusClass;
+    window.formatPaymentCurrency = formatCurrency;
+
+    window.voidPaymentEvent = function (paymentId) {
+        const payment = findPaymentEvent(paymentId);
+        if (!payment) {
+            notify('Payment event not found.', 'error');
+            return;
+        }
+
+        if (normalizeText(payment.status).toLowerCase() === 'voided') {
+            notify('Payment is already voided.', 'info');
+            return;
+        }
+
+        const modal = new Modal({
+            title: 'Void Payment Event',
+            content: `
+                <div style="display:grid; gap:12px;">
+                    <p style="margin:0; color:#374151;">Please provide a reason for voiding this payment.</p>
+                    <textarea id="voidPaymentReason" rows="4" placeholder="Reason is required" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                </div>
+            `,
+            width: 'small',
+            confirmText: 'Void Payment',
+            cancelText: 'Cancel',
+            onConfirm: async () => {
+                const reasonEl = document.getElementById('voidPaymentReason');
+                const reason = normalizeText(reasonEl?.value);
+                if (!reason) {
+                    notify('A void reason is required.', 'error');
+                    return;
+                }
+
+                const confirmBtn = modal.overlay?.querySelector('.confirm-action');
+                if (confirmBtn) {
+                    confirmBtn.disabled = true;
+                    confirmBtn.textContent = 'Voiding...';
+                }
+
+                try {
+                    await callVoidPayment(paymentId, reason);
+                    modal.close();
+                    notify('Payment voided successfully.', 'success');
+                    if (typeof state.refresh === 'function') {
+                        await state.refresh();
+                    }
+                } catch (error) {
+                    console.error('Void payment client flow failed:', error);
+                    notify(`Failed to void payment: ${getErrorMessage(error)}`, 'error');
+                } finally {
+                    if (confirmBtn) {
+                        confirmBtn.disabled = false;
+                        confirmBtn.textContent = 'Void Payment';
+                    }
                 }
             }
+        });
 
-            // Sync to Firestore
-            if (window.db) {
-                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Paid', paymentStatus: 'Paid' })
-                    .catch(err => console.error('Firestore sync error (tenant status):', err));
-            }
+        modal.open();
+    };
+
+    window.printPaymentEventReceipt = function (paymentId) {
+        const payment = findPaymentEvent(paymentId);
+        if (!payment) {
+            notify('Payment event not found.', 'error');
+            return;
         }
-    }
 
-    syncPaymentToFirestore(payment);
+        const chargeLookup = getChargeLookup();
+        const allocations = Array.isArray(payment.allocations) ? payment.allocations : [];
+        const allocationRows = allocations.map((allocation, index) => {
+            const charge = chargeLookup.get(String(allocation.chargeId));
+            const period = charge?.billingPeriod || 'N/A';
+            const type = charge?.chargeType || 'N/A';
+            return `
+                <tr>
+                    <td style="padding:8px 10px; border-bottom:1px solid #e5e7eb;">${index + 1}</td>
+                    <td style="padding:8px 10px; border-bottom:1px solid #e5e7eb;">${escapeHtml(type)}</td>
+                    <td style="padding:8px 10px; border-bottom:1px solid #e5e7eb;">${escapeHtml(period)}</td>
+                    <td style="padding:8px 10px; border-bottom:1px solid #e5e7eb; text-align:right;">${formatCurrency(allocation.appliedAmount)}</td>
+                </tr>
+            `;
+        }).join('');
 
-    if (window.renderPaymentsTable) window.renderPaymentsTable();
-    // Also update tenants table if we are on the tenants page
-    if (window.renderTenantsTable) window.renderTenantsTable();
-    if (window.showNotification) window.showNotification('Payment marked as Paid!', 'success');
-};
+        const status = String(payment.status || 'Posted');
+        const printedOn = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+        const paidOn = toYmd(payment.paidOn) || 'N/A';
+        const tenantName = escapeHtml(payment.tenantName || payment.tenant || 'N/A');
 
-// ─────────────────────────────────────────────────────────────
-// UNDO / UNCHECK "MARK AS PAID"
-// ─────────────────────────────────────────────────────────────
-window.undoPayment = function (paymentId) {
-    let payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const idx = payments.findIndex(p => p.id == paymentId);
-    if (idx === -1) return;
-
-    const payment = payments[idx];
-    if (payment.status !== 'Paid') return;
-
-    // Restore previous status or determine based on date
-    const todayStr = new Date().toISOString().split('T')[0];
-    let restoredStatus = payment.previousStatus || 'Pending';
-
-    // Re-evaluate if it should be overdue based on current date
-    if (payment.dueDate && payment.dueDate < todayStr) {
-        restoredStatus = 'Overdue';
-    }
-
-    payment.status = restoredStatus;
-    payment.paidOn = '';
-
-    // Remove the auto-generated next payment if it hasn't been paid yet
-    if (payment.generatedNextPaymentId) {
-        const nextIdx = payments.findIndex(p => p.id == payment.generatedNextPaymentId);
-        if (nextIdx !== -1 && payments[nextIdx].status !== 'Paid') {
-            deletePaymentFromFirestore(payment.generatedNextPaymentId);
-            // Remove from local array
-            payments.splice(nextIdx, 1);
-        }
-        delete payment.generatedNextPaymentId;
-    }
-
-    localStorage.setItem('quarto_payments', JSON.stringify(payments));
-
-    // Sync back tenant status based on restored payment status.
-    if (restoredStatus === 'Overdue' && payment.tenantId) {
-        let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-        const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
-        if (tenantIdx !== -1) {
-            tenants[tenantIdx].status = 'Overdue';
-            tenants[tenantIdx].paymentStatus = 'Overdue';
-            localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
-
-            if (window.tenants) {
-                const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
-                if (wIdx !== -1) {
-                    window.tenants[wIdx].status = 'Overdue';
-                    window.tenants[wIdx].paymentStatus = 'Overdue';
-                }
-            }
-            if (window.db) {
-                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Overdue', paymentStatus: 'Overdue' });
-            }
-        }
-    } else if (payment.tenantId) {
-        let tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-        const tenantIdx = tenants.findIndex(t => t.id == payment.tenantId);
-        if (tenantIdx !== -1) {
-            tenants[tenantIdx].status = 'Unpaid';
-            tenants[tenantIdx].paymentStatus = 'Unpaid';
-            localStorage.setItem('quarto_tenants', JSON.stringify(tenants));
-
-            if (window.tenants) {
-                const wIdx = window.tenants.findIndex(t => t.id == payment.tenantId);
-                if (wIdx !== -1) {
-                    window.tenants[wIdx].status = 'Unpaid';
-                    window.tenants[wIdx].paymentStatus = 'Unpaid';
-                }
-            }
-            if (window.db) {
-                window.db.collection('managed_tenants').doc(String(payment.tenantId)).update({ status: 'Unpaid', paymentStatus: 'Unpaid' });
-            }
-        }
-    }
-
-    syncPaymentToFirestore(payment);
-
-    if (window.renderPaymentsTable) window.renderPaymentsTable();
-    // Also update tenants table if we are on the tenants page
-    if (window.renderTenantsTable) window.renderTenantsTable();
-    if (window.showNotification) window.showNotification('Payment marked as Unpaid (Undo).', 'info');
-};
-
-// ─────────────────────────────────────────────────────────────
-// VIEW PAYMENT DETAILS MODAL
-// ─────────────────────────────────────────────────────────────
-window.viewPaymentDetails = function (paymentId) {
-    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const p = payments.find(pay => pay.id == paymentId);
-    if (!p) return;
-
-    const statusClass = p.status === 'Paid' ? 'status-paid'
-        : p.status === 'Overdue' ? 'status-overdue'
-            : 'status-pending';
-
-    const formatDate = (d) => d ? d : '—';
-    const formatAmount = (a) => `₱${parseFloat(a || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-    const content = `
-        <div class="payment-view-modal">
-            <div class="pvm-header-row">
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Tenant</span>
-                    <span class="pvm-value pvm-name">${p.tenant || '—'}</span>
-                </div>
-                <span class="payment-status ${statusClass} pvm-status-badge">${p.status}</span>
-            </div>
-
-            <div class="pvm-divider"></div>
-
-            <div class="pvm-grid">
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Room</span>
-                    <span class="pvm-value">${p.room || '—'}</span>
-                </div>
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Payment Type</span>
-                    <span class="pvm-value">${p.type || '—'}</span>
-                </div>
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Amount</span>
-                    <span class="pvm-value pvm-amount">${formatAmount(p.amount)}</span>
-                </div>
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Payment Method</span>
-                    <span class="pvm-value">${p.method || '—'}</span>
-                </div>
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Due Date</span>
-                    <span class="pvm-value">${formatDate(p.dueDate)}</span>
-                </div>
-                <div class="pvm-info-block">
-                    <span class="pvm-label">Paid On</span>
-                    <span class="pvm-value">${formatDate(p.paidOn)}</span>
-                </div>
-            </div>
-
-            ${p.notes ? `
-            <div class="pvm-divider"></div>
-            <div class="pvm-info-block pvm-notes-block">
-                <span class="pvm-label">Notes</span>
-                <span class="pvm-value pvm-notes">${p.notes}</span>
-            </div>` : ''}
-        </div>
-    `;
-
-    const modal = new Modal({
-        title: 'Payment Details',
-        content: content,
-        width: 'medium',
-        confirmText: 'Close',
-        showCancelButton: false,
-        onConfirm: () => modal.close()
-    });
-    modal.open();
-};
-
-// ─────────────────────────────────────────────────────────────
-// PRINT PAYMENT RECORD (PDF)
-// Opens a styled print window showing all of the tenant's
-// payment history in a table.
-// ─────────────────────────────────────────────────────────────
-window.printPaymentRecord = function (paymentId) {
-    const payments = JSON.parse(localStorage.getItem('quarto_payments')) || [];
-    const target = payments.find(p => p.id == paymentId);
-    if (!target) return;
-
-    // Get all payments for this tenant, sorted oldest→newest
-    const tenantPayments = payments
-        .filter(p => p.tenantId == target.tenantId)
-        .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
-
-    const tenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
-    const tenant = tenants.find(t => t.id == target.tenantId) || {};
-
-    const formatAmount = (a) => `₱${parseFloat(a || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const totalPaid = tenantPayments
-        .filter(p => p.status === 'Paid')
-        .reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
-
-    const rowsHtml = tenantPayments.map((p, i) => {
-        const statusColor = p.status === 'Paid' ? '#059669'
-            : p.status === 'Overdue' ? '#dc2626'
-                : '#d97706';
-        return `
-            <tr style="${i % 2 === 0 ? 'background:#f9fafb;' : 'background:#fff;'}">
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${i + 1}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${p.type || '—'}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${formatAmount(p.amount)}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${p.dueDate || '—'}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${p.paidOn || '—'}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb;">${p.method || '—'}</td>
-                <td style="padding:8px 12px; border-bottom:1px solid #e5e7eb; font-weight:600; color:${statusColor};">${p.status}</td>
-            </tr>
-        `;
-    }).join('');
-
-    const printDate = new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' });
-
-    // Fetch Property Info from settings
-    const propertyInfo = JSON.parse(localStorage.getItem('quarto_property_info')) || {};
-    const propertyName = propertyInfo.propertyName || 'Boarding House Management System';
-    const propertyAddressHtml = propertyInfo.address ? `<div style="font-size:12px; color:#6b7280; margin-top:4px; max-width: 300px; line-height: 1.4;">${propertyInfo.address}</div>` : '';
-
-    const html = `<!DOCTYPE html>
+        const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>Payment Record — ${target.tenant}</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: 'Segoe UI', Arial, sans-serif; color: #1f2937; padding: 40px; background: #fff; }
-        .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 32px; }
-        .brand { font-size: 26px; font-weight: 800; color: #1e3a5f; letter-spacing: -0.5px; }
-        .brand span { color: #3b82f6; }
-        .print-date { font-size: 12px; color: #6b7280; text-align: right; }
-        .section-title { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #6b7280; font-weight: 600; margin-bottom: 10px; }
-        .tenant-info { background: #f3f4f6; border-radius: 10px; padding: 20px 24px; margin-bottom: 28px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
-        .info-item label { display: block; font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
-        .info-item span { font-size: 14px; font-weight: 600; color: #111827; }
-        table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        thead tr { background: #1e3a5f; color: white; }
-        thead th { padding: 11px 12px; text-align: left; font-weight: 600; letter-spacing: 0.3px; }
-        .summary-row { margin-top: 24px; display: flex; justify-content: flex-end; }
-        .summary-box { background: #f3f4f6; border-radius: 8px; padding: 14px 24px; text-align: right; }
-        .summary-box .label { font-size: 12px; color: #6b7280; }
-        .summary-box .value { font-size: 20px; font-weight: 800; color: #059669; margin-top: 2px; }
-        .footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center; }
-        @media print {
-            body { padding: 24px; }
-            @page { size: A4; margin: 20mm; }
-        }
-    </style>
+<meta charset="UTF-8">
+<title>Payment Receipt - ${tenantName}</title>
+<style>
+body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
+.header { display:flex; justify-content:space-between; margin-bottom: 18px; }
+.title { font-size: 20px; font-weight: 700; }
+.meta { font-size: 12px; color: #475569; }
+.grid { display:grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; margin-bottom: 16px; }
+.label { font-size: 12px; color: #64748b; }
+.value { font-weight: 600; }
+table { width:100%; border-collapse: collapse; font-size: 13px; }
+thead { background:#0f4c75; color:#fff; }
+th { text-align:left; padding:8px 10px; }
+.summary { margin-top: 16px; display:flex; justify-content:flex-end; }
+.summary-box { background:#f1f5f9; border-radius:8px; padding:10px 14px; min-width:220px; }
+.summary-row { display:flex; justify-content:space-between; font-size:13px; margin: 4px 0; }
+.summary-row.total { font-size:15px; font-weight:700; }
+</style>
 </head>
 <body>
-    <div class="header">
-        <div class="brand">
-            Quar<span>to</span> <span style="font-size:14px; color:#6b7280; font-weight:400; margin-left: 4px;">${propertyName}</span>
-            ${propertyAddressHtml}
-        </div>
-        <div class="print-date">
-            <div style="font-weight:600; font-size:14px; color:#1f2937;">Payment Record</div>
-            <div style="margin-top:4px;">Printed: ${printDate}</div>
-        </div>
+<div class="header">
+    <div class="title">Payment Receipt</div>
+    <div class="meta">Printed: ${escapeHtml(printedOn)}</div>
+</div>
+<div class="grid">
+    <div><div class="label">Payment ID</div><div class="value">${escapeHtml(payment.id)}</div></div>
+    <div><div class="label">Status</div><div class="value">${escapeHtml(status)}</div></div>
+    <div><div class="label">Tenant</div><div class="value">${tenantName}</div></div>
+    <div><div class="label">Paid On</div><div class="value">${escapeHtml(paidOn)}</div></div>
+    <div><div class="label">Method</div><div class="value">${escapeHtml(payment.method || 'N/A')}</div></div>
+    <div><div class="label">Reference Number</div><div class="value">${escapeHtml(payment.referenceNumber || 'N/A')}</div></div>
+</div>
+<table>
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Charge Type</th>
+            <th>Billing Period</th>
+            <th style="text-align:right;">Applied Amount</th>
+        </tr>
+    </thead>
+    <tbody>
+        ${allocationRows || '<tr><td colspan="4" style="padding:10px;">No allocations recorded.</td></tr>'}
+    </tbody>
+</table>
+<div class="summary">
+    <div class="summary-box">
+        <div class="summary-row"><span>Total Received</span><span>${formatCurrency(payment.totalAmount || 0)}</span></div>
+        <div class="summary-row"><span>Allocated</span><span>${formatCurrency(payment.allocatedAmount || 0)}</span></div>
+        <div class="summary-row total"><span>Unapplied</span><span>${formatCurrency(payment.unappliedAmount || 0)}</span></div>
     </div>
-
-    <div class="section-title">Tenant Information</div>
-    <div class="tenant-info">
-        <div class="info-item">
-            <label>Name</label>
-            <span>${target.tenant || '—'}</span>
-        </div>
-        <div class="info-item">
-            <label>Room</label>
-            <span>${target.room || '—'}</span>
-        </div>
-        <div class="info-item">
-            <label>Email</label>
-            <span>${tenant.email || '—'}</span>
-        </div>
-        <div class="info-item">
-            <label>Phone</label>
-            <span>${tenant.phone || '—'}</span>
-        </div>
-        <div class="info-item">
-            <label>Check-in Date</label>
-            <span>${tenant.checkin || '—'}</span>
-        </div>
-        <div class="info-item">
-            <label>Monthly Rent</label>
-            <span>${formatAmount(tenant.rent)}</span>
-        </div>
-    </div>
-
-    <div class="section-title">Payment History</div>
-    <table>
-        <thead>
-            <tr>
-                <th>#</th>
-                <th>Type</th>
-                <th>Amount</th>
-                <th>Due Date</th>
-                <th>Paid On</th>
-                <th>Method</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            ${rowsHtml}
-        </tbody>
-    </table>
-
-    <div class="summary-row">
-        <div class="summary-box">
-            <div class="label">Total Amount Paid</div>
-            <div class="value">${formatAmount(totalPaid)}</div>
-        </div>
-    </div>
-
-    <div class="footer">
-        This is an auto-generated payment record from the Quarto Boarding House Management System.
-        For inquiries, please contact the management office.
-    </div>
-
-    <script>window.onload = function() { window.print(); }<\/script>
+</div>
+<script>window.onload = function() { window.print(); };<\/script>
 </body>
 </html>`;
 
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (printWindow) {
+        const printWindow = window.open('', '_blank', 'width=900,height=700');
+        if (!printWindow) return;
         printWindow.document.write(html);
         printWindow.document.close();
-    }
-};
+    };
+})();

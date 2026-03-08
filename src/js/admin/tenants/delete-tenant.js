@@ -4,7 +4,6 @@
  */
 
 const tenantDeleteState = window.QuartoState || null;
-const PENDING_COLLECTIONS = ['pendingApproval'];
 
 function escapeDeleteText(value) {
     return String(value ?? '')
@@ -22,164 +21,37 @@ function normalizeDeleteEmail(value) {
     return String(value || '').trim().toLowerCase();
 }
 
-function uniqueNonEmpty(values) {
-    return [...new Set((values || []).map((value) => String(value || '').trim()).filter(Boolean))];
-}
 
-function getCallableErrorMessage(error) {
-    const code = String(error?.code || '').trim();
-    const message = String(error?.message || '').trim() || 'Unknown error';
-    let details = '';
+async function deleteTenantClientSide(tenantData) {
+    if (!window.db) throw new Error('Firestore not initialized.');
 
-    try {
-        const raw = error?.details;
-        if (typeof raw === 'string') {
-            details = raw.trim();
-        } else if (raw != null) {
-            details = JSON.stringify(raw);
-        }
-    } catch (_) {
-        details = '';
+    const uid = String(tenantData?.uid || '').trim();
+    const docId = String(tenantData?._docId || '').trim();
+
+    if (!uid && !docId) {
+        throw new Error('Tenant identifiers missing.');
     }
 
-    const merged = details ? `${message} | details: ${details}` : message;
-    return code ? `${code}: ${merged}` : merged;
-}
+    const batch = window.db.batch();
 
-async function deleteTenantCascadeViaFunction(tenantData) {
-    if (!window.functions) {
-        throw new Error('Cloud Functions is not initialized.');
+    if (docId) {
+        batch.delete(window.db.collection('managed_tenants').doc(docId));
     }
 
-    const callable = window.functions.httpsCallable('deleteTenantCascade');
-    const payload = {
-        tenantId: String(tenantData?.id || '').trim(),
-        uid: String(tenantData?.uid || '').trim(),
-        email: normalizeDeleteEmail(tenantData?.email),
-        managedTenantDocId: String(tenantData?._docId || '').trim(),
-        requireAuthDeletion: true
-    };
+    if (uid) {
+        batch.delete(window.db.collection('tenants').doc(uid));
+        batch.delete(window.db.collection('pendingApproval').doc(uid));
 
-    const response = await callable(payload);
-    const data = response?.data || {};
-
-    if (data?.authDeleted !== true) {
-        const reason = String(data?.authDeleteError || '').trim();
-        throw new Error(reason ? `Authentication deletion failed: ${reason}` : 'Authentication deletion could not be confirmed.');
-    }
-
-    return data;
-}
-
-async function addQueryRefs(targetMap, collectionName, field, values) {
-    if (!window.db) return;
-
-    for (const value of values) {
-        if (value === null || value === undefined || value === '') continue;
         try {
-            const snap = await window.db.collection(collectionName).where(field, '==', value).get();
-            snap.docs.forEach((doc) => {
-                targetMap.set(doc.ref.path, doc.ref);
-            });
-        } catch (error) {
-            console.warn(`Could not query ${collectionName} by ${field}=${value}:`, error);
+            const paymentsSnap = await window.db.collection('managed_payments').where('tenantUid', '==', uid).get();
+            paymentsSnap.forEach(doc => batch.delete(doc.ref));
+        } catch (err) {
+            console.warn("Could not fetch managed_payments for deletion:", err);
         }
     }
-}
 
-async function deleteTenantDataDirectFallback(tenantData) {
-    if (!window.db) {
-        throw new Error('Firestore is not initialized.');
-    }
-
-    const tenantIdRaw = String(tenantData?.id || '').trim();
-    const tenantUid = String(tenantData?.uid || '').trim();
-    const tenantEmail = normalizeDeleteEmail(tenantData?.email);
-    const managedDocId = String(tenantData?._docId || '').trim();
-
-    const refs = new Map();
-    const addRef = (ref) => {
-        if (!ref?.path) return;
-        refs.set(ref.path, ref);
-    };
-
-    uniqueNonEmpty([tenantUid]).forEach((uid) => addRef(window.db.collection('tenants').doc(uid)));
-    uniqueNonEmpty([managedDocId, tenantIdRaw, tenantUid]).forEach((docId) => addRef(window.db.collection('managed_tenants').doc(docId)));
-
-    const tenantIdNum = Number(tenantIdRaw);
-    const tenantIdNumberValues = Number.isFinite(tenantIdNum) ? [tenantIdNum] : [];
-    const tenantIdStringValues = uniqueNonEmpty([tenantIdRaw]);
-    const uidValues = uniqueNonEmpty([tenantUid]);
-    const emailValues = uniqueNonEmpty([tenantEmail]);
-
-    await addQueryRefs(refs, 'managed_tenants', 'uid', uidValues);
-    await addQueryRefs(refs, 'managed_tenants', 'email', emailValues);
-    await addQueryRefs(refs, 'managed_tenants', 'id', tenantIdStringValues);
-    await addQueryRefs(refs, 'managed_tenants', 'id', tenantIdNumberValues);
-
-    for (const pendingCollection of PENDING_COLLECTIONS) {
-        uniqueNonEmpty([tenantUid, tenantIdRaw]).forEach((docId) => addRef(window.db.collection(pendingCollection).doc(docId)));
-        await addQueryRefs(refs, pendingCollection, 'uid', uidValues);
-        await addQueryRefs(refs, pendingCollection, 'email', emailValues);
-    }
-
-    await addQueryRefs(refs, 'payments', 'tenantEmail', emailValues);
-    await addQueryRefs(refs, 'managed_payments', 'tenantEmail', emailValues);
-    await addQueryRefs(refs, 'payments', 'tenantId', tenantIdStringValues);
-    await addQueryRefs(refs, 'managed_payments', 'tenantId', tenantIdStringValues);
-    await addQueryRefs(refs, 'payments', 'tenantId', tenantIdNumberValues);
-    await addQueryRefs(refs, 'managed_payments', 'tenantId', tenantIdNumberValues);
-
-    await addQueryRefs(refs, 'supportTickets', 'tenantID', uidValues);
-    await addQueryRefs(refs, 'supportTickets', 'emailAddress', emailValues);
-    await addQueryRefs(refs, 'promissory_request', 'tenantID', uidValues);
-    await addQueryRefs(refs, 'promissory_request', 'emailAddress', emailValues);
-
-    const deleteTasks = [...refs.values()].map((ref) => ref.delete().catch((error) => {
-        console.warn(`Failed to delete ${ref.path}:`, error);
-    }));
-    await Promise.all(deleteTasks);
-
-    const assignedRoom = String(tenantData?.room || '').trim();
-    if (assignedRoom) {
-        try {
-            const assignedSnap = await window.db.collection('managed_tenants').where('room', '==', assignedRoom).get();
-            const hasActiveOccupant = assignedSnap.docs.some((doc) => {
-                const data = doc.data() || {};
-                const status = String(data.status || data.paymentStatus || '').trim().toLowerCase();
-                return status !== 'past' && status !== 'inactive' && status !== 'deleted';
-            });
-
-            if (!hasActiveOccupant) {
-                const roomNumber = Number(assignedRoom);
-                const roomQueries = [window.db.collection('rooms').where('roomNumber', '==', assignedRoom).get()];
-                if (Number.isFinite(roomNumber)) {
-                    roomQueries.push(window.db.collection('rooms').where('roomNumber', '==', roomNumber).get());
-                }
-
-                const roomSnaps = await Promise.all(roomQueries);
-                const roomUpdates = [];
-                roomSnaps.forEach((snap) => {
-                    snap.docs.forEach((doc) => {
-                        roomUpdates.push(
-                            doc.ref.set({
-                                availability: 'Vacant',
-                                status: 'Vacant',
-                                tenantName: '',
-                                occupantName: ''
-                            }, { merge: true })
-                        );
-                    });
-                });
-
-                if (roomUpdates.length > 0) {
-                    await Promise.all(roomUpdates);
-                }
-            }
-        } catch (error) {
-            console.warn('Could not release room occupancy during fallback tenant delete:', error);
-        }
-    }
+    await batch.commit();
+    return true;
 }
 
 function removeTenantRecords(tenantData) {
@@ -229,7 +101,12 @@ window.deleteTenant = function (row) {
     const tenantName = row?.cells?.[0]?.textContent || 'this tenant';
 
     const tenants = tenantDeleteState?.getTenants ? tenantDeleteState.getTenants() : [];
-    const tenantData = tenants.find(item => String(item.id) === String(tenantId));
+    const tenantData = tenants.find((item) => {
+        const rowId = String(tenantId || '').trim();
+        return String(item?.id || '').trim() === rowId
+            || String(item?._docId || '').trim() === rowId
+            || String(item?.uid || '').trim() === rowId;
+    });
     if (!tenantData) {
         if (typeof window.showNotification === 'function') {
             window.showNotification('Tenant data not found.', 'error');
@@ -257,15 +134,7 @@ window.deleteTenant = function (row) {
             }
 
             try {
-                let usedFallback = false;
-
-                try {
-                    await deleteTenantCascadeViaFunction(tenantData);
-                } catch (error) {
-                    usedFallback = true;
-                    console.warn('deleteTenantCascade callable failed. Falling back to direct Firestore delete.', error);
-                    await deleteTenantDataDirectFallback(tenantData);
-                }
+                await deleteTenantClientSide(tenantData);
 
                 removeTenantRecords(tenantData);
 
@@ -276,17 +145,13 @@ window.deleteTenant = function (row) {
                 }
 
                 if (typeof window.showNotification === 'function') {
-                    if (usedFallback) {
-                        window.showNotification('Tenant deleted. Authentication cleanup may still be required in Firebase Authentication.', 'error');
-                    } else {
-                        window.showNotification('Tenant deleted successfully.', 'success');
-                    }
+                    window.showNotification('Tenant deleted successfully. (Auth account will remain but cannot log in).', 'success');
                 }
 
                 modal.close();
             } catch (error) {
                 console.error('Tenant delete failed:', error);
-                const message = getCallableErrorMessage(error);
+                const message = error?.message || 'Unknown error occurred';
                 if (typeof window.showNotification === 'function') {
                     window.showNotification(`Delete failed: ${message}`, 'error');
                 }

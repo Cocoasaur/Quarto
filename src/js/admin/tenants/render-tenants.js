@@ -1,10 +1,47 @@
 /**
  * render-tenants.js
- * Renders the tenants table in tenants.html.
+ * Firestore-first, realtime tenants table:
+ * - Status derived from charges
+ * - Due date = nearest open charge due date
  */
 
 const tenantStateStore = window.QuartoState || null;
+const paymentStatusEngine = window.QuartoPaymentStatus || null;
+const TENANT_TIME_ZONE = 'Asia/Manila';
+
 window.tenants = [];
+
+const tenantsRealtimeState = {
+    rawTenants: [],
+    charges: [],
+    unsubTenants: null,
+    unsubCharges: null,
+    usingFallback: false,
+    waitIntervalId: null,
+    waitTimeoutId: null,
+};
+
+function normalizeText(value) {
+    return String(value || '').trim();
+}
+
+function normalizeEmail(value) {
+    return String(value || '').trim().toLowerCase();
+}
+
+function toNumber(value, fallback = 0) {
+    const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+    return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizeChargeStatus(value) {
+    const normalized = String(value || '').trim().toLowerCase();
+    if (normalized === 'paid') return 'Paid';
+    if (normalized === 'partially paid' || normalized === 'partially_paid' || normalized === 'partially-paid') return 'Partially Paid';
+    if (normalized === 'overdue') return 'Overdue';
+    if (normalized === 'voided') return 'Voided';
+    return 'Pending';
+}
 
 function normalizeTenantStatus(value) {
     if (tenantStateStore?.normalizeTenantStatus) {
@@ -13,36 +50,46 @@ function normalizeTenantStatus(value) {
 
     const normalized = String(value || '').trim().toLowerCase();
     if (normalized === 'paid' || normalized === 'active') return 'Paid';
-    if (normalized === 'overdue') return 'Overdue';
-    return 'Unpaid';
-}
-
-function getStatusClass(value) {
-    return String(normalizeTenantStatus(value)).toLowerCase();
-}
-
-function normalizePaymentStatus(value) {
-    const normalized = String(value || '').trim().toLowerCase();
-    if (normalized === 'paid') return 'Paid';
+    if (normalized === 'partially paid' || normalized === 'partially_paid') return 'Partially Paid';
     if (normalized === 'overdue') return 'Overdue';
     return 'Pending';
 }
 
-function parseDateOnly(value) {
-    const raw = String(value || '').trim();
-    if (!raw) return null;
+function getStatusClass(value) {
+    return String(value || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '-');
+}
 
-    const date = new Date(raw);
-    if (Number.isNaN(date.getTime())) return null;
-    return date;
+function toYmd(value) {
+    if (paymentStatusEngine?.toYmd) {
+        return paymentStatusEngine.toYmd(value, TENANT_TIME_ZONE);
+    }
+
+    const raw = normalizeText(value);
+    if (!raw) return '';
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return parsed.toISOString().split('T')[0];
+}
+
+function getTodayYmd() {
+    if (paymentStatusEngine?.getCurrentYmdInTimezone) {
+        return paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE);
+    }
+    return toYmd(new Date());
 }
 
 function formatDateShort(value) {
-    const date = value instanceof Date ? value : parseDateOnly(value);
-    if (!date) return '—';
+    const ymd = toYmd(value);
+    if (!ymd) return '—';
+
+    const dateObj = new Date(`${ymd}T00:00:00`);
+    if (Number.isNaN(dateObj.getTime())) return '—';
 
     try {
-        return date.toLocaleDateString('en-US', {
+        return dateObj.toLocaleDateString('en-US', {
             year: 'numeric',
             month: 'short',
             day: 'numeric',
@@ -52,104 +99,188 @@ function formatDateShort(value) {
     }
 }
 
-function getMonthlyDueDateFromCheckin(checkinValue, now = new Date()) {
-    const checkinDate = parseDateOnly(checkinValue);
-    if (!checkinDate) return null;
+function isOpenCharge(charge) {
+    if (paymentStatusEngine?.isOpenCharge) {
+        return paymentStatusEngine.isOpenCharge(charge);
+    }
 
-    const dueDay = checkinDate.getDate();
-    const today = new Date(now);
-    today.setHours(0, 0, 0, 0);
-
-    const year = today.getFullYear();
-    const month = today.getMonth();
-    const lastDayCurrentMonth = new Date(year, month + 1, 0).getDate();
-    const currentDay = Math.min(dueDay, lastDayCurrentMonth);
-
-    const currentDue = new Date(year, month, currentDay);
-    currentDue.setHours(0, 0, 0, 0);
-    if (currentDue > today) return currentDue;
-
-    const nextMonthBase = new Date(year, month + 1, 1);
-    const nextYear = nextMonthBase.getFullYear();
-    const nextMonth = nextMonthBase.getMonth();
-    const lastDayNextMonth = new Date(nextYear, nextMonth + 1, 0).getDate();
-    const nextDay = Math.min(dueDay, lastDayNextMonth);
-
-    const nextDue = new Date(nextYear, nextMonth, nextDay);
-    nextDue.setHours(0, 0, 0, 0);
-    return nextDue;
+    const status = normalizeChargeStatus(charge?.status).toLowerCase();
+    if (status === 'voided') return false;
+    const amountDue = Math.max(0, toNumber(charge?.amountDue, 0));
+    const amountPaid = Math.max(0, toNumber(charge?.amountPaid, 0));
+    const balance = Math.max(0, toNumber(charge?.balance, amountDue - amountPaid));
+    return balance > 0;
 }
 
-function getDueDateDisplay(tenant, paymentDueDate) {
-    const checkinValue = String(tenant?.checkin || tenant?.checkIn || '').trim();
-    const monthlyDueDate = getMonthlyDueDateFromCheckin(checkinValue);
-    if (monthlyDueDate) return formatDateShort(monthlyDueDate);
-
-    if (paymentDueDate) return formatDateShort(paymentDueDate);
-    return '—';
+function deriveTenantStatusFromCharges(charges, todayYmd = '') {
+    const summary = deriveTenantBillingSnapshotFromCharges({}, charges, todayYmd);
+    return summary.paymentStatus;
 }
 
-if (typeof window.showNotification !== 'function') {
-    window.showNotification = function (message, type = 'success') {
-        const notification = document.createElement('div');
-        const bg = type === 'error' ? '#dc2626' : type === 'info' ? '#0ea5e9' : '#10b981';
+function deriveTenantBillingSnapshotFromCharges(tenant, charges, todayYmd = '') {
+    if (paymentStatusEngine?.deriveTenantBillingSnapshot) {
+        return paymentStatusEngine.deriveTenantBillingSnapshot(tenant || {}, charges || [], todayYmd, TENANT_TIME_ZONE);
+    }
 
-        notification.style.cssText = `
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            padding: 12px 18px;
-            background: ${bg};
-            color: #fff;
-            border-radius: 8px;
-            z-index: 10050;
-            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
-            font-size: 14px;
-            font-weight: 600;
-        `;
+    const list = Array.isArray(charges) ? charges : [];
+    const open = list.filter((charge) => isOpenCharge(charge));
+    let paymentStatus = 'Paid';
 
-        notification.textContent = message;
-        document.body.appendChild(notification);
-        setTimeout(() => notification.remove(), 2600);
+    const hasOverdue = open.some((charge) => {
+        const dueDate = toYmd(charge?.dueDate);
+        return dueDate && dueDate < (todayYmd || getTodayYmd());
+    });
+    if (hasOverdue) paymentStatus = 'Overdue';
+
+    const hasPartial = open.some((charge) => {
+        const amountDue = Math.max(0, toNumber(charge?.amountDue, 0));
+        const amountPaid = Math.max(0, toNumber(charge?.amountPaid, 0));
+        return amountPaid > 0 && amountPaid < amountDue;
+    });
+    if (paymentStatus === 'Paid' && hasPartial) paymentStatus = 'Partially Paid';
+    if (paymentStatus === 'Paid' && open.length > 0) paymentStatus = 'Pending';
+
+    const downpaymentState = 'N/A';
+    const nextDueDate = getNearestOpenDueDate(charges, todayYmd);
+    return {
+        paymentStatus,
+        downpaymentState,
+        nextDueDate,
+        nearestOpenDueDate: nextDueDate,
     };
 }
 
-async function loadTenantsData() {
-    const cachedTenants = tenantStateStore?.getTenants ? tenantStateStore.getTenants() : (JSON.parse(localStorage.getItem('quarto_tenants')) || []);
+function getNearestOpenDueDate(charges, todayYmd = '') {
+    if (paymentStatusEngine?.getNearestOpenDueDate) {
+        return paymentStatusEngine.getNearestOpenDueDate(charges, todayYmd, TENANT_TIME_ZONE);
+    }
 
-    if (cachedTenants.length > 0) {
-        window.tenants = cachedTenants.map(tenant => ({
+    const open = (Array.isArray(charges) ? charges : [])
+        .filter((charge) => isOpenCharge(charge))
+        .map((charge) => ({ ...charge, _due: toYmd(charge?.dueDate) }))
+        .filter((charge) => charge._due)
+        .sort((a, b) => a._due.localeCompare(b._due));
+
+    return open[0]?._due || '';
+}
+
+function normalizeTenantDoc(raw, docId = '') {
+    return {
+        ...(raw || {}),
+        _docId: String(docId || raw?._docId || '').trim(),
+        uid: normalizeText(raw?.uid),
+        email: normalizeEmail(raw?.email),
+        room: normalizeText(raw?.room),
+        firstName: normalizeText(raw?.firstName),
+        lastName: normalizeText(raw?.lastName),
+        fullName: normalizeText(raw?.fullName),
+        status: normalizeTenantStatus(raw?.status || raw?.paymentStatus),
+        paymentStatus: normalizeTenantStatus(raw?.paymentStatus || raw?.status),
+    };
+}
+
+function getTenantMatchKeys(tenant) {
+    const keys = new Set();
+    const uid = normalizeText(tenant?.uid);
+    const id = String(tenant?.id ?? '').trim();
+    const email = normalizeEmail(tenant?.email);
+
+    if (uid) keys.add(`uid:${uid}`);
+    if (id) keys.add(`id:${id}`);
+    if (email) keys.add(`email:${email}`);
+    return keys;
+}
+
+function chargeMatchesTenant(charge, tenantKeys) {
+    if (!tenantKeys || tenantKeys.size === 0) return false;
+
+    const chargeUid = normalizeText(charge?.tenantUid);
+    const chargeId = String(charge?.tenantId ?? '').trim();
+    const chargeEmail = normalizeEmail(charge?.tenantEmail);
+
+    return tenantKeys.has(`uid:${chargeUid}`)
+        || tenantKeys.has(`id:${chargeId}`)
+        || tenantKeys.has(`email:${chargeEmail}`);
+}
+
+function buildDisplayTenants(rawTenants, charges) {
+    const todayYmd = getTodayYmd();
+    const list = Array.isArray(rawTenants) ? rawTenants : [];
+    const chargeList = Array.isArray(charges) ? charges : [];
+
+    const mapped = list.map((tenant) => {
+        const tenantKeys = getTenantMatchKeys(tenant);
+        const tenantCharges = chargeList.filter((charge) => chargeMatchesTenant(charge, tenantKeys));
+        const billingSnapshot = deriveTenantBillingSnapshotFromCharges(tenant, tenantCharges, todayYmd);
+        const derivedStatus = normalizeTenantStatus(billingSnapshot?.paymentStatus || deriveTenantStatusFromCharges(tenantCharges, todayYmd));
+        const nearestOpenDueDate = billingSnapshot?.nextDueDate || getNearestOpenDueDate(tenantCharges, todayYmd);
+        const downpaymentState = normalizeText(billingSnapshot?.downpaymentState || 'Missing');
+
+        return {
             ...tenant,
-            status: normalizeTenantStatus(tenant.status || tenant.paymentStatus)
-        }));
+            status: derivedStatus,
+            paymentStatus: derivedStatus,
+            _nearestOpenDueDate: nearestOpenDueDate,
+            _downpaymentState: downpaymentState,
+        };
+    });
 
+    mapped.sort((a, b) => {
+        const aScore = Number(a.id);
+        const bScore = Number(b.id);
+        if (Number.isFinite(aScore) && Number.isFinite(bScore)) {
+            return bScore - aScore;
+        }
+
+        return String(b._docId || b.id || '').localeCompare(String(a._docId || a.id || ''));
+    });
+
+    return mapped;
+}
+
+function persistTableCaches() {
+    try {
         tenantStateStore?.saveTenants?.(window.tenants);
+    } catch (error) {
+        console.warn('Failed to persist tenants cache:', error);
+    }
+
+    try {
+        localStorage.setItem('quarto_charges_v2', JSON.stringify(tenantsRealtimeState.charges || []));
+    } catch (error) {
+        console.warn('Failed to persist charges cache:', error);
+    }
+}
+
+function setFallbackIndicator(active, reasonText = '') {
+    tenantsRealtimeState.usingFallback = Boolean(active);
+
+    const subtitle = document.querySelector('.page-subtitle');
+    if (!subtitle) return;
+
+    const baseText = 'Your tenant list at a glance, check rooms, rent, and status anytime.';
+    if (active) {
+        const suffix = reasonText ? ` (${reasonText})` : '';
+        subtitle.textContent = `${baseText} Showing cached data.${suffix}`;
+        subtitle.style.color = '#b45309';
         return;
     }
 
-    if (window.db) {
-        try {
-            const snapshot = await window.db.collection('managed_tenants').get();
-            const firestoreTenants = snapshot.docs.map(doc => ({
-                ...doc.data(),
-                _docId: doc.id,
-                status: normalizeTenantStatus(doc.data().status || doc.data().paymentStatus)
-            }));
-
-            firestoreTenants.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-            window.tenants = firestoreTenants;
-            tenantStateStore?.saveTenants?.(firestoreTenants);
-            return;
-        } catch (error) {
-            console.error('Failed to load tenants from Firestore. Showing local cache.', error);
-            window.showNotification('Could not load tenants from Firestore. Showing local cache.', 'error');
-        }
-    }
-
-    window.tenants = [];
+    subtitle.textContent = baseText;
+    subtitle.style.color = '';
 }
 
-window.renderTenantsTable = function () {
+function updateTenantFilters() {
+    if (typeof window.updateRoomFilterOptions === 'function') {
+        window.updateRoomFilterOptions();
+    }
+
+    if (typeof window.filterTenants === 'function') {
+        window.filterTenants();
+    }
+}
+
+function renderTenantsTableNow() {
     const tableBody = document.getElementById('tenantsTableBody');
     if (!tableBody) return;
 
@@ -157,38 +288,37 @@ window.renderTenantsTable = function () {
 
     if (!Array.isArray(window.tenants) || window.tenants.length === 0) {
         tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center;">No tenants found.</td></tr>';
+        updateTenantFilters();
         return;
     }
 
-    window.tenants.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
-
-    const payments = tenantStateStore?.getPayments ? tenantStateStore.getPayments() : (JSON.parse(localStorage.getItem('quarto_payments')) || []);
-
     window.tenants.forEach((tenant) => {
         const row = document.createElement('tr');
-        row.setAttribute('data-id', tenant.id);
+        const rowId = String(tenant.id || tenant._docId || '').trim();
+        row.setAttribute('data-id', rowId);
 
         const safeStatus = normalizeTenantStatus(tenant.status || tenant.paymentStatus);
         const statusClass = getStatusClass(safeStatus);
+        const downpaymentState = normalizeText(tenant._downpaymentState || 'Missing');
+        const downpaymentClass = getStatusClass(downpaymentState);
 
         const rentNumber = Number(tenant.rent || 0);
         const formattedRent = Number.isFinite(rentNumber)
             ? rentNumber.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
             : '0.00';
 
-        const currentPayment = payments.find(payment => {
-            return String(payment?.tenantId || '') === String(tenant.id)
-                && ['pending', 'overdue'].includes(normalizePaymentStatus(payment.status).toLowerCase());
-        });
-
-        const dueDateDisplay = getDueDateDisplay(tenant, currentPayment?.dueDate);
+        const dueDateDisplay = formatDateShort(tenant._nearestOpenDueDate);
 
         row.innerHTML = `
             <td>${[tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || 'N/A'}</td>
             <td>${tenant.room || 'N/A'}</td>
             <td>₱${formattedRent}</td>
             <td>${dueDateDisplay}</td>
-            <td><span class="status-badge ${statusClass}">${safeStatus}</span></td>
+            <td>
+                <div class="tenant-status-stack">
+                    <span class="status-badge ${statusClass}">${safeStatus}</span>
+                </div>
+            </td>
             <td>
                 <div class="actions">
                     <button class="btn-action view" onclick="viewTenant(this.closest('tr'))" title="View Tenant" aria-label="View Tenant">👁️</button>
@@ -200,13 +330,119 @@ window.renderTenantsTable = function () {
 
         tableBody.appendChild(row);
     });
+
+    updateTenantFilters();
+}
+
+function rerenderFromRealtimeState() {
+    window.tenants = buildDisplayTenants(tenantsRealtimeState.rawTenants, tenantsRealtimeState.charges);
+    persistTableCaches();
+    renderTenantsTableNow();
+}
+
+function detachRealtimeListeners() {
+    if (typeof tenantsRealtimeState.unsubTenants === 'function') {
+        tenantsRealtimeState.unsubTenants();
+    }
+    if (typeof tenantsRealtimeState.unsubCharges === 'function') {
+        tenantsRealtimeState.unsubCharges();
+    }
+    tenantsRealtimeState.unsubTenants = null;
+    tenantsRealtimeState.unsubCharges = null;
+}
+
+function clearDbWaiters() {
+    if (tenantsRealtimeState.waitIntervalId) {
+        clearInterval(tenantsRealtimeState.waitIntervalId);
+        tenantsRealtimeState.waitIntervalId = null;
+    }
+    if (tenantsRealtimeState.waitTimeoutId) {
+        clearTimeout(tenantsRealtimeState.waitTimeoutId);
+        tenantsRealtimeState.waitTimeoutId = null;
+    }
+}
+
+function loadCacheFallback(reason = '') {
+    const cachedTenants = tenantStateStore?.getTenants
+        ? tenantStateStore.getTenants()
+        : (JSON.parse(localStorage.getItem('quarto_tenants') || '[]'));
+    const cachedCharges = JSON.parse(localStorage.getItem('quarto_charges_v2') || '[]');
+
+    tenantsRealtimeState.rawTenants = (Array.isArray(cachedTenants) ? cachedTenants : []).map((tenant) => normalizeTenantDoc(tenant));
+    tenantsRealtimeState.charges = Array.isArray(cachedCharges) ? cachedCharges : [];
+
+    setFallbackIndicator(true, reason || 'Firestore unavailable');
+    rerenderFromRealtimeState();
+}
+
+function subscribeRealtimeTenantsTable() {
+    if (!window.db?.collection) {
+        loadCacheFallback('Firestore unavailable');
+        return;
+    }
+
+    const tenantsRef = window.db.collection('managed_tenants');
+    const chargesRef = window.db.collection('charges');
+
+    detachRealtimeListeners();
+    setFallbackIndicator(false);
+
+    tenantsRealtimeState.unsubTenants = tenantsRef.onSnapshot((snapshot) => {
+        tenantsRealtimeState.rawTenants = snapshot.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
+        setFallbackIndicator(false);
+        rerenderFromRealtimeState();
+    }, (error) => {
+        console.error('Realtime tenants listener failed. Falling back to cache.', error);
+        loadCacheFallback('Tenants listener failed');
+    });
+
+    tenantsRealtimeState.unsubCharges = chargesRef.onSnapshot((snapshot) => {
+        tenantsRealtimeState.charges = snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+        setFallbackIndicator(false);
+        rerenderFromRealtimeState();
+    }, (error) => {
+        console.error('Realtime charges listener failed. Falling back to cache.', error);
+        loadCacheFallback('Charges listener failed');
+    });
+}
+
+function waitForFirestoreAndSubscribe() {
+    clearDbWaiters();
+
+    if (window.db?.collection) {
+        subscribeRealtimeTenantsTable();
+        return;
+    }
+
+    tenantsRealtimeState.waitIntervalId = setInterval(() => {
+        if (window.db?.collection) {
+            clearDbWaiters();
+            subscribeRealtimeTenantsTable();
+        }
+    }, 250);
+
+    tenantsRealtimeState.waitTimeoutId = setTimeout(() => {
+        clearDbWaiters();
+        if (!window.db?.collection) {
+            loadCacheFallback('Firestore initialization timeout');
+        }
+    }, 8000);
+}
+
+window.renderTenantsTable = function () {
+    renderTenantsTableNow();
 };
 
 window.reloadTenantsTable = async function () {
-    await loadTenantsData();
-    window.renderTenantsTable();
+    waitForFirestoreAndSubscribe();
 };
 
 document.addEventListener('DOMContentLoaded', async () => {
     await window.reloadTenantsTable();
+});
+
+window.addEventListener('online', () => {
+    if (tenantsRealtimeState.usingFallback) {
+        void window.reloadTenantsTable();
+    }
 });

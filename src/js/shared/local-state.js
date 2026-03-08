@@ -31,9 +31,10 @@
     function normalizeTenantStatus(value) {
         const normalized = String(value || '').trim().toLowerCase();
         if (normalized === 'paid' || normalized === 'active') return 'Paid';
-        if (normalized === 'unpaid' || normalized === 'pending') return 'Unpaid';
+        if (normalized === 'partially paid' || normalized === 'partially_paid' || normalized === 'partially-paid') return 'Partially Paid';
+        if (normalized === 'pending' || normalized === 'unpaid' || normalized === 'inactive' || normalized === 'no active lease') return 'Pending';
         if (normalized === 'overdue') return 'Overdue';
-        return 'Unpaid';
+        return 'Pending';
     }
 
     function getObjectStorage(key) {
