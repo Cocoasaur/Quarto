@@ -382,7 +382,7 @@ function subscribeRealtimeTenantsTable() {
     }
 
     const tenantsRef = window.db.collection('managed_tenants');
-    const chargesRef = window.db.collection('charges');
+    const chargesRef = window.db.collection('managed_payments');
 
     detachRealtimeListeners();
     setFallbackIndicator(false);
@@ -397,6 +397,8 @@ function subscribeRealtimeTenantsTable() {
     });
 
     tenantsRealtimeState.unsubCharges = chargesRef.onSnapshot((snapshot) => {
+        // normalizePaymentDoc should ideally be used, but since render-tenants accepts standard charges
+        // we'll pass them in. The engine `payment-status-engine.js` natively supports the flat payment model.
         tenantsRealtimeState.charges = snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         setFallbackIndicator(false);
         rerenderFromRealtimeState();

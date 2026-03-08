@@ -335,8 +335,8 @@ function subscribeTenantStatusRealtime(user) {
         });
     };
 
-    const tenantRef = window.db.collection('tenants').doc(uid);
-    const chargesByUidRef = window.db.collection('charges').where('tenantUid', '==', uid).limit(200);
+    const tenantRef = window.db.collection('managed_tenants').doc(uid);
+    const chargesByUidRef = window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(200);
 
     const unsubTenant = tenantRef.onSnapshot((snapshot) => {
         liveState.tenantExists = snapshot.exists;

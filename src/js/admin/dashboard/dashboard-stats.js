@@ -97,7 +97,7 @@
         return Number.isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    async function waitForAuthReady(timeoutMs = 2000) {
+    async function waitForAuthReady(timeoutMs = 4000) {
         if (!window.auth || typeof window.auth.onAuthStateChanged !== 'function') {
             return;
         }
@@ -117,10 +117,12 @@
                 finish();
             }, timeoutMs);
 
-            const unsubscribe = window.auth.onAuthStateChanged(() => {
-                window.clearTimeout(timer);
-                if (typeof unsubscribe === 'function') unsubscribe();
-                finish();
+            const unsubscribe = window.auth.onAuthStateChanged((user) => {
+                if (user) {
+                    window.clearTimeout(timer);
+                    if (typeof unsubscribe === 'function') unsubscribe();
+                    finish();
+                }
             });
         });
     }
@@ -237,6 +239,14 @@
 
     function normalizeRoomKey(value) {
         return normalizeText(value).toLowerCase();
+    }
+
+    function normalizeTenantStatus(value) {
+        const raw = normalizeText(value).toLowerCase();
+        if (raw === 'active' || raw === 'approved' || raw === 'current') return 'Active';
+        if (raw === 'inactive' || raw === 'past' || raw === 'deleted' || raw === 'moved_out') return 'Inactive';
+        if (raw === 'pending') return 'Pending';
+        return 'Active';
     }
 
     function normalizeTenantDoc(raw, id = '') {
@@ -381,25 +391,18 @@
 
         await waitForAuthReady();
 
-        const [tenantsSnap, roomsSnap, managedPaymentsSnap, paymentsSnap, auditSnap] = await Promise.all([
+        const [tenantsSnap, roomsSnap, managedPaymentsSnap] = await Promise.all([
             window.db.collection('managed_tenants').get(),
             window.db.collection('rooms').get(),
             window.db.collection('managed_payments').get(),
-            window.db.collection('payments').get().catch(() => ({ docs: [] })),
-            window.db.collection('payment_audit').get().catch(() => ({ docs: [] })),
         ]);
 
         const snapshot = normalizeSnapshot({
             tenants: tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
             rooms: roomsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
             managedPayments: managedPaymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
-            payments: paymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
-            paymentAudit: auditSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
             fetchedAt: new Date().toISOString(),
         });
-
-        snapshot.paymentAudit.sort((a, b) => Number(b.createdAtMillis || 0) - Number(a.createdAtMillis || 0));
-        snapshot.payments.sort((a, b) => Number(b.sortMillis || 0) - Number(a.sortMillis || 0));
         snapshot.managedPayments.sort((a, b) => {
             const left = normalizeText(a.dueDate || '9999-12-31');
             const right = normalizeText(b.dueDate || '9999-12-31');
@@ -620,44 +623,24 @@
         const container = document.getElementById('recentActivityList');
         if (!container) return;
 
-        const paymentMap = new Map((snapshot.payments || []).map((payment) => [normalizeText(payment.id), payment]));
-        const chargeMap = new Map((snapshot.managedPayments || []).map((p) => [normalizeText(p.id), p]));
+        let rows = (snapshot.managedPayments || [])
+            .sort((a, b) => Number(b.updatedAtMillis || b.createdAtMillis || 0) - Number(a.updatedAtMillis || a.createdAtMillis || 0))
+            .slice(0, RECENT_ACTIVITY_LIMIT)
+            .map((payment) => {
+                const status = normalizeText(payment.status).toLowerCase();
+                const icon = status === 'voided' ? '↩️' : (status === 'paid' ? '💵' : '📝');
+                let verb = 'Created payment info';
+                if (status === 'voided') verb = 'Voided payment';
+                else if (status === 'paid') verb = 'Recorded payment';
 
-        let rows = [];
-
-        if (Array.isArray(snapshot.paymentAudit) && snapshot.paymentAudit.length > 0) {
-            rows = snapshot.paymentAudit
-                .slice()
-                .sort((a, b) => Number(b.createdAtMillis || 0) - Number(a.createdAtMillis || 0))
-                .slice(0, RECENT_ACTIVITY_LIMIT)
-                .map((entry) => {
-                    const label = getActivityLabel(entry, paymentMap, chargeMap);
-                    return {
-                        icon: label.icon,
-                        text: label.text,
-                        time: formatRelativeTime(entry.createdAtMillis),
-                    };
-                });
-        } else {
-            rows = (snapshot.payments || [])
-                .filter((payment) => {
-                    const status = normalizeText(payment.status).toLowerCase();
-                    return status === 'posted' || status === 'voided';
-                })
-                .sort((a, b) => Number(b.sortMillis || 0) - Number(a.sortMillis || 0))
-                .slice(0, RECENT_ACTIVITY_LIMIT)
-                .map((payment) => {
-                    const status = normalizeText(payment.status).toLowerCase();
-                    const icon = status === 'voided' ? '↩️' : '💵';
-                    const verb = status === 'voided' ? 'Voided payment' : 'Posted payment';
-                    const tenantName = getTenantDisplayName(payment);
-                    return {
-                        icon,
-                        text: `${verb} for ${tenantName} (${formatCurrency(payment.totalAmount)})`,
-                        time: formatRelativeTime(payment.sortMillis),
-                    };
-                });
-        }
+                const tenantName = getTenantDisplayName(payment);
+                const desc = payment.amount > 0 ? ` (${formatCurrency(payment.amount)})` : '';
+                return {
+                    icon,
+                    text: `${verb} for ${tenantName}${desc}`,
+                    time: formatRelativeTime(payment.updatedAtMillis || payment.createdAtMillis),
+                };
+            });
 
         if (rows.length === 0) {
             container.innerHTML = '<p class="activity-time">No recent activity yet.</p>';
@@ -809,9 +792,17 @@
     function refreshDashboard() {
         if (refreshPromise) return refreshPromise;
 
-        refreshPromise = updateDashboardStats()
+        const timeoutPromise = new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('TIMEOUT: updateDashboardStats took longer than 5 seconds! (Likely Firebase Auth or Firestore hung indefinitely)')), 5000);
+        });
+
+        refreshPromise = Promise.race([updateDashboardStats(), timeoutPromise])
             .catch((error) => {
                 console.error('Failed to refresh dashboard stats:', error);
+                const msg = document.createElement('div');
+                msg.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(255,0,0,0.9);color:white;z-index:99999;padding:50px;font-size:18px;overflow:auto;';
+                msg.innerHTML = `<h2>Dashboard Error Intercepted!</h2><p>${error.message}</p><pre>${error.stack}</pre>`;
+                document.body.appendChild(msg);
             })
             .finally(() => {
                 refreshPromise = null;

@@ -526,51 +526,149 @@
         const payment = pageState.payments.find((p) => p.id === paymentId);
         if (!payment) { notify('Payment record not found.', 'error'); return; }
 
-        const printedOn = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+        const tenant = pageState.tenants.find((t) => t.uid === payment.tenantUid) || {};
+        const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
         const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Payment Receipt - ${escapeHtml(payment.tenantName)}</title>
+<title>Payment Record — ${escapeHtml(payment.tenantName)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
-.header { display:flex; justify-content:space-between; margin-bottom: 18px; }
-.title { font-size: 20px; font-weight: 700; }
-.meta { font-size: 12px; color: #475569; }
-.grid { display:grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; margin-bottom: 16px; }
-.label { font-size: 12px; color: #64748b; }
-.value { font-weight: 600; }
-.amount-box { margin-top: 16px; background:#f1f5f9; border-radius:8px; padding:14px; text-align:center; }
-.amount-value { font-size:22px; font-weight:700; color:#059669; }
+body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-width: 850px; margin: 0 auto; line-height: 1.5; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 50px; }
+.logo { font-size: 28px; font-weight: 800; display: flex; align-items: center; letter-spacing: -0.5px; }
+.q-dark { color: #1e3a8a; }
+.q-light { color: #3b82f6; }
+.q-sub { font-size: 15px; font-weight: 500; color: #64748b; margin-left: 10px; letter-spacing: 0; position: relative; top: 1px; }
+
+.header-right { text-align: right; }
+.doc-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+.printed-date { font-size: 13px; color: #64748b; }
+
+.section-title { font-size: 12px; font-weight: 700; color: #64748b; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 16px; }
+.info-box { background: #f8fafc; border-radius: 12px; padding: 24px 30px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px 16px; margin-bottom: 40px; }
+.info-group { display: flex; flex-direction: column; gap: 4px; }
+.info-label { font-size: 10px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
+.info-value { font-size: 14px; font-weight: 700; color: #0f172a; }
+
+.table-container { margin-bottom: 24px; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th, td { padding: 14px 16px; font-size: 14px; }
+th { background: #1e3a8a; color: white; font-size: 13px; font-weight: 600; }
+th:first-child { border-top-left-radius: 8px; border-bottom-left-radius: 8px; width: 40px; }
+th:last-child { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
+
+.status-paid { color: #059669 !important; font-weight: 600; }
+.status-pending { color: #ea580c !important; font-weight: 600; }
+.status-overdue { color: #dc2626 !important; font-weight: 600; }
+
+.totals-wrapper { display: flex; justify-content: flex-end; margin-bottom: 60px; }
+.totals-box { background: #f0fdf4; border-radius: 8px; padding: 16px 24px; min-width: 220px; text-align: center; }
+.totals-label { font-size: 12px; font-weight: 500; color: #64748b; margin-bottom: 4px; }
+.totals-amount { font-size: 24px; font-weight: 800; color: #059669; }
+
+.footer { border-top: 1px solid #e2e8f0; padding-top: 24px; font-size: 12px; color: #94a3b8; text-align: center; }
+
+@media print {
+    body { padding: 0; margin: 0; }
+    .info-box { background: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    th { background: #1e3a8a !important; color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .totals-box { background: #f0fdf4 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .q-dark { color: #1e3a8a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .q-light { color: #3b82f6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .status-paid { color: #059669 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .status-pending { color: #ea580c !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
 </style>
 </head>
 <body>
+
 <div class="header">
-    <div class="title">Payment Receipt</div>
-    <div class="meta">Printed: ${escapeHtml(printedOn)}</div>
+    <div class="logo">
+        <span class="q-dark">Quar</span><span class="q-light">to</span>
+        <span class="q-sub">Boarding House</span>
+    </div>
+    <div class="header-right">
+        <div class="doc-title">Payment Record</div>
+        <div class="printed-date">Printed: ${escapeHtml(printedOn)}</div>
+    </div>
 </div>
-<div class="grid">
-    <div><div class="label">Payment ID</div><div class="value">${escapeHtml(payment.id)}</div></div>
-    <div><div class="label">Status</div><div class="value">${escapeHtml(payment.status)}</div></div>
-    <div><div class="label">Tenant</div><div class="value">${escapeHtml(payment.tenantName || 'N/A')}</div></div>
-    <div><div class="label">Room</div><div class="value">${escapeHtml(payment.room || 'N/A')}</div></div>
-    <div><div class="label">Type</div><div class="value">${escapeHtml(payment.type || 'N/A')}</div></div>
-    <div><div class="label">Due Date</div><div class="value">${escapeHtml(formatDate(payment.dueDate))}</div></div>
-    <div><div class="label">Paid On</div><div class="value">${escapeHtml(payment.paidOn ? formatDate(payment.paidOn) : 'N/A')}</div></div>
-    <div><div class="label">Method</div><div class="value">${escapeHtml(payment.method || 'N/A')}</div></div>
-    <div><div class="label">Reference #</div><div class="value">${escapeHtml(payment.referenceNumber || 'N/A')}</div></div>
+
+<div class="section-title">TENANT INFORMATION</div>
+<div class="info-box">
+    <div class="info-group">
+        <span class="info-label">FULL NAME</span>
+        <span class="info-value">${escapeHtml(payment.tenantName)}</span>
+    </div>
+    <div class="info-group">
+        <span class="info-label">ROOM</span>
+        <span class="info-value">${escapeHtml(payment.room || 'N/A')}</span>
+    </div>
+    <div class="info-group">
+        <span class="info-label">EMAIL</span>
+        <span class="info-value">${escapeHtml(payment.tenantEmail || tenant.email || 'N/A')}</span>
+    </div>
+    <div class="info-group">
+        <span class="info-label">PHONE</span>
+        <span class="info-value">${escapeHtml(tenant.phone || tenant.contactNumber || 'N/A')}</span>
+    </div>
+    <div class="info-group">
+        <span class="info-label">CHECK-IN DATE</span>
+        <span class="info-value">${escapeHtml(tenant.checkInDate ? formatDate(tenant.checkInDate) : 'N/A')}</span>
+    </div>
+    <div class="info-group">
+        <span class="info-label">MONTHLY RENT</span>
+        <span class="info-value">${tenant.monthlyRent ? formatCurrency(tenant.monthlyRent) : 'N/A'}</span>
+    </div>
 </div>
-<div class="amount-box">
-    <div class="label">Amount</div>
-    <div class="amount-value">${formatCurrency(payment.amount)}</div>
+
+<div class="section-title">PAYMENT HISTORY</div>
+<div class="table-container">
+    <table>
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Type</th>
+                <th>Amount</th>
+                <th>Due Date</th>
+                <th>Paid On</th>
+                <th>Method</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>1</td>
+                <td>${escapeHtml(payment.type || 'N/A')}</td>
+                <td>${formatCurrency(payment.amount)}</td>
+                <td>${escapeHtml(formatDate(payment.dueDate))}</td>
+                <td>${escapeHtml(payment.paidOn ? formatDate(payment.paidOn) : '—')}</td>
+                <td>${escapeHtml(payment.method || 'N/A')}</td>
+                <td class="status-${(payment.status || '').toLowerCase()}">${escapeHtml(payment.status)}</td>
+            </tr>
+        </tbody>
+    </table>
 </div>
-${payment.notes ? `<div style="margin-top:14px;"><div class="label">Notes</div><div style="font-size:13px; color:#6b7280; font-style:italic;">${escapeHtml(payment.notes)}</div></div>` : ''}
-<script>window.onload = function() { window.print(); };<\/script>
+
+<div class="totals-wrapper">
+    <div class="totals-box">
+        <div class="totals-label">Total Amount ${payment.status === 'Paid' ? 'Paid' : 'Due'}</div>
+        <div class="totals-amount">${formatCurrency(payment.amount)}</div>
+    </div>
+</div>
+
+<div class="footer">
+    This is an auto-generated payment record from the Quarto Boarding House Management System. For inquiries, please contact the management office.
+</div>
+
+<script>window.onload = function() { window.print(); };</script>
 </body>
 </html>`;
 
-        const printWindow = window.open('', '_blank', 'width=900,height=700');
+        const printWindow = window.open('', '_blank', 'width=900,height=800');
         if (!printWindow) return;
         printWindow.document.write(html);
         printWindow.document.close();
@@ -591,7 +689,7 @@ ${payment.notes ? `<div style="margin-top:14px;"><div class="label">Notes</div><
             title: 'Mark as Paid',
             width: 'small',
             content: `
-                <div style="display:grid; gap:12px;">
+            < div style = "display:grid; gap:12px;" >
                     <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
@@ -606,7 +704,7 @@ ${payment.notes ? `<div style="margin-top:14px;"><div class="label">Notes</div><
                             <option value="Other" ${payment.method === 'Other' ? 'selected' : ''}>Other</option>
                         </select>
                     </div>
-                </div>
+                </div >
             `,
             confirmText: 'Confirm Paid',
             cancelText: 'Cancel',
@@ -651,9 +749,9 @@ ${payment.notes ? `<div style="margin-top:14px;"><div class="label">Notes</div><
             title: 'Delete Payment',
             width: 'small',
             content: `
-                <p style="margin:0; color:#374151;">Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
-                <p style="margin:8px 0 0; font-size:13px; color:#dc2626;">This action cannot be undone.</p>
-            `,
+            < p style = "margin:0; color:#374151;" > Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
+                < p style = "margin:8px 0 0; font-size:13px; color:#dc2626;" > This action cannot be undone.</p >
+                    `,
             confirmText: 'Delete',
             cancelText: 'Cancel',
             onConfirm: async () => {

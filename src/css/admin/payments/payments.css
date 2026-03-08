@@ -171,52 +171,36 @@
 }
 
 /* Container with fixed height */
-/* Container with fixed height */
 .payments-table-container {
     background: rgb(255, 255, 255);
     border-radius: 12px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
     height: 600px;
     /* Fixed height as requested */
-    display: flex;
-    flex-direction: column;
-    overflow-y: hidden;
-    /* Prevents the container itself from scrolling */
+    overflow: auto;
+    /* Allows inner content to scroll naturally without breaking boundaries */
 }
 
 .data-table {
-    display: flex;
-    flex-direction: column;
     width: 100%;
-    height: 100%;
-    min-width: 900px;
-    /* Maintains horizontal layout */
+    min-width: 1000px;
+    /* Prevents squishing on small screens */
+    border-collapse: collapse;
 }
 
-/* Fix the header at the top */
-.data-table thead {
-    display: block;
-    flex-shrink: 0;
+/* Fix the header at the top without breaking table layout */
+.data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
     background: #005a8d;
-    /* */
     color: #FFF;
+    /* Add bottom border to mask anything scrolling beneath */
+    box-shadow: 0 2px 2px -1px rgba(0, 0, 0, 0.2);
 }
 
-/* Enable scrolling ONLY in the tbody */
-.data-table tbody {
-    display: block;
-    flex-grow: 1;
-    overflow-y: auto;
-    /* Vertical scroll only for rows */
-    overflow-x: hidden;
-}
-
-/* Ensure header cells and body cells align perfectly */
+/* Ensure body styles look the same but work natively */
 .data-table tr {
-    display: table;
-    width: 100%;
-    table-layout: fixed;
-    /* Crucial for column alignment */
     border-bottom: 1px solid #e5e7eb;
 }
 

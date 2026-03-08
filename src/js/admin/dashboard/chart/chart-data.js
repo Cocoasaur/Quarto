@@ -8,7 +8,10 @@ function normalizeText(value) {
 }
 
 function toNumber(value, fallback = 0) {
-    const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
+    if (value === null || value === undefined) return fallback;
+    const str = String(value).replace(/,/g, '').trim();
+    if (str === '') return fallback;
+    const parsed = Number(str);
     return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -45,6 +48,11 @@ function parseDate(value) {
 
     if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? null : value;
+    }
+
+    if (typeof value === 'number' || (typeof value === 'string' && /^\d{13}$/.test(value))) {
+        const dateObj = new Date(Number(value));
+        return Number.isNaN(dateObj.getTime()) ? null : dateObj;
     }
 
     const raw = normalizeText(value);
@@ -115,7 +123,7 @@ function getPeriods(period) {
 }
 
 function getPostedPayments(dataSource) {
-    const list = Array.isArray(dataSource?.payments) ? dataSource.payments : [];
+    const list = Array.isArray(dataSource?.managedPayments) ? dataSource.managedPayments : [];
     return list.filter((payment) => normalizePaymentStatus(payment?.status) === 'Posted');
 }
 
