@@ -28,7 +28,7 @@
                     <span>+ Submit New Ticket</span>
                 </button>
                 <button class="tab-btn" id="myTicketsTabBtn" onclick="switchTicketTab('my-tickets', event)">
-                    <span>My Tickets</span>
+                    <span>🎫 My Tickets</span>
                     <span class="tab-badge" id="ticketCount">0</span>
                 </button>
             </div>
@@ -39,7 +39,8 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Subject</label>
-                            <input type="text" id="ticketSubject" placeholder="Brief description of your concern" required>
+                            <input type="text" id="ticketSubject" placeholder="Brief description of your concern"
+                                required>
                         </div>
                         <div class="form-group">
                             <label>Category</label>
@@ -82,8 +83,8 @@
 
                     <div class="form-group">
                         <label>Detailed Description</label>
-                        <textarea id="ticketDetailedDescription" rows="5" placeholder="Please provide detailed information about your concern..."
-                            required></textarea>
+                        <textarea id="ticketDetailedDescription" rows="5"
+                            placeholder="Please provide detailed information about your concern..." required></textarea>
                     </div>
 
                     <div class="form-actions">
@@ -104,7 +105,8 @@
                         <label for="ticketDateTo">To Date</label>
                         <input type="date" id="ticketDateTo" aria-label="Filter tickets to date">
                     </div>
-                    <button type="button" class="btn btn-secondary btn-search-clear" id="clearTicketDateFilter">Clear</button>
+                    <button type="button" class="btn btn-secondary btn-search-clear"
+                        id="clearTicketDateFilter">Clear</button>
                 </div>
                 <div id="ticketsList" class="tickets-list">
                     <p style="text-align: center; padding: 40px; color: #6b7280;">No tickets submitted at this time</p>

@@ -386,6 +386,18 @@
             }
         }
 
+        if (window.QuartoState?.getActiveSession) {
+            const activeSession = window.QuartoState.getActiveSession() || {};
+            const full = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
+            if (full) {
+                tokens.push(full);
+                tokens.push(`@${full.replace(/\s+/g, '_')}`);
+            }
+            if (activeSession.email) {
+                tokens.push(activeSession.email.toLowerCase());
+            }
+        }
+
         return tokens;
     }
 
@@ -429,13 +441,22 @@
             .filter((announcement) => isAnnouncementForTenant(announcement, audienceTokens))
             .map((announcement) => {
                 const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
+
+                let targetTab = 'general';
+                const lowerCat = category.toLowerCase();
+                if (lowerCat.includes('payment') || lowerCat.includes('lease')) {
+                    targetTab = 'payment';
+                } else if (lowerCat.includes('maintenance')) {
+                    targetTab = 'maintenance';
+                }
+
                 return {
                     key: `announcement:${announcement.id}`,
                     title: safeText(announcement.subject, 'Announcement'),
                     subtitle: `${category} · New announcement from Admin`,
                     timestampValue: announcement.timestamp || announcement.scheduleDate || announcement.id,
                     timestampLabel: formatTimestamp(announcement.timestamp || announcement.scheduleDate || announcement.id),
-                    link: '../tenant/inbox.html#general',
+                    link: `../tenant/inbox.html#${targetTab}`,
                 };
             });
 

@@ -46,60 +46,20 @@
                 <div class="status-card">
                     <h3>Account Status</h3>
                     <div class="status-item">
-                        <span class="label">Status:</span>
-                        <main class="main-status-dashboard">
-                            <div class="page-header">
-                                <div class="title-group">
-                                    <h1 class="page-title">My Status</h1>
-                                    <p class="page-subtitle">View your room and account status.</p>
-                                </div>
-                            </div>
+                        <span class="label">Payment Status:</span>
+                        <span class="badge badge-paid" id="paymentStatus">Paid</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
 
-                            <div class="status-grid">
-                                <div class="status-item-container">
-                                    <div class="status-card">
-                                        <h3>Room Information</h3>
-                                        <div class="status-item">
-                                            <span class="label">Room Number:</span>
-                                            <span class="value" id="roomNumber">---</span>
-                                            <!-- Needs Backend Implementation-->
-                                        </div>
-                                        <div class="status-item">
-                                            <span class="label">Floor:</span>
-                                            <span class="value" id="floor">-</span> <!-- Needs Backend Implementation-->
-                                        </div>
-                                        <div class="status-item">
-                                            <span class="label">Move-in Date:</span>
-                                            <span class="value" id="moveInDate">mm/dd/yyyy</span>
-                                            <!-- Needs Backend Implementation-->
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="status-item-container">
-                                    <div class="status-card">
-                                        <h3>Account Status</h3>
-                                        <div class="status-item">
-                                            <span class="label">Status:</span>
-                                            <span class="badge badge-active" id="accountStatus">Active</span>
-                                        </div>
-                                        <div class="status-item">
-                                            <span class="label">Payment Status:</span>
-                                            <span class="badge badge-paid" id="paymentStatus">Paid</span>
-                                        </div>
-
-                                    </div>
-                                </div>
-                            </div>
-
-                        </main>
-
-                        <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
-                        <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
-                        <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-                        <script src="../js/firebase-config.js"></script>
-                        <script src="../js/shared/payment-status-engine.js"></script>
-                        <script src="../js/tenant/status/status.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
+    <script src="../js/shared/payment-status-engine.js"></script>
+    <script src="../js/tenant/status/status.js"></script>
 </body>
 
 </html>

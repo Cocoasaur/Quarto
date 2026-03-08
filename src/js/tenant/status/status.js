@@ -186,6 +186,8 @@ function resolveRoomNumber(managedTenant, tenantProfile) {
 
 function resolveMoveInValue(managedTenant, tenantProfile) {
     return (
+        managedTenant?.checkInDate ||
+        tenantProfile?.checkInDate ||
         managedTenant?.checkin ||
         tenantProfile?.checkin ||
         managedTenant?.registrationDate ||
@@ -237,7 +239,9 @@ function renderStatus({
     setText('moveInDate', formatDate(moveInDate), 'N/A');
 
     const account = mapAccountStatus(accountStatus, hasTenantRecord);
-    setBadge('accountStatus', account.label, account.className);
+    // Suppress error if the specific element was removed natively from HTML
+    const accountEl = document.getElementById('accountStatus');
+    if (accountEl) setBadge('accountStatus', account.label, account.className);
 
     const payment = mapPaymentStatus(paymentStatus);
     setBadge('paymentStatus', payment.label, payment.className);
@@ -247,7 +251,8 @@ function renderLoadingState() {
     setText('roomNumber', '...');
     setText('floor', '...');
     setText('moveInDate', '...');
-    setBadge('accountStatus', 'Loading...', 'badge-pending');
+    const accountEl = document.getElementById('accountStatus');
+    if (accountEl) setBadge('accountStatus', 'Loading...', 'badge-pending');
     setBadge('paymentStatus', 'Loading...', 'badge-pending');
     setBadge('downpaymentStatus', 'Loading...', 'badge-pending');
 }
@@ -336,15 +341,28 @@ function subscribeTenantStatusRealtime(user) {
     };
 
     const tenantRef = window.db.collection('managed_tenants').doc(uid);
+    const baseTenantRef = window.db.collection('tenants').doc(uid);
     const chargesByUidRef = window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(200);
+
+    let managedData = {};
+    let baseData = {};
 
     const unsubTenant = tenantRef.onSnapshot((snapshot) => {
         liveState.tenantExists = snapshot.exists;
-        liveState.tenantProfile = snapshot.exists ? (snapshot.data() || {}) : {};
+        managedData = snapshot.exists ? (snapshot.data() || {}) : {};
+        liveState.tenantProfile = { ...baseData, ...managedData };
         void renderLiveState();
     }, (error) => {
-        console.error('Tenant profile realtime listener failed:', error);
+        console.error('Managed tenant profile realtime listener failed:', error);
         renderFallbackFromCache(user);
+    });
+
+    const unsubBaseTenant = baseTenantRef.onSnapshot((snapshot) => {
+        baseData = snapshot.exists ? (snapshot.data() || {}) : {};
+        liveState.tenantProfile = { ...baseData, ...managedData };
+        void renderLiveState();
+    }, (error) => {
+        console.error('Base tenant profile realtime listener failed:', error);
     });
 
     const unsubCharges = chargesByUidRef.onSnapshot((snapshot) => {
@@ -355,7 +373,7 @@ function subscribeTenantStatusRealtime(user) {
         renderFallbackFromCache(user);
     });
 
-    statusRealtimeUnsubs = [unsubTenant, unsubCharges];
+    statusRealtimeUnsubs = [unsubTenant, unsubCharges, unsubBaseTenant];
 }
 
 async function initStatusPage() {

@@ -136,11 +136,16 @@ function setupAdminMentionsAutocomplete() {
             );
 
             if (matches.length > 0) {
-                dropdown.innerHTML = matches.map(m => `
-                    <div class="mention-item" style="padding: 10px 15px; cursor: pointer; border-bottom: 1px solid #f3f4f6;" onclick="selectAdminMention('@${m.name === 'All Tenants' ? 'all' : (m.name || m)}')">
-                        <strong>${m.name || m}</strong> ${m.email && m.id !== 'all' ? `<span style="font-size:11px; color:#6b7280;">(${m.email})</span>` : ''}
+                dropdown.innerHTML = matches.map(m => {
+                    const isAll = m.id === 'all' || m.name === 'All Tenants';
+                    const dispName = isAll ? 'All Tenants' : (m.fullName || m.name || [m.firstName, m.lastName].filter(Boolean).join(' ') || (typeof m === 'string' ? m : 'Unknown Tenant')).trim();
+                    const mentionVal = isAll ? 'all' : dispName;
+                    return `
+                    <div class="mention-item" style="padding: 10px 15px; cursor: pointer; border-bottom: 1px solid #f3f4f6;" onclick="selectAdminMention('@${mentionVal}')">
+                        <strong>${dispName}</strong> ${m.email && m.id !== 'all' ? `<span style="font-size:11px; color:#6b7280;">(${m.email})</span>` : ''}
                     </div>
-                `).join('');
+                    `;
+                }).join('');
                 dropdown.style.display = 'block';
             } else {
                 dropdown.style.display = 'none';
@@ -191,10 +196,8 @@ async function handleSendAnnouncement(form, modal) {
         id: Date.now(),
         recipient: formData.get('recipient'),
         subject: formData.get('subject'),
-        // Keep admin-selected category for admin Inbox log.
         category: selectedCategory,
-        // Tenant Inbox delivery is forced to General.
-        noticeType: 'General',
+        noticeType: selectedCategory,
         message: formData.get('message'),
         scheduleDate: formData.get('scheduleDate'),
         priority: formData.get('priority'),

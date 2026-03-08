@@ -431,9 +431,39 @@ function initContactNumberInput() {
   const input = document.getElementById("ticketContactNumber");
   if (!input) return;
 
-  input.addEventListener("input", () => {
-    const normalized = input.value.replace(/[^\d+]/g, "");
-    input.value = normalized;
+  // Initial setting
+  if (!input.value) {
+    input.value = "+63 ";
+  } else if (!input.value.startsWith("+63 ")) {
+    input.value = "+63 " + input.value.replace(/[^0-9]/g, "");
+  }
+
+  input.addEventListener("input", (e) => {
+    let raw = input.value.replace(/[^0-9]/g, "");
+
+    // If user deleted the +63 prefix, restore it
+    if (!raw.startsWith("63")) {
+      if (raw.startsWith("0")) {
+        raw = "63" + raw.substring(1); // convert 09... to 639...
+      } else {
+        raw = "63" + raw;
+      }
+    }
+
+    // Limit to 12 digits (63 + 10 digits)
+    if (raw.length > 12) {
+      raw = raw.substring(0, 12);
+    }
+
+    // Format display
+    input.value = "+" + raw.substring(0, 2) + " " + raw.substring(2);
+  });
+
+  input.addEventListener("keydown", (e) => {
+    // Prevent deleting the '+63 ' prefix
+    if ((e.key === 'Backspace' || e.key === 'Delete') && input.selectionStart <= 4 && input.selectionEnd <= 4) {
+      e.preventDefault();
+    }
   });
 }
 
@@ -473,6 +503,13 @@ async function handleTicketSubmit(event) {
       return;
     }
     notifyUser("Please fill in all required fields.", "error");
+    return;
+  }
+
+  // Validate contact number: must be +63 + 10 digits
+  const rawContact = contactNumber.replace(/[^0-9]/g, "");
+  if (rawContact.length !== 12 || !rawContact.startsWith("63")) {
+    notifyUser("Contact number must be a valid Philippine number (+63 followed by 10 digits).", "error");
     return;
   }
 

@@ -73,7 +73,10 @@ function formatPriority(priority) {
 }
 
 function getAnnouncementType(announcement) {
-    return String(announcement.noticeType || 'general').trim().toLowerCase();
+    const rawType = String(announcement.noticeType || announcement.category || 'general').trim().toLowerCase();
+    if (rawType.includes('payment') || rawType.includes('lease')) return 'payment';
+    if (rawType.includes('maintenance')) return 'maintenance';
+    return 'general';
 }
 
 function setActiveAnnouncementButton(filterType) {
@@ -97,7 +100,24 @@ function getTenantAnnouncements() {
     const deletedAnnouncements = JSON.parse(localStorage.getItem('quarto_tenant_deleted_announcements')) || [];
     const deletedSet = new Set(deletedAnnouncements.map((id) => String(id)));
 
-    return announcements.filter((announcement) => !deletedSet.has(String(announcement.id)));
+    const user = window.auth && window.auth.currentUser;
+    let tenantFullName = "";
+    let tenantEmail = user && user.email ? user.email.toLowerCase() : "";
+
+    if (window.QuartoState && window.QuartoState.getActiveSession) {
+        const activeSession = window.QuartoState.getActiveSession() || {};
+        tenantFullName = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
+        if (!tenantEmail && activeSession.email) tenantEmail = activeSession.email.toLowerCase();
+    }
+
+    return announcements.filter((announcement) => {
+        if (deletedSet.has(String(announcement.id))) return false;
+        const recipient = String(announcement.recipient || '').toLowerCase();
+        if (recipient.includes('@all')) return true;
+        if (tenantFullName && recipient.includes(tenantFullName)) return true;
+        if (tenantEmail && recipient.includes(tenantEmail)) return true;
+        return false;
+    });
 }
 
 function getAnnouncementById(id) {

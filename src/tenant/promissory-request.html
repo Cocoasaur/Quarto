@@ -29,7 +29,7 @@
                     <span>+ Submit Request</span>
                 </button>
                 <button class="tab-btn" id="myRequestsTabBtn" onclick="switchPromissoryTab('my-requests', event)">
-                    <span>🎫 My Requests</span>
+                    <span>✉️ My Requests</span>
                     <span class="tab-badge" id="ticketCount">0</span> <!-- TAB BADGE IMPLEMENTED -->
                 </button>
             </div>
@@ -58,7 +58,8 @@
                     <div class="form-row">
                         <div class="form-group">
                             <label>Room Number</label>
-                            <input type="text" id="roomNumber" placeholder="e.g., 101" required> <!--READ ONLY REMOVE FOR NOW--> 
+                            <input type="text" id="roomNumber" placeholder="e.g., 101" required>
+                            <!--READ ONLY REMOVE FOR NOW-->
                         </div>
                         <div class="form-group">
                             <label>Proposed Payment Date <span class="required">*</span></label>
@@ -89,7 +90,8 @@
 
                     <div class="form-group">
                         <label>Contact Number <span class="required">*</span></label>
-                        <input type="tel" id="contactNumber" placeholder="+63" inputmode="numeric" autocomplete="tel" required>
+                        <input type="tel" id="contactNumber" placeholder="+63" inputmode="numeric" autocomplete="tel"
+                            required>
                     </div>
 
                     <div class="form-group">
@@ -120,7 +122,8 @@
                         <label for="requestDateTo">To Date</label>
                         <input type="date" id="requestDateTo" aria-label="Filter requests to date">
                     </div>
-                    <button type="button" class="btn btn-secondary btn-search-clear" id="clearRequestDateFilter">Clear</button>
+                    <button type="button" class="btn btn-secondary btn-search-clear"
+                        id="clearRequestDateFilter">Clear</button>
                 </div>
                 <div id="requestsList" class="requests-list">
                     <!-- Refer to promissory_request.js -->

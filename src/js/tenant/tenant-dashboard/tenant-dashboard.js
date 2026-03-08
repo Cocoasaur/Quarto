@@ -239,7 +239,25 @@ async function fetchAnnouncements() {
         ? dashboardState.parseJSON(localStorage.getItem('quarto_announcements'), [])
         : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
 
-    return (Array.isArray(announcements) ? announcements : []).sort((a, b) => (b.id || 0) - (a.id || 0));
+    const user = window.auth?.currentUser;
+    let tenantFullName = "";
+    let tenantEmail = user?.email ? user.email.toLowerCase() : "";
+
+    if (dashboardState?.getActiveSession) {
+        const activeSession = dashboardState.getActiveSession() || {};
+        tenantFullName = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
+        if (!tenantEmail && activeSession.email) tenantEmail = activeSession.email.toLowerCase();
+    }
+
+    const filtered = (Array.isArray(announcements) ? announcements : []).filter((announcement) => {
+        const recipient = String(announcement.recipient || '').toLowerCase();
+        if (recipient.includes('@all')) return true;
+        if (tenantFullName && recipient.includes(tenantFullName)) return true;
+        if (tenantEmail && recipient.includes(tenantEmail)) return true;
+        return false;
+    });
+
+    return filtered.sort((a, b) => (b.id || 0) - (a.id || 0));
 }
 
 function clearBillingSubscriptions() {

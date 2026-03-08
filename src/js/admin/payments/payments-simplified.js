@@ -516,6 +516,25 @@
         const tenant = pageState.tenants.find((t) => t.uid === payment.tenantUid) || {};
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
 
+        // Get ALL payments for this tenant
+        const tenantPayments = pageState.payments
+            .filter((p) => p.tenantUid === payment.tenantUid)
+            .sort((a, b) => String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31')));
+
+        // Build table rows
+        const tableRows = tenantPayments.map((p, i) => `
+            <tr>
+                <td>${i + 1}</td>
+                <td>${escapeHtml(p.type || 'N/A')}</td>
+                <td>${formatCurrency(p.amount)}</td>
+                <td>${escapeHtml(formatDate(p.dueDate))}</td>
+                <td>${escapeHtml(p.paidOn ? formatDate(p.paidOn) : '—')}</td>
+                <td>${escapeHtml(p.method || 'N/A')}</td>
+                <td class="status-${(p.status || '').toLowerCase()}">${escapeHtml(p.status)}</td>
+            </tr>`).join('');
+
+        const totalPaid = tenantPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
+
         const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -627,23 +646,15 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             </tr>
         </thead>
         <tbody>
-            <tr>
-                <td>1</td>
-                <td>${escapeHtml(payment.type || 'N/A')}</td>
-                <td>${formatCurrency(payment.amount)}</td>
-                <td>${escapeHtml(formatDate(payment.dueDate))}</td>
-                <td>${escapeHtml(payment.paidOn ? formatDate(payment.paidOn) : '—')}</td>
-                <td>${escapeHtml(payment.method || 'N/A')}</td>
-                <td class="status-${(payment.status || '').toLowerCase()}">${escapeHtml(payment.status)}</td>
-            </tr>
+            ${tableRows}
         </tbody>
     </table>
 </div>
 
 <div class="totals-wrapper">
     <div class="totals-box">
-        <div class="totals-label">Total Amount ${payment.status === 'Paid' ? 'Paid' : 'Due'}</div>
-        <div class="totals-amount">${formatCurrency(payment.amount)}</div>
+        <div class="totals-label">Total Amount Paid</div>
+        <div class="totals-amount">${formatCurrency(totalPaid)}</div>
     </div>
 </div>
 
