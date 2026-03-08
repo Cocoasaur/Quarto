@@ -11,6 +11,14 @@ document.addEventListener('DOMContentLoaded', () => {
         return new Promise((resolve) => setTimeout(resolve, ms));
     }
 
+    function notifyUser(message, type = 'info') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+        console.log(String(message || ''));
+    }
+
     function isPermissionDeniedError(error) {
         const code = String(error?.code || '').trim().toLowerCase();
         const message = String(error?.message || '').trim().toLowerCase();
@@ -254,7 +262,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (user.emailVerified) {
                 await redirectUser(user);
             } else {
-                alert('Email not yet verified. Please check your inbox.');
+                notifyUser('Email not yet verified. Please check your inbox.', 'warning');
             }
         }
     });
@@ -328,7 +336,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (state) state.setApprovalState(user.uid, 'rejected', user.email);
                 if (state) state.clearActiveSession();
                 await auth.signOut();
-                alert('Your registration request was rejected by the administrator.');
+                notifyUser('Your registration request was rejected by the administrator.', 'error');
                 window.location.href = 'sign-in.html';
                 return;
             }
@@ -384,7 +392,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         } catch (error) {
             console.error('Error fetching user role:', error);
-            alert('Could not complete verification flow. Please try again.');
+            notifyUser('Could not complete verification flow. Please try again.', 'error');
         }
     }
 });

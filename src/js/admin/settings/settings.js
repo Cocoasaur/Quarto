@@ -19,6 +19,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+function notify(message, type = 'info') {
+    if (typeof window.showNotification === 'function') {
+        window.showNotification(message, type);
+        return;
+    }
+    console.log(String(message || ''));
+}
+
+async function confirmAction(title, message, options = {}) {
+    if (typeof window.showGlobalConfirmationAsync === 'function') {
+        return window.showGlobalConfirmationAsync(title, message, options);
+    }
+    return false;
+}
+
 async function loadSettings() {
     // Property Info
     const propertyInfo = JSON.parse(localStorage.getItem('quarto_property_info')) || {
@@ -60,11 +75,21 @@ async function loadSettings() {
         clearBtn.id = 'clearPropertyBtn';
         clearBtn.className = 'btn-danger';
         clearBtn.textContent = 'Clear Form';
-        clearBtn.onclick = () => {
-            if (confirm('Are you sure you want to clear the property information?')) {
-                nameInput.value = '';
-                addressInput.value = '';
-            }
+        clearBtn.onclick = async () => {
+            const shouldClear = await confirmAction(
+                'Clear Property Form',
+                'Are you sure you want to clear the property information?',
+                {
+                    confirmText: 'Clear Form',
+                    cancelText: 'Cancel',
+                    confirmVariant: 'danger'
+                }
+            );
+            if (!shouldClear) return;
+
+            nameInput.value = '';
+            addressInput.value = '';
+            notify('Property form cleared.', 'info');
         };
         btnGroup.appendChild(clearBtn);
 
@@ -102,7 +127,7 @@ function handlePropertySave(e) {
         address: document.getElementById('address').value.trim()
     };
     localStorage.setItem('quarto_property_info', JSON.stringify(propertyInfo));
-    if (window.showNotification) window.showNotification('Property information saved successfully!', 'success');
+    notify('Property information saved successfully!', 'success');
 }
 
 function handlePaymentSettingsSave(e) {
@@ -122,5 +147,5 @@ function handlePaymentSettingsSave(e) {
         });
     }
 
-    if (window.showNotification) window.showNotification('Payment settings saved successfully!', 'success');
+    notify('Payment settings saved successfully!', 'success');
 }

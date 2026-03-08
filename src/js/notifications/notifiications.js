@@ -5,6 +5,14 @@
 
 let notifications = [];
 
+function notify(message, type = 'info') {
+    if (typeof window.showNotification === 'function') {
+        window.showNotification(message, type);
+        return;
+    }
+    console.log(String(message || ''));
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     loadNotifications();
     setupEventListeners();
@@ -102,12 +110,12 @@ async function handleNotificationSubmit(e) {
         // await apiRequest('/notifications', 'POST', notificationData);
         console.log('Send notification:', notificationData);
 
-        alert('Notification sent successfully');
+        notify('Notification sent successfully', 'success');
         closeNotificationModal();
         loadNotifications();
     } catch (error) {
         console.error('Failed to send notification:', error);
-        alert('Failed to send notification');
+        notify('Failed to send notification', 'error');
     }
 }
 

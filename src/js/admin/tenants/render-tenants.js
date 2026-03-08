@@ -1,8 +1,7 @@
 /**
  * render-tenants.js
  * Firestore-first, realtime tenants table:
- * - Status derived from charges
- * - Due date = nearest open charge due date
+ * - Due date based on tenant check-in day (next upcoming cycle)
  */
 
 const tenantStateStore = window.QuartoState || null;
@@ -44,22 +43,23 @@ function normalizeChargeStatus(value) {
 }
 
 function normalizeTenantStatus(value) {
-    if (tenantStateStore?.normalizeTenantStatus) {
-        return tenantStateStore.normalizeTenantStatus(value);
-    }
-
     const normalized = String(value || '').trim().toLowerCase();
+    if (normalized === 'unpaid') return 'Unpaid';
     if (normalized === 'paid' || normalized === 'active') return 'Paid';
     if (normalized === 'partially paid' || normalized === 'partially_paid') return 'Partially Paid';
     if (normalized === 'overdue') return 'Overdue';
+    if (tenantStateStore?.normalizeTenantStatus) {
+        return tenantStateStore.normalizeTenantStatus(value);
+    }
     return 'Pending';
 }
 
 function getStatusClass(value) {
-    return String(value || '')
+    const normalized = String(value || '')
         .trim()
         .toLowerCase()
         .replace(/\s+/g, '-');
+    return normalized === 'unpaid' ? 'pending' : normalized;
 }
 
 function toYmd(value) {
@@ -79,6 +79,42 @@ function getTodayYmd() {
         return paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE);
     }
     return toYmd(new Date());
+}
+
+function pad2(value) {
+    return String(value).padStart(2, '0');
+}
+
+function getNextDueDateFromCheckin(checkinValue, todayYmd = '') {
+    const checkinYmd = toYmd(checkinValue);
+    const safeToday = toYmd(todayYmd) || getTodayYmd();
+    if (!checkinYmd || !safeToday) return '';
+
+    const checkinDay = Number(checkinYmd.split('-')[2] || 0);
+    if (!Number.isFinite(checkinDay) || checkinDay < 1) return '';
+
+    const [todayYearRaw, todayMonthRaw] = safeToday.split('-');
+    let dueYear = Number(todayYearRaw);
+    let dueMonth = Number(todayMonthRaw);
+    if (!Number.isFinite(dueYear) || !Number.isFinite(dueMonth)) return '';
+
+    const buildDueDate = (year, month, day) => {
+        const monthEnd = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const safeDay = Math.min(Math.max(1, day), monthEnd);
+        return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(safeDay)}`;
+    };
+
+    let dueYmd = buildDueDate(dueYear, dueMonth, checkinDay);
+    if (dueYmd < safeToday) {
+        dueMonth += 1;
+        if (dueMonth > 12) {
+            dueMonth = 1;
+            dueYear += 1;
+        }
+        dueYmd = buildDueDate(dueYear, dueMonth, checkinDay);
+    }
+
+    return dueYmd;
 }
 
 function formatDateShort(value) {
@@ -211,15 +247,24 @@ function buildDisplayTenants(rawTenants, charges) {
     const mapped = list.map((tenant) => {
         const tenantKeys = getTenantMatchKeys(tenant);
         const tenantCharges = chargeList.filter((charge) => chargeMatchesTenant(charge, tenantKeys));
+        const hasBillingRecords = tenantCharges.length > 0;
         const billingSnapshot = deriveTenantBillingSnapshotFromCharges(tenant, tenantCharges, todayYmd);
+        const storedStatus = normalizeTenantStatus(tenant.paymentStatus || tenant.status || 'Unpaid');
         const derivedStatus = normalizeTenantStatus(billingSnapshot?.paymentStatus || deriveTenantStatusFromCharges(tenantCharges, todayYmd));
-        const nearestOpenDueDate = billingSnapshot?.nextDueDate || getNearestOpenDueDate(tenantCharges, todayYmd);
+        const effectiveStatus = hasBillingRecords ? derivedStatus : storedStatus;
+        const dueDateFromCheckin = getNextDueDateFromCheckin(
+            tenant.checkin || tenant.checkIn || tenant.moveInDate,
+            todayYmd
+        );
+        const nearestOpenDueDate = dueDateFromCheckin
+            || billingSnapshot?.nextDueDate
+            || getNearestOpenDueDate(tenantCharges, todayYmd);
         const downpaymentState = normalizeText(billingSnapshot?.downpaymentState || 'Missing');
 
         return {
             ...tenant,
-            status: derivedStatus,
-            paymentStatus: derivedStatus,
+            status: effectiveStatus,
+            paymentStatus: effectiveStatus,
             _nearestOpenDueDate: nearestOpenDueDate,
             _downpaymentState: downpaymentState,
         };
@@ -258,7 +303,7 @@ function setFallbackIndicator(active, reasonText = '') {
     const subtitle = document.querySelector('.page-subtitle');
     if (!subtitle) return;
 
-    const baseText = 'Your tenant list at a glance, check rooms, rent, and status anytime.';
+    const baseText = 'Your tenant list at a glance, check rooms, rent, and due dates anytime.';
     if (active) {
         const suffix = reasonText ? ` (${reasonText})` : '';
         subtitle.textContent = `${baseText} Showing cached data.${suffix}`;
@@ -287,7 +332,7 @@ function renderTenantsTableNow() {
     tableBody.innerHTML = '';
 
     if (!Array.isArray(window.tenants) || window.tenants.length === 0) {
-        tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center;">No tenants found.</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="5" style="text-align:center;">No tenants found.</td></tr>';
         updateTenantFilters();
         return;
     }
@@ -296,11 +341,6 @@ function renderTenantsTableNow() {
         const row = document.createElement('tr');
         const rowId = String(tenant.id || tenant._docId || '').trim();
         row.setAttribute('data-id', rowId);
-
-        const safeStatus = normalizeTenantStatus(tenant.status || tenant.paymentStatus);
-        const statusClass = getStatusClass(safeStatus);
-        const downpaymentState = normalizeText(tenant._downpaymentState || 'Missing');
-        const downpaymentClass = getStatusClass(downpaymentState);
 
         const rentNumber = Number(tenant.rent || 0);
         const formattedRent = Number.isFinite(rentNumber)
@@ -314,11 +354,6 @@ function renderTenantsTableNow() {
             <td>${tenant.room || 'N/A'}</td>
             <td>₱${formattedRent}</td>
             <td>${dueDateDisplay}</td>
-            <td>
-                <div class="tenant-status-stack">
-                    <span class="status-badge ${statusClass}">${safeStatus}</span>
-                </div>
-            </td>
             <td>
                 <div class="actions">
                     <button class="btn-action view" onclick="viewTenant(this.closest('tr'))" title="View Tenant" aria-label="View Tenant">👁️</button>

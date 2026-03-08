@@ -72,7 +72,7 @@ function openAnnouncementModal() {
                         window.showNotification('Recipient must start with @', 'error');
                     } else if (typeof Modal !== 'undefined') {
                         new Modal({ title: 'Error', content: '<p style="text-align:center; padding: 20px 0;">Recipient must start with @</p>', width: 'small', cancelText: 'OK', showCloseButton: false }).open();
-                    } else { alert('Recipient must start with @'); }
+                    } else { console.log('Recipient must start with @'); }
                     return;
                 }
 

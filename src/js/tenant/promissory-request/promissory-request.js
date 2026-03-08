@@ -28,6 +28,29 @@ function safeText(v, fallback = "N/A") {
   return s ? s : fallback;
 }
 
+function notifyUser(message, type = "info") {
+  if (typeof window.showNotification === "function") {
+    window.showNotification(message, type);
+    return;
+  }
+  console.log(String(message || ""));
+}
+
+async function requestConfirmation(message, options = {}) {
+  if (typeof window.showGlobalConfirmationAsync === "function") {
+    return window.showGlobalConfirmationAsync(
+      options.title || "Confirm Action",
+      message,
+      {
+        confirmText: options.confirmText || "Confirm",
+        cancelText: options.cancelText || "Cancel",
+        confirmVariant: options.confirmVariant || "danger",
+      }
+    );
+  }
+  return false;
+}
+
 function formatDateFromAny(value) {
   if (!value) return "N/A";
 
@@ -279,7 +302,7 @@ function startMyRequestsListener(user) {
             return;
           }
           console.error("My Requests listener error:", err);
-          alert("Failed to load My Requests. Check console (F12) for Firestore index/rules error.");
+          notifyUser("Failed to load My Requests. Check console (F12) for Firestore index/rules error.", "error");
         }
       );
 
@@ -297,7 +320,7 @@ function startMyRequestsListener(user) {
         },
         (err) => {
           console.error("My Requests fallback listener error:", err);
-          alert("Failed to load My Requests. Check console (F12) for Firestore rules error.");
+          notifyUser("Failed to load My Requests. Check console (F12) for Firestore rules error.", "error");
         }
       );
 
@@ -470,20 +493,25 @@ async function cancelTenantRequest(requestId) {
 
   const status = normalizeStatus(r.status);
   if (status !== "pending") {
-    alert("You can only cancel a pending request. Approved requests can’t be cancelled.");
+    notifyUser("You can only cancel a pending request. Approved requests cannot be cancelled.", "error");
     return;
   }
 
-  const ok = confirm("Cancel this request? This will delete it.");
+  const ok = await requestConfirmation("Cancel this request? This will delete it.", {
+    title: "Cancel Request",
+    confirmText: "Cancel Request",
+    cancelText: "Keep Request",
+    confirmVariant: "danger",
+  });
   if (!ok) return;
 
   try {
     await window.db.collection("promissory_request").doc(requestId).delete();
-    alert("Request cancelled.");
+    notifyUser("Request cancelled.", "success");
     if (activeRequestId === requestId) closeTenantDetailsModal();
   } catch (err) {
     console.error("Cancel failed:", err);
-    alert("Cancel failed. Check Firestore rules (delete allowed only when status is pending).");
+    notifyUser("Cancel failed. Check Firestore rules (delete allowed only when status is pending).", "error");
   }
 }
 
@@ -495,13 +523,13 @@ async function handleSubmit(e) {
   e.preventDefault();
 
   if (!window.auth || !window.db) {
-    alert("Firebase not initialized. Check firebase-config.js");
+    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
     return;
   }
 
   const user = window.auth.currentUser;
   if (!user) {
-    alert("You must be logged in to submit a promissory request.");
+    notifyUser("You must be logged in to submit a promissory request.", "error");
     return;
   }
 
@@ -518,16 +546,16 @@ async function handleSubmit(e) {
 
   if (!dueAmountRaw || !originalDueDateRaw || !roomNumber || !proposedDateRaw || !reasonCategory || !explanation || !contactNumber || !agreeTerms) {
     if (!roomNumber) {
-      alert("No room assigned yet. Please contact admin to assign your room before submitting.");
+      notifyUser("No room assigned yet. Please contact admin to assign your room before submitting.", "error");
       return;
     }
-    alert("Please fill in all required fields and agree to the terms.");
+    notifyUser("Please fill in all required fields and agree to the terms.", "error");
     return;
   }
 
   const dueAmount = Number(dueAmountRaw);
   if (!Number.isFinite(dueAmount) || dueAmount <= 0) {
-    alert("Please enter a valid due amount.");
+    notifyUser("Please enter a valid due amount.", "error");
     return;
   }
 
@@ -536,7 +564,7 @@ async function handleSubmit(e) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   if (proposed <= today) {
-    alert("Proposed payment date must be in the future.");
+    notifyUser("Proposed payment date must be in the future.", "error");
     return;
   }
 
@@ -563,7 +591,7 @@ async function handleSubmit(e) {
     openSubmitSuccessModal();
   } catch (err) {
     console.error("Submit failed:", err);
-    alert("Submit failed. Check console (F12) for Firestore rules/index errors.");
+    notifyUser("Submit failed. Check console (F12) for Firestore rules/index errors.", "error");
   }
 }
 

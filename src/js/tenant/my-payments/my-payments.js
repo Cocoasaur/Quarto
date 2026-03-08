@@ -236,7 +236,7 @@
                 <td>${formatCurrency(payment.amount)}</td>
                 <td><span class="payment-status ${statusClass(payment.status)}">${escapeHtml(payment.status)}</span></td>
                 <td>${isPaid
-                    ? `<button class="btn-primary" style="padding:6px 10px; font-size:12px;" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print</button>`
+                    ? `<button class="action-print-btn" type="button" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print Receipt</button>`
                     : '<span style="color:#94a3b8; font-size:12px;">—</span>'
                 }</td>
             `;

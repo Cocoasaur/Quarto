@@ -223,7 +223,7 @@
             window.showNotification(message, type);
             return;
         }
-        window.alert(String(message || 'Action completed.'));
+        console.log(String(message || 'Action completed.'));
     }
 
     function getErrorMessage(error) {

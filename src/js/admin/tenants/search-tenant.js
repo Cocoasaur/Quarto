@@ -51,7 +51,7 @@ function filterTenants() {
 
     for (let row of rows) {
         // Skip the "No tenants found" message row if it exists
-        if (row.cells.length < 6) continue;
+        if (row.cells.length < 5) continue;
 
         const tenantName = row.cells[0].textContent.toLowerCase();
         const roomNumber = row.cells[1].textContent;

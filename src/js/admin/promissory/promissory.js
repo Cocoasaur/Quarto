@@ -59,6 +59,14 @@ function safeText(v, fallback = "N/A") {
   return s ? s : fallback;
 }
 
+function notifyUser(message, type = "info") {
+  if (typeof window.showNotification === "function") {
+    window.showNotification(message, type);
+    return;
+  }
+  console.log(String(message || ""));
+}
+
 function formatReasonCategory(reasonRaw) {
   const reason = String(reasonRaw || "").trim().toLowerCase();
   const labels = {
@@ -334,7 +342,7 @@ async function finalizeActionConfirm() {
     }
   } catch (e) {
     console.error("Action failed:", e);
-    alert("Action failed. Check console + Firestore rules.");
+    notifyUser("Action failed. Check console + Firestore rules.", "error");
   } finally {
     closeActionConfirmModal();
   }
@@ -368,7 +376,7 @@ function startPromissoryListener() {
     applyFilters();
   }, (err) => {
     console.error("onSnapshot error:", err);
-    alert("Failed to load promissory requests. Check console + Firestore rules.");
+    notifyUser("Failed to load promissory requests. Check console + Firestore rules.", "error");
   });
 }
 
@@ -477,7 +485,7 @@ function bindEvents() {
 function init() {
   if (!window.db) {
     console.error("window.db missing. Check firebase-config.js");
-    alert("Firebase not initialized. Check firebase-config.js");
+    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
     return;
   }
 

@@ -154,7 +154,23 @@ function executeDelete(id) {
     showNotificationOrAlert('Announcement deleted from your inbox.', 'success');
 }
 
-function confirmDelete(id) {
+async function confirmDelete(id) {
+    if (typeof window.showGlobalConfirmationAsync === 'function') {
+        const shouldDelete = await window.showGlobalConfirmationAsync(
+            'Delete Announcement',
+            'Remove this announcement from your inbox view?',
+            {
+                confirmText: 'Delete',
+                cancelText: 'Cancel',
+                confirmVariant: 'danger',
+            }
+        );
+        if (shouldDelete) {
+            executeDelete(id);
+        }
+        return;
+    }
+
     if (typeof Modal !== 'undefined') {
         const confirmModal = new Modal({
             title: 'Delete Announcement',
@@ -178,9 +194,7 @@ function confirmDelete(id) {
         return;
     }
 
-    if (window.confirm('Remove this announcement from your inbox view?')) {
-        executeDelete(id);
-    }
+    showNotificationOrAlert('Unable to open confirmation dialog right now.', 'error');
 }
 
 function buildAnnouncementCard(announcement) {
@@ -277,8 +291,7 @@ function showNotificationOrAlert(message, type = 'success') {
         window.showNotification(message, type);
         return;
     }
-
-    alert(message);
+    console.log(String(message || ''));
 }
 
 function bindTenantAnnouncementEvents() {

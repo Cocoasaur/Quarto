@@ -18,9 +18,7 @@
             window.showNotification(message, type);
             return;
         }
-        if (type === 'error') {
-            alert(message);
-        }
+        console.log(String(message || ''));
     }
 
     function escapeHtml(value) {
@@ -536,12 +534,12 @@
             id: managedTenantId,
             lastName,
             leaseEnd: '',
-            paymentStatus: 'Pending',
+            paymentStatus: 'Unpaid',
             phone,
             registrationDate,
             rent: 0,
             room: '',
-            status: 'Pending',
+            status: 'Unpaid',
             uid: tenantUid
         };
 

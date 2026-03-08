@@ -23,6 +23,29 @@ function safeText(value, fallback = "N/A") {
   return text ? text : fallback;
 }
 
+function notifyUser(message, type = "info") {
+  if (typeof window.showNotification === "function") {
+    window.showNotification(message, type);
+    return;
+  }
+  console.log(String(message || ""));
+}
+
+async function requestConfirmation(message, options = {}) {
+  if (typeof window.showGlobalConfirmationAsync === "function") {
+    return window.showGlobalConfirmationAsync(
+      options.title || "Confirm Action",
+      message,
+      {
+        confirmText: options.confirmText || "Confirm",
+        cancelText: options.cancelText || "Cancel",
+        confirmVariant: options.confirmVariant || "danger",
+      }
+    );
+  }
+  return false;
+}
+
 function formatDateFromAny(value) {
   if (!value) return "N/A";
 
@@ -210,7 +233,7 @@ function startMyTicketsListener(user) {
             return;
           }
           console.error("My Tickets listener error:", err);
-          alert("Failed to load My Tickets. Check console (F12) for Firestore index/rules error.");
+          notifyUser("Failed to load My Tickets. Check console (F12) for Firestore index/rules error.", "error");
         }
       );
 
@@ -228,7 +251,7 @@ function startMyTicketsListener(user) {
         },
         (err) => {
           console.error("My Tickets fallback listener error:", err);
-          alert("Failed to load My Tickets. Check console (F12) for Firestore rules error.");
+          notifyUser("Failed to load My Tickets. Check console (F12) for Firestore rules error.", "error");
         }
       );
 
@@ -366,20 +389,25 @@ async function cancelTenantTicket(ticketId) {
 
   const status = normalizeTicketStatus(ticket);
   if (status !== "pending") {
-    alert("You can only cancel a pending ticket.");
+    notifyUser("You can only cancel a pending ticket.", "error");
     return;
   }
 
-  const ok = confirm("Cancel this ticket? This will delete it.");
+  const ok = await requestConfirmation("Cancel this ticket? This will delete it.", {
+    title: "Cancel Ticket",
+    confirmText: "Cancel Ticket",
+    cancelText: "Keep Ticket",
+    confirmVariant: "danger",
+  });
   if (!ok) return;
 
   try {
     await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(ticketId).delete();
-    alert("Ticket cancelled.");
+    notifyUser("Ticket cancelled.", "success");
     if (activeTicketId === ticketId) closeTicketDetailsModal();
   } catch (err) {
     console.error("Ticket cancellation failed:", err);
-    alert("Ticket cancellation failed. Check Firestore rules.");
+    notifyUser("Ticket cancellation failed. Check Firestore rules.", "error");
   }
 }
 
@@ -417,13 +445,13 @@ async function handleTicketSubmit(event) {
   event.preventDefault();
 
   if (!window.auth || !window.db) {
-    alert("Firebase not initialized. Check firebase-config.js");
+    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
     return;
   }
 
   const user = window.auth.currentUser;
   if (!user) {
-    alert("You must be logged in to submit a ticket.");
+    notifyUser("You must be logged in to submit a ticket.", "error");
     return;
   }
 
@@ -441,10 +469,10 @@ async function handleTicketSubmit(event) {
 
   if (!subject || !category || !priority || !roomNumber || !contactNumber || !emailAddress || !detailedDescription) {
     if (!roomNumber) {
-      alert("No room assigned yet. Please contact admin to assign your room before submitting.");
+      notifyUser("No room assigned yet. Please contact admin to assign your room before submitting.", "error");
       return;
     }
-    alert("Please fill in all required fields.");
+    notifyUser("Please fill in all required fields.", "error");
     return;
   }
 
@@ -466,7 +494,7 @@ async function handleTicketSubmit(event) {
     openTicketSubmitSuccessModal();
   } catch (err) {
     console.error("Ticket submit failed:", err);
-    alert("Ticket submit failed. Check console (F12) for Firestore rules/index errors.");
+    notifyUser("Ticket submit failed. Check console (F12) for Firestore rules/index errors.", "error");
   }
 }
 

@@ -119,7 +119,7 @@ window.showSendNoticeModal = function (tenantData) {
         if (window.showNotification) {
             window.showNotification(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`, 'success');
         } else {
-            alert(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`);
+            console.log(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`);
         }
     });
 };

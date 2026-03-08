@@ -32,7 +32,8 @@
         const normalized = String(value || '').trim().toLowerCase();
         if (normalized === 'paid' || normalized === 'active') return 'Paid';
         if (normalized === 'partially paid' || normalized === 'partially_paid' || normalized === 'partially-paid') return 'Partially Paid';
-        if (normalized === 'pending' || normalized === 'unpaid' || normalized === 'inactive' || normalized === 'no active lease') return 'Pending';
+        if (normalized === 'unpaid') return 'Unpaid';
+        if (normalized === 'pending' || normalized === 'inactive' || normalized === 'no active lease') return 'Pending';
         if (normalized === 'overdue') return 'Overdue';
         return 'Pending';
     }

@@ -949,7 +949,11 @@
             }
         } catch (error) {
             console.error('Action failed:', error);
-            alert('Action failed. Please try again.');
+            if (typeof window.showNotification === 'function') {
+                window.showNotification('Action failed. Please try again.', 'error');
+            } else {
+                console.log('Action failed. Please try again.');
+            }
         } finally {
             closeActionConfirmModal();
         }

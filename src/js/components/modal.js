@@ -1,7 +1,7 @@
 /**
  * modal.js
- * A reusable class for managing modals across the Quarto application.
- * Self-contained: includes inline base styles so it works regardless of CSS load order.
+ * Reusable modal + global notification helpers.
+ * Self-contained: inline styles keep behavior stable even when CSS loads late.
  */
 
 class Modal {
@@ -10,7 +10,7 @@ class Modal {
             id: 'generic-modal',
             title: 'Modal Title',
             content: '',
-            width: 'medium',         // 'small' | 'medium' | 'large'
+            width: 'medium', // 'small' | 'medium' | 'large'
             onClose: null,
             onConfirm: null,
             showFooter: true,
@@ -23,14 +23,10 @@ class Modal {
         this._init();
     }
 
-    // ─── Private ──────────────────────────────────────────────────────────────
-
     _init() {
         this.overlay = document.createElement('div');
         this.overlay.id = this.options.id;
 
-        // Inline base styles — ensures the overlay is always visible even if
-        // the external stylesheet hasn't loaded or is missing the active rule.
         Object.assign(this.overlay.style, {
             display: 'none',
             position: 'fixed',
@@ -43,7 +39,6 @@ class Modal {
             boxSizing: 'border-box',
         });
 
-        // Width map
         const widths = { small: '380px', medium: '560px', large: '780px' };
         const maxWidth = widths[this.options.width] || widths.medium;
 
@@ -72,9 +67,8 @@ class Modal {
                 ? `<button class="modal-close-btn" style="
                             background: none; border: none; cursor: pointer;
                             font-size: 22px; color: #6b7280; line-height: 1;
-                            padding: 0 4px;">
-                            &times;
-                           </button>`
+                            padding: 0 4px;
+                        ">&times;</button>`
                 : ''}
                 </div>
 
@@ -93,13 +87,15 @@ class Modal {
                 ">
                     <button class="btn-modal close-action" style="
                         padding: 8px 18px; border-radius: 8px; cursor: pointer; font-size: 14px;
-                        background: #fff; border: 1px solid #d1d5db; color: #374151;">
+                        background: #fff; border: 1px solid #d1d5db; color: #374151;
+                    ">
                         ${this.options.cancelText}
                     </button>
                     ${this.options.onConfirm ? `
                     <button class="btn-modal confirm-action" style="
                         padding: 8px 18px; border-radius: 8px; cursor: pointer; font-size: 14px;
-                        background: #1e3a5f; border: none; color: #fff; font-weight: 500;">
+                        background: #1e3a5f; border: none; color: #fff; font-weight: 500;
+                    ">
                         ${this.options.confirmText}
                     </button>` : ''}
                 </div>` : ''}
@@ -122,11 +118,11 @@ class Modal {
             confirmBtn.addEventListener('click', () => this.options.onConfirm(this));
         }
 
-        this._escListener = (e) => { if (e.key === 'Escape') this.close(); };
+        this._escListener = (event) => {
+            if (event.key === 'Escape') this.close();
+        };
         document.addEventListener('keydown', this._escListener);
     }
-
-    // ─── Public API ───────────────────────────────────────────────────────────
 
     open() {
         this.overlay.style.display = 'flex';
@@ -138,33 +134,139 @@ class Modal {
         document.body.style.overflow = '';
         document.removeEventListener('keydown', this._escListener);
 
-        setTimeout(() => {
+        window.setTimeout(() => {
             this.overlay?.parentNode?.removeChild(this.overlay);
             this.options.onClose?.();
         }, 150);
     }
 
-    /** Replace the modal body HTML at runtime. */
     setContent(html) {
         const body = this.overlay.querySelector('.modal-body');
         if (body) body.innerHTML = html;
     }
 }
 
-// ─── Global exposure ──────────────────────────────────────────────────────────
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getNotificationHost() {
+    let host = document.getElementById('global-ui-notification-host');
+    if (host) return host;
+
+    host = document.createElement('div');
+    host.id = 'global-ui-notification-host';
+    host.setAttribute('aria-live', 'polite');
+    host.setAttribute('aria-atomic', 'true');
+    Object.assign(host.style, {
+        position: 'fixed',
+        top: '16px',
+        right: '16px',
+        zIndex: '10001',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px',
+        pointerEvents: 'none',
+        maxWidth: 'min(420px, calc(100vw - 32px))',
+    });
+
+    document.body.appendChild(host);
+    return host;
+}
+
+function getNotificationTone(type) {
+    const key = String(type || 'info').trim().toLowerCase();
+    if (key === 'success') return { bg: '#ecfdf3', border: '#10b981', color: '#064e3b' };
+    if (key === 'error' || key === 'danger') return { bg: '#fef2f2', border: '#ef4444', color: '#7f1d1d' };
+    if (key === 'warning' || key === 'warn') return { bg: '#fffbeb', border: '#f59e0b', color: '#78350f' };
+    return { bg: '#eff6ff', border: '#3b82f6', color: '#1e3a8a' };
+}
 
 window.Modal = Modal;
 
 /**
- * Quick confirmation dialog helper.
- * @param {string}   title
- * @param {string}   message
- * @param {Function} onConfirm
+ * Global toast-like UI notification.
+ * @param {string} message
+ * @param {string} type success | error | warning | info
+ * @param {object} options
+ */
+window.showNotification = function (message, type = 'info', options = {}) {
+    const text = String(message ?? '').trim();
+    if (!text) return;
+
+    if (!document.body) {
+        console.log(text);
+        return;
+    }
+
+    const host = getNotificationHost();
+    const tone = getNotificationTone(type);
+    const durationMs = Number(options?.durationMs);
+    const autoHideMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 3200;
+
+    const toast = document.createElement('div');
+    toast.setAttribute('role', 'status');
+    toast.style.pointerEvents = 'auto';
+    toast.style.background = tone.bg;
+    toast.style.color = tone.color;
+    toast.style.border = `1px solid ${tone.border}`;
+    toast.style.borderLeft = `4px solid ${tone.border}`;
+    toast.style.borderRadius = '10px';
+    toast.style.padding = '10px 12px';
+    toast.style.fontSize = '13px';
+    toast.style.fontWeight = '600';
+    toast.style.boxShadow = '0 14px 26px rgba(15, 23, 42, 0.18)';
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(-6px)';
+    toast.style.transition = 'opacity 120ms ease, transform 120ms ease';
+    toast.innerHTML = `
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
+            <span style="line-height:1.35; word-break:break-word;">${escapeHtml(text)}</span>
+            <button type="button" aria-label="Dismiss notification" style="
+                border:none;
+                background:transparent;
+                cursor:pointer;
+                color:${tone.color};
+                font-size:16px;
+                font-weight:700;
+                line-height:1;
+                padding:0;
+            ">&times;</button>
+        </div>
+    `;
+
+    host.appendChild(toast);
+
+    const dismiss = () => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-6px)';
+        window.setTimeout(() => {
+            toast.remove();
+        }, 150);
+    };
+
+    window.requestAnimationFrame(() => {
+        toast.style.opacity = '1';
+        toast.style.transform = 'translateY(0)';
+    });
+
+    const dismissBtn = toast.querySelector('button');
+    dismissBtn?.addEventListener('click', dismiss);
+    window.setTimeout(dismiss, autoHideMs);
+};
+
+/**
+ * Callback-based confirmation dialog helper.
  */
 window.showGlobalConfirmation = function (title, message, onConfirm) {
     new Modal({
         title,
-        content: `<p style="margin:0; color:#374151;">${message}</p>`,
+        content: `<p style="margin:0; color:#374151;">${escapeHtml(message)}</p>`,
         width: 'small',
         showCloseButton: false,
         confirmText: 'Yes, Proceed',
@@ -174,4 +276,44 @@ window.showGlobalConfirmation = function (title, message, onConfirm) {
             modal.close();
         },
     }).open();
+};
+
+/**
+ * Promise-based confirmation dialog helper.
+ * Resolves true on confirm, false on close/cancel.
+ */
+window.showGlobalConfirmationAsync = function (title, message, options = {}) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const settle = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(Boolean(value));
+        };
+
+        const confirmVariant = String(options?.confirmVariant || '').trim().toLowerCase();
+
+        const confirmationModal = new Modal({
+            title: title || 'Confirm Action',
+            content: `<p style="margin:0; color:#374151;">${escapeHtml(message || '')}</p>`,
+            width: 'small',
+            showCloseButton: false,
+            confirmText: options?.confirmText || 'Confirm',
+            cancelText: options?.cancelText || 'Cancel',
+            onClose: () => settle(false),
+            onConfirm: (modalInstance) => {
+                settle(true);
+                modalInstance.close();
+            },
+        });
+
+        confirmationModal.open();
+
+        const confirmBtn = confirmationModal.overlay?.querySelector('.confirm-action');
+        if (confirmBtn && confirmVariant === 'danger') {
+            confirmBtn.style.backgroundColor = '#dc2626';
+        } else if (confirmBtn && confirmVariant === 'success') {
+            confirmBtn.style.backgroundColor = '#059669';
+        }
+    });
 };

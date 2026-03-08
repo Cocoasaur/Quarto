@@ -102,7 +102,7 @@
             window.showNotification(message, type);
             return;
         }
-        window.alert(String(message));
+        console.log(String(message || ''));
     }
 
     function composeTenantName(tenant) {
@@ -145,7 +145,7 @@
             dueDate: toYmd(raw?.dueDate),
             paidOn: toYmd(raw?.paidOn),
             status: normalizeText(raw?.status) || 'Pending',
-            method: normalizeText(raw?.method) || 'Cash',
+            method: normalizeText(raw?.method),
             referenceNumber: normalizeText(raw?.referenceNumber),
             notes: normalizeText(raw?.notes),
             createdAt: raw?.createdAt || null,
@@ -384,20 +384,9 @@
                             <input type="date" id="addPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                     </div>
-                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                        <div>
-                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
-                            <select id="addPaymentMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
-                                <option value="Cash">Cash</option>
-                                <option value="GCash">GCash</option>
-                                <option value="Bank">Bank</option>
-                                <option value="Other">Other</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
-                            <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
-                        </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
+                        <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
@@ -415,7 +404,6 @@
                 const type = normalizeText(document.getElementById('addPaymentType')?.value) || 'Monthly Rent';
                 const amount = toNumber(document.getElementById('addPaymentAmount')?.value, 0);
                 const dueDate = normalizeText(document.getElementById('addPaymentDueDate')?.value);
-                const method = normalizeText(document.getElementById('addPaymentMethod')?.value) || 'Cash';
                 const referenceNumber = normalizeText(document.getElementById('addPaymentReference')?.value);
                 const notes = normalizeText(document.getElementById('addPaymentNotes')?.value);
 
@@ -442,7 +430,6 @@
                         dueDate,
                         paidOn: '',
                         status,
-                        method,
                         referenceNumber,
                         notes,
                         createdAt: getServerTimestamp(),
@@ -689,7 +676,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             title: 'Mark as Paid',
             width: 'small',
             content: `
-            < div style = "display:grid; gap:12px;" >
+                <div style="display:grid; gap:12px;">
                     <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
@@ -704,7 +691,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                             <option value="Other" ${payment.method === 'Other' ? 'selected' : ''}>Other</option>
                         </select>
                     </div>
-                </div >
+                </div>
             `,
             confirmText: 'Confirm Paid',
             cancelText: 'Cancel',
@@ -749,9 +736,9 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             title: 'Delete Payment',
             width: 'small',
             content: `
-            < p style = "margin:0; color:#374151;" > Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
-                < p style = "margin:8px 0 0; font-size:13px; color:#dc2626;" > This action cannot be undone.</p >
-                    `,
+                <p style="margin:0; color:#374151;">Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
+                <p style="margin:8px 0 0; font-size:13px; color:#dc2626;">This action cannot be undone.</p>
+            `,
             confirmText: 'Delete',
             cancelText: 'Cancel',
             onConfirm: async () => {

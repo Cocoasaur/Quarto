@@ -28,7 +28,11 @@ window.viewRoomDetails = function (roomId) {
 
     const room = rooms.find(r => String(r.id) === String(roomId));
     if (!room) {
-        alert("Room not found.");
+        if (typeof window.showNotification === 'function') {
+            window.showNotification('Room not found.', 'error');
+        } else {
+            console.log('Room not found.');
+        }
         return;
     }
 

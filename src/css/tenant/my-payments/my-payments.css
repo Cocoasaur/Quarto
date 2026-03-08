@@ -214,6 +214,35 @@
     color: #991b1b;
 }
 
+.action-print-btn {
+    border: none;
+    border-radius: 8px;
+    background: #0f4c75;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 7px 12px;
+    cursor: pointer;
+    transition: background-color 0.2s ease, transform 0.12s ease, box-shadow 0.2s ease;
+    box-shadow: 0 2px 6px rgba(15, 76, 117, 0.25);
+    white-space: nowrap;
+}
+
+.action-print-btn:hover {
+    background: #0c3d5d;
+    transform: translateY(-1px);
+}
+
+.action-print-btn:active {
+    transform: translateY(0);
+    box-shadow: 0 1px 3px rgba(15, 76, 117, 0.22);
+}
+
+.action-print-btn:focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 2px;
+}
+
 /* Custom Scrollbar for the tbody only */
 .data-table tbody::-webkit-scrollbar {
     width: 6px;
