@@ -1,4 +1,4 @@
-%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear','nodeSpacing':75,'rankSpacing':95,'padding':22,'htmlLabels':false}}}%%
 flowchart TD
   A([Start]) --> B[User opens Sign Up]
   B --> C[User submits registration form]
@@ -7,11 +7,11 @@ flowchart TD
   E --> F[User verifies email]
   F --> G[Submit pending application]
   G --> H{Admin decision}
-  H -->|Approve| I[Create/Update tenant and managed_tenant]
+  H -->|Approve| I[Create or update tenant\nand managed_tenant]
   H -->|Reject| J[Mark tenant as rejected]
   I --> K[Tenant signs in]
   K --> L[Access tenant dashboard]
-  L --> M[Submit ticket / promissory / view inbox]
+  L --> M[Submit support ticket,\npromissory request, or view inbox]
   J --> N[User is signed out and access denied]
   M --> O([End])
   N --> O

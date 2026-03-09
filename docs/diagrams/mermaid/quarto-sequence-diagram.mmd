@@ -1,4 +1,4 @@
-%%{init: {'theme':'neutral','sequence':{'showSequenceNumbers':true}}}%%
+%%{init: {'theme':'neutral','sequence':{'showSequenceNumbers':true,'actorMargin':80,'messageMargin':40,'noteMargin':16,'bottomMarginAdj':24,'rightAngles':true}}}%%
 sequenceDiagram
   autonumber
   participant T as Tenant
@@ -8,17 +8,17 @@ sequenceDiagram
   participant AUI as Admin Inbox UI
   participant A as Admin
 
-  T->>UI: Fill promissory request form
-  UI->>AUTH: get current user session
+  T->>UI: Submit promissory request form
+  UI->>AUTH: Get current user session
   AUTH-->>UI: uid/email
-  UI->>DB: add promissory_request{tenantID, dueAmount, ...}
-  DB-->>UI: write success
-  UI-->>T: Show submitted confirmation
+  UI->>DB: Add promissory_request{tenantID, dueAmount, ...}
+  DB-->>UI: Write success
+  UI-->>T: Show submission confirmation
 
   A->>AUI: Open admin inbox
-  AUI->>DB: Listen promissory_request collection
+  AUI->>DB: Listen to promissory_request collection
   DB-->>AUI: New pending request
   A->>AUI: Click approve/reject
-  AUI->>DB: update promissory_request.status + reviewedAt
-  DB-->>AUI: update success
+  AUI->>DB: Update promissory_request.status and reviewedAt
+  DB-->>AUI: Update success
   AUI-->>A: Updated status shown

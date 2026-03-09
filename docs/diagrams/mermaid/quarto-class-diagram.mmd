@@ -1,172 +1,178 @@
-%%{init: {'theme':'neutral','class':{'hideEmptyMembersBox':true},'flowchart':{'curve':'linear'}}}%%
+%%{init: {'theme':'neutral','class':{'hideEmptyMembersBox':true}}}%%
 classDiagram
-  direction TB
+  direction LR
 
-  class UserAccount {
-    <<abstract>>
-    +string uid
-    +string email
-    +string firstName
-    +string lastName
-    +string phone
-    +string role
+  namespace Identity {
+    class UserAccount {
+      <<abstract>>
+      +string uid
+      +string email
+      +string firstName
+      +string lastName
+      +string phone
+      +string role
+    }
+
+    class Admin {
+      +bool canApproveApplications
+      +bool canManageRooms
+      +bool canManagePayments
+      +bool canSendAnnouncements
+    }
+
+    class Tenant {
+      +string approvalState
+      +string room
+      +date checkin
+      +date leaseEnd
+      +number rent
+      +string paymentStatus
+    }
+
+    class PendingApplication {
+      +string uid
+      +string email
+      +string firstName
+      +string lastName
+      +string phone
+      +string status
+      +bool termsCondition
+      +bool profileComplete
+    }
+
+    class ManagedTenantCounter {
+      +number lastManagedTenantId
+      +timestamp updatedAt
+    }
   }
 
-  class Admin {
-    +bool canApproveApplications
-    +bool canManageRooms
-    +bool canManagePayments
-    +bool canSendAnnouncements
+  namespace Operations {
+    class Room {
+      +string id
+      +number roomNumber
+      +string roomType
+      +string floor
+      +string[] amenities
+      +string availability
+    }
+
+    class ManagedTenant {
+      +number id
+      +string uid
+      +string firstName
+      +string lastName
+      +string email
+      +string phone
+      +string room
+      +date checkin
+      +date leaseEnd
+      +number rent
+      +string status
+      +string paymentStatus
+    }
+
+    class ManagedPayment {
+      +number id
+      +number tenantId
+      +string tenantEmail
+      +string tenant
+      +string room
+      +string type
+      +string method
+      +number amount
+      +date dueDate
+      +date paidOn
+      +string status
+    }
+
+    class Announcement {
+      +number id
+      +string recipient
+      +string subject
+      +string message
+      +string category
+      +string priority
+      +date scheduleDate
+      +string postedByName
+    }
+
+    class SupportTicket {
+      +string id
+      +string tenantID
+      +string subject
+      +string category
+      +string priority
+      +string roomNumber
+      +string contactNumber
+      +string emailAddress
+      +string detailedDescription
+      +string status
+    }
+
+    class PromissoryRequest {
+      +string id
+      +string tenantID
+      +number dueAmount
+      +date originalDueDate
+      +date proposedDate
+      +string roomNumber
+      +string reasonCategory
+      +string contactNumber
+      +bool termsCondition
+      +string detailedExplaination
+      +string status
+    }
   }
 
-  class Tenant {
-    +string approvalState
-    +string room
-    +date checkin
-    +date leaseEnd
-    +number rent
-    +string paymentStatus
-  }
+  namespace Services {
+    class AuthFlowService {
+      <<service>>
+      +signIn()
+      +signUpAndSendVerification()
+      +submitPendingApplicationIfNeeded()
+      +redirectUserByRoleAndApproval()
+    }
 
-  class PendingApplication {
-    +string uid
-    +string email
-    +string firstName
-    +string lastName
-    +string phone
-    +string status
-    +bool termsCondition
-    +bool profileComplete
-  }
+    class PendingApprovalService {
+      <<service>>
+      +fetchPendingApplications()
+      +approvePending()
+      +rejectPending()
+      +upsertManagedTenantFromPending()
+    }
 
-  class ManagedTenantCounter {
-    +number lastManagedTenantId
-    +timestamp updatedAt
-  }
+    class TenantService {
+      <<service>>
+      +loadTenantsData()
+      +renderTenantsTable()
+      +saveEditedTenant()
+    }
 
-  class Room {
-    +string id
-    +number roomNumber
-    +string roomType
-    +string floor
-    +string[] amenities
-    +string availability
-  }
+    class PaymentService {
+      <<service>>
+      +addPayment()
+      +markPaymentAsPaid()
+      +undoPayment()
+      +updatePaymentStatuses()
+    }
 
-  class ManagedTenant {
-    +number id
-    +string uid
-    +string firstName
-    +string lastName
-    +string email
-    +string phone
-    +string room
-    +date checkin
-    +date leaseEnd
-    +number rent
-    +string status
-    +string paymentStatus
-  }
-
-  class ManagedPayment {
-    +number id
-    +number tenantId
-    +string tenantEmail
-    +string tenant
-    +string room
-    +string type
-    +string method
-    +number amount
-    +date dueDate
-    +date paidOn
-    +string status
-  }
-
-  class Announcement {
-    +number id
-    +string recipient
-    +string subject
-    +string message
-    +string category
-    +string priority
-    +date scheduleDate
-    +string postedByName
-  }
-
-  class SupportTicket {
-    +string id
-    +string tenantID
-    +string subject
-    +string category
-    +string priority
-    +string roomNumber
-    +string contactNumber
-    +string emailAddress
-    +string detailedDescription
-    +string status
-  }
-
-  class PromissoryRequest {
-    +string id
-    +string tenantID
-    +number dueAmount
-    +date originalDueDate
-    +date proposedDate
-    +string roomNumber
-    +string reasonCategory
-    +string contactNumber
-    +bool termsCondition
-    +string detailedExplaination
-    +string status
-  }
-
-  class AuthFlowService {
-    <<service>>
-    +signIn()
-    +signUpAndSendVerification()
-    +submitPendingApplicationIfNeeded()
-    +redirectUserByRoleAndApproval()
-  }
-
-  class PendingApprovalService {
-    <<service>>
-    +fetchPendingApplications()
-    +approvePending()
-    +rejectPending()
-    +upsertManagedTenantFromPending()
-  }
-
-  class TenantService {
-    <<service>>
-    +loadTenantsData()
-    +renderTenantsTable()
-    +saveEditedTenant()
-  }
-
-  class PaymentService {
-    <<service>>
-    +addPayment()
-    +markPaymentAsPaid()
-    +undoPayment()
-    +updatePaymentStatuses()
-  }
-
-  class AnnouncementService {
-    <<service>>
-    +sendAnnouncement()
-    +renderAnnouncements()
+    class AnnouncementService {
+      <<service>>
+      +sendAnnouncement()
+      +renderAnnouncements()
+    }
   }
 
   UserAccount <|-- Admin
   UserAccount <|-- Tenant
 
   PendingApplication --> Tenant : approved to
-  ManagedTenantCounter --> ManagedTenant : increments id
-  ManagedTenant --> Tenant : uid reference
-  ManagedTenant --> Room : assigned room
-  ManagedPayment --> ManagedTenant : tenantId
-  SupportTicket --> Tenant : tenantID
-  PromissoryRequest --> Tenant : tenantID
+  ManagedTenantCounter --> ManagedTenant : sets next id
+  ManagedTenant --> Tenant : uid ref
+  ManagedTenant --> Room : room ref
+  ManagedPayment --> ManagedTenant : tenantId ref
+  SupportTicket --> Tenant : tenantID ref
+  PromissoryRequest --> Tenant : tenantID ref
   Announcement --> Tenant : recipient
 
   AuthFlowService ..> UserAccount

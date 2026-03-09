@@ -1,12 +1,19 @@
-%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear','nodeSpacing':90,'rankSpacing':110,'padding':24,'htmlLabels':false}}}%%
 flowchart LR
-  Tenant["Tenant"]
-  Admin["Admin"]
-  Auth["Firebase Auth"]
-  DB["Firestore"]
-  CF["Cloud Functions"]
+  subgraph Users["Users"]
+    direction TB
+    Tenant["Tenant"]
+    Admin["Admin"]
+  end
 
   System(["Quarto Boarding House\nManagement System"])
+
+  subgraph Services["External Services"]
+    direction TB
+    Auth["Firebase Auth"]
+    DB["Firestore"]
+    CF["Cloud Functions"]
+  end
 
   Tenant -->|register, sign in, submit requests, view inbox| System
   System -->|status updates, dashboard data, notifications| Tenant

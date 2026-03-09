@@ -1,21 +1,37 @@
-%%{init: {'theme':'neutral','flowchart':{'curve':'linear'}}}%%
-flowchart LR
-  Admin["Admin"]
-  Tenant["Tenant"]
+%%{init: {'theme':'neutral','flowchart':{'curve':'linear','nodeSpacing':90,'rankSpacing':95,'padding':24,'htmlLabels':false}}}%%
+flowchart TB
+  subgraph Actors["Actors"]
+    direction LR
+    Tenant["Tenant"]
+    Admin["Admin"]
+  end
 
   subgraph Quarto["Quarto Boarding House Management System"]
-    UC1((Sign In))
-    UC2((Register Account))
-    UC3((Submit Pending Application))
-    UC4((Approve / Reject Tenant Application))
-    UC5((Manage Tenants))
-    UC6((Manage Rooms))
-    UC7((Manage Payments))
-    UC8((Send Announcement))
-    UC9((Submit Support Ticket))
-    UC10((Submit Promissory Request))
-    UC11((Review Tickets and Promissory Requests))
-    UC12((View Tenant Dashboard and Inbox))
+    direction LR
+
+    subgraph Access["Access and Onboarding"]
+      direction TB
+      UC1((Sign In))
+      UC2((Register Account))
+      UC3((Submit Pending Application))
+      UC4((Approve or Reject Tenant Application))
+    end
+
+    subgraph AdminOps["Admin Operations"]
+      direction TB
+      UC5((Manage Tenants))
+      UC6((Manage Rooms))
+      UC7((Manage Payments))
+      UC8((Send Announcement))
+      UC11((Review Tickets and Promissory Requests))
+    end
+
+    subgraph TenantOps["Tenant Operations"]
+      direction TB
+      UC9((Submit Support Ticket))
+      UC10((Submit Promissory Request))
+      UC12((View Tenant Dashboard and Inbox))
+    end
   end
 
   Tenant --> UC1
