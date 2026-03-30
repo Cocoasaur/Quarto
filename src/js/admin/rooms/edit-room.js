@@ -4,6 +4,10 @@
  */
 
 window.editRoom = function (roomId) {
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
+
     const rooms = Array.isArray(window.rooms) ? window.rooms : [];
     const room = rooms.find(r => String(r.id) === String(roomId));
 
@@ -201,8 +205,8 @@ window.editRoom = function (roomId) {
             amenities: selectedAmenities
         };
 
-        try {
-            if (window.db) {
+	        try {
+	            if (window.db) {
                 await window.db.collection('rooms').doc(String(roomId)).set({
                     ...window.RoomsData.roomToFirestorePayload(updatedRoom),
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -219,13 +223,24 @@ window.editRoom = function (roomId) {
                 const cached = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
                 const idx = cached.findIndex((r) => String(r.id) === String(roomId));
                 if (idx >= 0) {
-                    cached[idx] = { ...cached[idx], ...updatedRoom, id: roomId };
-                    localStorage.setItem('quarto_rooms', JSON.stringify(cached));
-                }
-            }
+	                    cached[idx] = { ...cached[idx], ...updatedRoom, id: roomId };
+	                    localStorage.setItem('quarto_rooms', JSON.stringify(cached));
+	                }
+	            }
 
-            modal.close();
-            if (window.showNotification) window.showNotification("Room updated successfully!", "success");
+                const previousRoomNumber = String(room.roomNumber || room.number || roomId).trim();
+                const nextRoomNumber = String(updatedRoom.roomNumber || roomId).trim();
+                const roomLabel = previousRoomNumber && previousRoomNumber !== nextRoomNumber
+                    ? `Room ${previousRoomNumber} to Room ${nextRoomNumber}`
+                    : `Room ${nextRoomNumber}`;
+                logRecentActivity({
+                    type: 'room_updated',
+                    icon: '🛠️',
+                    text: `Updated ${roomLabel} (${updatedRoom.availability})`,
+                });
+
+	            modal.close();
+	            if (window.showNotification) window.showNotification("Room updated successfully!", "success");
         } catch (error) {
             console.error('Failed to update room:', error);
             if (window.showNotification) window.showNotification("Failed to update room. Check Firestore rules.", "error");

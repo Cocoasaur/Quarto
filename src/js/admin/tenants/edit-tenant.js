@@ -253,6 +253,48 @@ function toRentNumber(value, fallback = 0) {
     return 0;
 }
 
+function buildTenantDisplayName(record) {
+    const firstName = String(record?.firstName || '').trim();
+    const lastName = String(record?.lastName || '').trim();
+    const fullName = [firstName, lastName].filter(Boolean).join(' ').trim();
+    return fullName || String(record?.fullName || record?.email || 'Tenant').trim() || 'Tenant';
+}
+
+function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
+    if (!tenantState?.pushAdminRecentActivity) return false;
+
+    const previous = String(previousRoom || '').trim();
+    const next = String(nextRoom || '').trim();
+    if (previous === next) return false;
+
+    const tenantName = buildTenantDisplayName(tenant);
+
+    if (!previous && next) {
+        tenantState.pushAdminRecentActivity({
+            type: 'tenant_room_assigned',
+            icon: '🏠',
+            text: `Assigned ${tenantName} to Room ${next}`,
+        });
+        return true;
+    }
+
+    if (previous && !next) {
+        tenantState.pushAdminRecentActivity({
+            type: 'tenant_room_unassigned',
+            icon: '🚪',
+            text: `Unassigned ${tenantName} from Room ${previous}`,
+        });
+        return true;
+    }
+
+    tenantState.pushAdminRecentActivity({
+        type: 'tenant_room_moved',
+        icon: '🔁',
+        text: `Moved ${tenantName} from Room ${previous} to Room ${next}`,
+    });
+    return true;
+}
+
 async function resolveManagedTenantDocRef(tenantRecord) {
     if (!window.db?.collection) return null;
 
@@ -386,6 +428,20 @@ async function saveEditedTenant(updatedTenant) {
         await window.reloadTenantsTable();
     } else if (typeof window.renderTenantsTable === 'function') {
         window.renderTenantsTable();
+    }
+
+    const roomActivityLogged = logTenantRoomRecentActivity({
+        tenant: nextTenant,
+        previousRoom,
+        nextRoom: nextTenant.room
+    });
+
+    if (!roomActivityLogged && tenantState?.pushAdminRecentActivity) {
+        tenantState.pushAdminRecentActivity({
+            type: 'tenant_updated',
+            icon: '✏️',
+            text: `Updated tenant ${buildTenantDisplayName(nextTenant)}`,
+        });
     }
 
     if (typeof window.showNotification === 'function') {

@@ -11,10 +11,12 @@
     const TIME_ZONE = 'Asia/Manila';
     const DASHBOARD_CACHE_KEY = 'quarto_dashboard_v2_snapshot';
     const DASHBOARD_BASELINE_KEY = 'quarto_dashboard_stats';
-    const RECENT_ACTIVITY_LIMIT = 10;
+    const RECENT_ACTIVITY_LIMIT = 20;
     const DUE_SOON_LIMIT = 12;
     const DUE_SOON_DAYS = 30;
     const REFRESH_INTERVAL_MS = 60000;
+    const recentActivityState = window.QuartoState || null;
+    const ADMIN_RECENT_ACTIVITY_KEY = recentActivityState?.KEYS?.ADMIN_RECENT_ACTIVITY || 'quarto_admin_recent_activity';
 
     let refreshPromise = null;
 
@@ -619,28 +621,27 @@
         };
     }
 
-    function renderRecentActivity(snapshot) {
+    function getRecentActivityRows() {
+        const rows = recentActivityState?.getAdminRecentActivity
+            ? recentActivityState.getAdminRecentActivity()
+            : [];
+
+        return (Array.isArray(rows) ? rows : [])
+            .slice(0, RECENT_ACTIVITY_LIMIT)
+            .map((entry) => ({
+                id: normalizeText(entry?.id),
+                icon: normalizeText(entry?.icon) || '📝',
+                text: normalizeText(entry?.text) || 'Recent activity',
+                time: formatRelativeTime(toMillis(entry?.createdAt)),
+            }))
+            .filter((entry) => entry.id && entry.text);
+    }
+
+    function renderRecentActivity() {
         const container = document.getElementById('recentActivityList');
         if (!container) return;
 
-        let rows = (snapshot.managedPayments || [])
-            .sort((a, b) => Number(b.updatedAtMillis || b.createdAtMillis || 0) - Number(a.updatedAtMillis || a.createdAtMillis || 0))
-            .slice(0, RECENT_ACTIVITY_LIMIT)
-            .map((payment) => {
-                const status = normalizeText(payment.status).toLowerCase();
-                const icon = status === 'voided' ? '↩️' : (status === 'paid' ? '💵' : '📝');
-                let verb = 'Created payment info';
-                if (status === 'voided') verb = 'Voided payment';
-                else if (status === 'paid') verb = 'Recorded payment';
-
-                const tenantName = getTenantDisplayName(payment);
-                const desc = payment.amount > 0 ? ` (${formatCurrency(payment.amount)})` : '';
-                return {
-                    icon,
-                    text: `${verb} for ${tenantName}${desc}`,
-                    time: formatRelativeTime(payment.updatedAtMillis || payment.createdAtMillis),
-                };
-            });
+        const rows = getRecentActivityRows();
 
         if (rows.length === 0) {
             container.innerHTML = '<p class="activity-time">No recent activity yet.</p>';
@@ -648,12 +649,13 @@
         }
 
         container.innerHTML = rows.map((row) => `
-            <div class="activity-item">
+            <div class="activity-item" data-activity-id="${escapeHtml(row.id)}">
                 <div class="activity-icon">${escapeHtml(row.icon)}</div>
-                <div>
+                <div class="activity-body">
                     <p class="activity-text">${escapeHtml(row.text)}</p>
                     <span class="activity-time">${escapeHtml(row.time)}</span>
                 </div>
+                <button type="button" class="activity-dismiss" data-activity-id="${escapeHtml(row.id)}" aria-label="Dismiss recent activity">&times;</button>
             </div>
         `).join('');
     }
@@ -765,7 +767,7 @@
         const currentStats = computeCurrentStats(snapshot);
 
         renderStatCards(currentStats, previousStats);
-        renderRecentActivity(snapshot);
+        renderRecentActivity();
         renderDueSoon(snapshot, todayYmd);
 
         window.dashboardData = {
@@ -814,6 +816,17 @@
     window.updateDashboardStats = refreshDashboard;
 
     document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('recentActivityList')?.addEventListener('click', (event) => {
+            const dismissBtn = event.target.closest('.activity-dismiss');
+            if (!dismissBtn) return;
+
+            const activityId = dismissBtn.getAttribute('data-activity-id');
+            if (!activityId || !recentActivityState?.dismissAdminRecentActivity) return;
+
+            recentActivityState.dismissAdminRecentActivity(activityId);
+            renderRecentActivity();
+        });
+
         refreshDashboard();
 
         window.addEventListener('focus', () => {
@@ -821,10 +834,19 @@
         });
 
         window.addEventListener('storage', (event) => {
+            if (event.key === ADMIN_RECENT_ACTIVITY_KEY) {
+                renderRecentActivity();
+                return;
+            }
+
             if (event.key === DASHBOARD_CACHE_KEY || event.key === 'quarto_managed_payments' || event.key === 'quarto_payments') {
                 refreshDashboard();
             }
         });
+
+        if (recentActivityState?.ADMIN_RECENT_ACTIVITY_EVENT) {
+            window.addEventListener(recentActivityState.ADMIN_RECENT_ACTIVITY_EVENT, renderRecentActivity);
+        }
 
         window.setInterval(() => {
             refreshDashboard();

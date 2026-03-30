@@ -44,7 +44,7 @@
                 </div>
                 <div class="form-group">
                     <label>Email</label>
-                    <input type="email" id="email" placeholder="Enter your email" required>
+                    <input type="email" id="email" placeholder="Enter your email" required readonly aria-readonly="true">
                 </div>
                 <div class="form-group">
                     <label>Phone</label>
@@ -56,6 +56,11 @@
 
     </main>
 
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="../js/firebase-config.js"></script>
+    <script src="../js/components/modal.js"></script>
     <script src="../js/tenant/tenant-profile.js"></script>
 </body>
 

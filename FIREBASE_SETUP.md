@@ -40,4 +40,14 @@ Follow these steps to configure your Firebase project and connect it to the Quar
 2. Sign up with a new email address.
 3. Check your Firebase Console:
    - **Authentication Tab**: You should see the new user listed.
-   - **Firestore Database Tab**: You should see a `users` collection with a document for the new user ID containing their name, email, and `role: 'tenant'`.
+   - **Firestore Database Tab**: You should see a `pendingApproval` collection with a document for the new user ID (status pending). After admin approval, you should see a `tenants/{uid}` document and a `managed_tenants` record.
+
+## Deleting Tenants (Spark Plan Note)
+When you delete a tenant from the Quarto admin UI, it removes the tenant’s Firestore records used for access checks (so the tenant can’t use the app anymore). However, on the **Firebase Spark plan**, the tenant’s **Firebase Authentication** user entry will still remain.
+
+To fully remove the tenant from Authentication:
+1. Go to **Firebase Console → Authentication → Users**.
+2. Search for the tenant by **email**.
+3. Select the user and click **Delete**.
+
+If you want the system to delete Authentication users automatically, you’ll need a trusted server using the Firebase Admin SDK (for example Cloud Functions on the **Blaze** plan, or your own backend).

@@ -19,6 +19,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let isNavigating = false;
     let pendingSubmitInFlight = null;
     let pendingSubmitLastFailureAt = 0;
+    let hasAttemptedPendingRecoverySubmit = false;
 
     function delay(ms) {
         return new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,6 +29,30 @@ document.addEventListener('DOMContentLoaded', () => {
         const code = String(error?.code || '').trim().toLowerCase();
         const message = String(error?.message || '').trim().toLowerCase();
         return code.includes('permission-denied') || message.includes('permission-denied');
+    }
+
+    function normalizeApprovalState(value) {
+        const normalized = String(value || '').trim().toLowerCase();
+        if (normalized === 'pending' || normalized === 'approved' || normalized === 'rejected') {
+            return normalized;
+        }
+        return '';
+    }
+
+    function isTerminalApprovalState(value) {
+        const normalized = normalizeApprovalState(value);
+        return normalized === 'approved' || normalized === 'rejected';
+    }
+
+    function buildPendingSubmissionResult(result = {}) {
+        return {
+            ok: result?.ok !== false,
+            pendingId: String(result?.pendingId || '').trim(),
+            tenantUid: String(result?.tenantUid || '').trim(),
+            status: normalizeApprovalState(result?.status) || 'pending',
+            skipped: result?.skipped === true,
+            reason: String(result?.reason || '').trim()
+        };
     }
 
     function cleanupListeners() {
@@ -112,6 +137,69 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function clearSignupDraftForUser(user) {
+        if (!user) return;
+
+        try {
+            const raw = localStorage.getItem(SIGNUP_DRAFT_KEY);
+            if (!raw) return;
+
+            const draft = JSON.parse(raw) || {};
+            const draftUid = String(draft.uid || '').trim();
+            const draftEmail = String(draft.email || '').trim().toLowerCase();
+            const uid = String(user.uid || '').trim();
+            const email = String(user.email || '').trim().toLowerCase();
+            const matchesUser = (draftUid && draftUid === uid) || (draftEmail && draftEmail === email);
+
+            if (matchesUser) {
+                localStorage.removeItem(SIGNUP_DRAFT_KEY);
+            }
+        } catch {
+            localStorage.removeItem(SIGNUP_DRAFT_KEY);
+        }
+    }
+
+    async function getTenantSnapshotByUid(uid) {
+        let tenantSnap = null;
+
+        try {
+            tenantSnap = await window.db.collection('tenants').doc(uid).get();
+        } catch (error) {
+            console.warn('Could not read tenant doc:', error);
+        }
+
+        if (tenantSnap?.exists) return tenantSnap;
+        return tenantSnap || { exists: false, data: () => ({}) };
+    }
+
+    async function getTerminalPendingSubmissionResult(user, tenantData = {}) {
+        const initialApproval = normalizeApprovalState(tenantData?.approvalState);
+        if (isTerminalApprovalState(initialApproval)) {
+            return buildPendingSubmissionResult({
+                pendingId: user?.uid || '',
+                tenantUid: user?.uid || '',
+                status: initialApproval,
+                skipped: true,
+                reason: `tenant-already-${initialApproval}`
+            });
+        }
+
+        const tenantSnap = await getTenantSnapshotByUid(user?.uid);
+        const latestTenantData = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+        const latestApproval = normalizeApprovalState(latestTenantData.approvalState);
+        if (isTerminalApprovalState(latestApproval)) {
+            return buildPendingSubmissionResult({
+                pendingId: user?.uid || '',
+                tenantUid: user?.uid || '',
+                status: latestApproval,
+                skipped: true,
+                reason: `tenant-already-${latestApproval}`
+            });
+        }
+
+        return null;
+    }
+
     async function submitPendingApplicationDirectFallback(user, payload = {}) {
         if (!window.db || !user) {
             throw new Error('Firestore or user session is unavailable for pending fallback submission.');
@@ -124,12 +212,17 @@ document.addEventListener('DOMContentLoaded', () => {
             firstName: String(payload.firstName || '').trim(),
             lastName: String(payload.lastName || '').trim(),
             phone: String(payload.phone || '').trim(),
+            gender: String(payload.gender || '').trim(),
             role: 'tenant',
             status: 'pending',
             termsCondition: payload.termsCondition !== false,
             createdAt: now,
             updatedAt: now
         };
+
+        if (!pendingPayload.gender) {
+            delete pendingPayload.gender;
+        }
 
         const refs = [
             window.db.collection('pendingApproval').doc(user.uid)
@@ -141,6 +234,9 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const ref of refs) {
             for (let attempt = 1; attempt <= PENDING_SUBMIT_MAX_RETRIES; attempt += 1) {
                 try {
+                    const terminalResult = await getTerminalPendingSubmissionResult(user);
+                    if (terminalResult) return terminalResult;
+
                     await user.reload();
                     await user.getIdToken(true);
                     await ref.set(pendingPayload, { merge: true });
@@ -161,6 +257,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!hasWriteSuccess) {
             throw lastError || new Error('Pending fallback write failed.');
         }
+
+        return buildPendingSubmissionResult({
+            pendingId: user.uid,
+            tenantUid: user.uid,
+            status: 'pending',
+            skipped: false,
+            reason: 'pending-application-created-via-fallback'
+        });
     }
 
     async function getPendingSnapshotByUid(uid) {
@@ -177,12 +281,51 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function submitPendingApplicationFromWaitingIfNeeded(user, tenantData = {}) {
-        if (!user?.emailVerified) return false;
+        if (!user?.emailVerified) {
+            return buildPendingSubmissionResult({
+                ok: false,
+                status: 'pending',
+                skipped: true,
+                reason: 'email-not-verified'
+            });
+        }
+
+        const terminalResult = await getTerminalPendingSubmissionResult(user, tenantData);
+        if (terminalResult) {
+            clearSignupDraftForUser(user);
+            return terminalResult;
+        }
 
         const existingPendingSnap = await getPendingSnapshotByUid(user.uid);
-        if (existingPendingSnap.exists) return true;
+        if (existingPendingSnap.exists) {
+            clearSignupDraftForUser(user);
+            return buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                skipped: true,
+                reason: 'pending-application-exists'
+            });
+        }
         if (pendingSubmitInFlight) return pendingSubmitInFlight;
-        if (Date.now() - pendingSubmitLastFailureAt < PENDING_RETRY_COOLDOWN_MS) return false;
+        if (hasAttemptedPendingRecoverySubmit) {
+            return buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                skipped: true,
+                reason: 'waiting-recovery-already-attempted'
+            });
+        }
+        if (Date.now() - pendingSubmitLastFailureAt < PENDING_RETRY_COOLDOWN_MS) {
+            return buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                skipped: true,
+                reason: 'waiting-recovery-cooldown-active'
+            });
+        }
 
         const signupDraft = getSignupDraftForUser(user);
         const localProfile = state?.getTenantProfile?.(user.uid) || {};
@@ -211,25 +354,70 @@ document.addEventListener('DOMContentLoaded', () => {
             ''
         ).trim();
 
+        const gender = String(
+            tenantData.gender ||
+            signupDraft.gender ||
+            localProfile.gender ||
+            ''
+        ).trim();
+
         const payload = {
             firstName,
             lastName,
             phone,
+            gender,
             termsCondition: signupDraft.termsCondition !== false
         };
 
         pendingSubmitInFlight = (async () => {
+            const [refreshedTenantSnap, refreshedPendingSnap] = await Promise.all([
+                getTenantSnapshotByUid(user.uid),
+                getPendingSnapshotByUid(user.uid)
+            ]);
+            const refreshedTenantData = refreshedTenantSnap.exists ? (refreshedTenantSnap.data() || {}) : {};
+            const refreshedApproval = normalizeApprovalState(refreshedTenantData.approvalState);
+
+            if (isTerminalApprovalState(refreshedApproval)) {
+                clearSignupDraftForUser(user);
+                return buildPendingSubmissionResult({
+                    pendingId: user.uid,
+                    tenantUid: user.uid,
+                    status: refreshedApproval,
+                    skipped: true,
+                    reason: `tenant-already-${refreshedApproval}`
+                });
+            }
+
+            if (refreshedPendingSnap.exists) {
+                clearSignupDraftForUser(user);
+                return buildPendingSubmissionResult({
+                    pendingId: user.uid,
+                    tenantUid: user.uid,
+                    status: 'pending',
+                    skipped: true,
+                    reason: 'pending-application-exists-after-recheck'
+                });
+            }
+
+            hasAttemptedPendingRecoverySubmit = true;
+
             if (!window.functions || typeof window.functions.httpsCallable !== 'function') {
                 try {
-                    await submitPendingApplicationDirectFallback(user, payload);
+                    const fallbackResult = await submitPendingApplicationDirectFallback(user, payload);
+                    clearSignupDraftForUser(user);
+                    return fallbackResult;
                 } catch (fallbackError) {
                     console.warn('Pending fallback unavailable on waiting page:', fallbackError);
                     pendingSubmitLastFailureAt = Date.now();
-                    return false;
+                    return buildPendingSubmissionResult({
+                        ok: false,
+                        pendingId: user.uid,
+                        tenantUid: user.uid,
+                        status: 'pending',
+                        skipped: true,
+                        reason: 'waiting-recovery-fallback-failed'
+                    });
                 }
-
-                const pendingAfterFallback = await getPendingSnapshotByUid(user.uid);
-                return Boolean(pendingAfterFallback.exists);
             }
 
             const callable = window.functions.httpsCallable('submitPendingApplication');
@@ -237,28 +425,48 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 await user.reload();
                 await user.getIdToken(true);
-                await callable(payload);
+                const callableResult = await callable(payload);
+                const result = buildPendingSubmissionResult({
+                    pendingId: user.uid,
+                    tenantUid: user.uid,
+                    status: 'pending',
+                    ...(callableResult?.data || {})
+                });
+                clearSignupDraftForUser(user);
+                return result;
             } catch (firstError) {
                 try {
                     await user.reload();
                     await user.getIdToken(true);
-                    await callable(payload);
+                    const callableResult = await callable(payload);
+                    const result = buildPendingSubmissionResult({
+                        pendingId: user.uid,
+                        tenantUid: user.uid,
+                        status: 'pending',
+                        ...(callableResult?.data || {})
+                    });
+                    clearSignupDraftForUser(user);
+                    return result;
                 } catch (secondError) {
                     console.warn('Pending callable failed on waiting page. Attempting Firestore fallback.', secondError || firstError);
                     try {
-                        await submitPendingApplicationDirectFallback(user, payload);
+                        const fallbackResult = await submitPendingApplicationDirectFallback(user, payload);
+                        clearSignupDraftForUser(user);
+                        return fallbackResult;
                     } catch (fallbackError) {
                         console.warn('Pending submission from waiting-approval failed:', fallbackError);
                         pendingSubmitLastFailureAt = Date.now();
-                        return false;
+                        return buildPendingSubmissionResult({
+                            ok: false,
+                            pendingId: user.uid,
+                            tenantUid: user.uid,
+                            status: 'pending',
+                            skipped: true,
+                            reason: 'waiting-recovery-submit-failed'
+                        });
                     }
                 }
             }
-
-            const pendingAfterSubmit = await getPendingSnapshotByUid(user.uid);
-            const ok = Boolean(pendingAfterSubmit.exists);
-            if (!ok) pendingSubmitLastFailureAt = Date.now();
-            return ok;
         })();
 
         try {
@@ -291,15 +499,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            const tenantData = tenantDoc.exists ? (tenantDoc.data() || {}) : {};
-            const approval = String(tenantData.approvalState || '').trim().toLowerCase();
+            let tenantData = tenantDoc.exists ? (tenantDoc.data() || {}) : {};
+            let approval = normalizeApprovalState(tenantData.approvalState);
             let pendingDoc = pendingDocInitial;
 
             if (!pendingDoc.exists && approval !== 'pending') {
                 try {
                     const submitted = await submitPendingApplicationFromWaitingIfNeeded(user, tenantData);
-                    if (submitted) {
-                        pendingDoc = await getPendingSnapshotByUid(user.uid);
+                    if (submitted?.ok !== false) {
+                        const [refreshedTenantDoc, refreshedPendingDoc] = await Promise.all([
+                            getTenantSnapshotByUid(user.uid),
+                            getPendingSnapshotByUid(user.uid)
+                        ]);
+                        tenantData = refreshedTenantDoc.exists ? (refreshedTenantDoc.data() || {}) : {};
+                        approval = normalizeApprovalState(tenantData.approvalState);
+                        pendingDoc = refreshedPendingDoc;
                     }
                 } catch (error) {
                     console.warn('Could not auto-submit pending application on waiting page:', error);

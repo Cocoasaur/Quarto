@@ -115,6 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
        =========================== */
 
     (function initSignIn() {
+        const loginForm = document.getElementById('loginForm');
         const signInBtn = document.getElementById('signInBtn');
 
         // support either id names (loginEmail/loginPassword or regEmail/regPassword)
@@ -128,8 +129,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // role buttons
         const btnTenant = document.getElementById('btnTenant');
         const btnAdmin = document.getElementById('btnAdmin');
+        const forgotPasswordLink = document.getElementById('forgotPasswordLink');
 
-        if (!signInBtn || !emailInput || !passwordInput) return;
+        if (!loginForm || !signInBtn || !emailInput || !passwordInput) return;
 
         // Prevent autofill and clear inputs on load
         window.addEventListener('pageshow', () => {
@@ -144,15 +146,25 @@ document.addEventListener('DOMContentLoaded', () => {
         passwordInput.setAttribute('autocomplete', 'new-password');
 
         // Role toggle behavior
+        function syncForgotPasswordLink(selectedRole) {
+            if (!forgotPasswordLink) return;
+            const isTenant = selectedRole === 'tenant';
+            forgotPasswordLink.hidden = !isTenant;
+            forgotPasswordLink.setAttribute('aria-hidden', isTenant ? 'false' : 'true');
+            forgotPasswordLink.tabIndex = isTenant ? 0 : -1;
+        }
+
         function setActiveRole(button) {
             if (!btnTenant || !btnAdmin) return;
             btnTenant.classList.remove('active');
             btnAdmin.classList.remove('active');
             button.classList.add('active');
+            syncForgotPasswordLink(button === btnAdmin ? 'admin' : 'tenant');
         }
 
         if (btnTenant) btnTenant.addEventListener('click', () => setActiveRole(btnTenant));
         if (btnAdmin) btnAdmin.addEventListener('click', () => setActiveRole(btnAdmin));
+        syncForgotPasswordLink(btnAdmin?.classList.contains('active') ? 'admin' : 'tenant');
 
         // validators
         function validateEmailLive() {
@@ -191,7 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
         emailInput.addEventListener('blur', validateEmailLive);
         passwordInput.addEventListener('blur', validatePasswordLive);
 
-        signInBtn.addEventListener('click', async (e) => {
+        loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
 
             const emailOk = validateEmailLive();
@@ -328,10 +340,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const signupForm = document.getElementById('signupForm');
         if (!signupForm) return;
 
+        const VALID_GENDERS = new Set(['male', 'female', 'other', 'prefer-not-to-say']);
         const firstNameInput = document.getElementById('regFirstName');
         const lastNameInput = document.getElementById('regLastName');
         const emailInput = document.getElementById('regEmail');
         const phoneEl = document.getElementById('regPhone'); // alias to avoid shadowing
+        const genderInput = document.getElementById('regGender');
         const passwordInput = document.getElementById('regPassword');
         const confirmPasswordInput = document.getElementById('regConfirmPassword');
 
@@ -339,14 +353,14 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('pageshow', () => {
             setTimeout(() => {
                 signupForm.reset();
-                [firstNameInput, lastNameInput, emailInput, phoneEl, passwordInput, confirmPasswordInput].forEach(input => {
+                [firstNameInput, lastNameInput, emailInput, phoneEl, genderInput, passwordInput, confirmPasswordInput].forEach(input => {
                     if (input) input.value = '';
                 });
             }, 50);
         });
 
         // Set attributes to discourage autofill
-        [firstNameInput, lastNameInput, emailInput, phoneEl].forEach(input => {
+        [firstNameInput, lastNameInput, emailInput, phoneEl, genderInput].forEach(input => {
             if (input) input.setAttribute('autocomplete', 'off');
         });
         if (passwordInput) passwordInput.setAttribute('autocomplete', 'new-password');
@@ -356,6 +370,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const lastNameError = document.getElementById('lastNameError');
         const emailError = document.getElementById('emailError');
         const phoneError = document.getElementById('phoneError');
+        const genderError = document.getElementById('genderError');
         const passwordError = document.getElementById('passwordError');
         const confirmPasswordError = document.getElementById('confirmPasswordError');
 
@@ -473,6 +488,18 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
+        if (genderInput) {
+            genderInput.addEventListener('input', () => {
+                const gender = String(genderInput.value || '').trim();
+                if (!VALID_GENDERS.has(gender)) {
+                    showError(genderInput, genderError, 'Please select your gender.');
+                } else {
+                    clearError(genderInput, genderError);
+                    setFieldSuccess(genderInput);
+                }
+            });
+        }
+
         if (passwordInput) {
             passwordInput.addEventListener('input', () => {
                 const value = passwordInput.value.trim();
@@ -499,7 +526,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Also validate on blur (useful for touch/keyboard users)
-        [firstNameInput, lastNameInput, emailInput, phoneInput, passwordInput, confirmPasswordInput].forEach((el) => {
+        [firstNameInput, lastNameInput, emailInput, phoneInput, genderInput, passwordInput, confirmPasswordInput].forEach((el) => {
             if (!el) return;
             el.addEventListener('blur', () => el.dispatchEvent(new Event('input')));
         });
@@ -509,13 +536,13 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
 
             // Trigger all live validators
-            [firstNameInput, lastNameInput, emailInput, phoneInput, passwordInput, confirmPasswordInput].forEach((el) => {
+            [firstNameInput, lastNameInput, emailInput, phoneInput, genderInput, passwordInput, confirmPasswordInput].forEach((el) => {
                 if (!el) return;
                 el.dispatchEvent(new Event('input'));
             });
 
             // Determine if any errors are still visible
-            const errorEls = [firstNameError, lastNameError, emailError, phoneError, passwordError, confirmPasswordError].filter(Boolean);
+            const errorEls = [firstNameError, lastNameError, emailError, phoneError, genderError, passwordError, confirmPasswordError].filter(Boolean);
             const hasError = errorEls.some(err => err.classList.contains('show'));
 
             if (!hasError) {
@@ -530,6 +557,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const firstName = firstNameInput.value.trim();
                     const lastName = lastNameInput.value.trim();
                     const phone = phoneInput.value.trim();
+                    const gender = String(genderInput?.value || '').trim();
                     const nowIso = new Date().toISOString();
 
                     // Create User
@@ -547,6 +575,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         firstName,
                         lastName,
                         phone,
+                        gender,
                         createdAt: nowIso,
                         termsCondition: true
                     });
@@ -558,6 +587,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             lastName,
                             email,
                             phone,
+                            gender,
                             registrationDate: nowIso.split('T')[0],
                             createdAt: nowIso
                         });
@@ -567,7 +597,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             lastName,
                             email,
                             phone,
-                            gender: ''
+                            gender
                         });
                         state.clearActiveSession();
                     }

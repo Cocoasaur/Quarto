@@ -1,23 +1,36 @@
 (function () {
-    const VALID_TABS = new Set(['announcements', 'tickets', 'promissory-notes']);
+    const VALID_TABS = new Set(['announcements', 'profile-updates', 'tickets', 'promissory-notes']);
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
+    const PROFILE_UPDATES_STORAGE_KEY = 'quarto_admin_notifications';
     const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
     const PROMISSORY_COLLECTION = 'promissory_request';
     const TENANTS_COLLECTION = 'tenants';
+    const ADMIN_NOTIFICATIONS_COLLECTION = 'admin_notifications';
     const INBOX_REFRESH_INTERVAL_MS = 3000;
+    const announcementState = window.QuartoAnnouncements || null;
+    const PROFILE_UPDATE_FIELD_LABELS = {
+        firstName: 'First Name',
+        lastName: 'Last Name',
+        phone: 'Phone',
+        gender: 'Gender',
+    };
 
     const state = {
         activeTab: 'announcements',
+        profileUpdates: [],
         tickets: [],
         promissory: [],
+        firestoreProfileUpdates: [],
         firestoreTickets: [],
         firestorePromissory: [],
         firestoreTenantMap: new Map(),
         firestoreTenantEmailMap: new Map(),
+        hasLoadedFirestoreProfileUpdates: false,
         hasLoadedFirestoreTickets: false,
         hasLoadedFirestorePromissory: false,
         hasLoadedFirestoreTenants: false,
+        unsubscribeProfileUpdates: null,
         unsubscribeSupportTickets: null,
         unsubscribePromissory: null,
         unsubscribeTenants: null,
@@ -26,11 +39,20 @@
         activeTicketId: null,
         pendingActionConfirm: null,
         refreshIntervalId: null,
+        announcementBackfillInFlightIds: new Set(),
     };
+
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
 
     function safeText(value, fallback = 'N/A') {
         const text = String(value ?? '').trim();
         return text || fallback;
+    }
+
+    function getInboxTenantLabel(item, fallback = 'Unknown Tenant') {
+        return safeText(item?.tenantName || item?.submittedBy || item?.tenantEmail || item?.emailAddress, fallback);
     }
 
     function normalizeEmail(value) {
@@ -56,6 +78,27 @@
             console.warn('Failed to parse JSON array from localStorage:', error);
             return [];
         }
+    }
+
+    function normalizeFirestoreValue(value) {
+        if (value && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+        }
+
+        if (Array.isArray(value)) {
+            return value.map((entry) => normalizeFirestoreValue(entry));
+        }
+
+        if (value && typeof value === 'object') {
+            const next = {};
+            Object.keys(value).forEach((key) => {
+                next[key] = normalizeFirestoreValue(value[key]);
+            });
+            return next;
+        }
+
+        return value;
     }
 
     function toMillis(value) {
@@ -132,6 +175,19 @@
 
     function normalizeStatus(status) {
         return String(status || 'pending').trim().toLowerCase();
+    }
+
+    function normalizeChangedFields(fields) {
+        return Array.isArray(fields)
+            ? fields
+                .map((field) => String(field || '').trim())
+                .filter((field) => Object.prototype.hasOwnProperty.call(PROFILE_UPDATE_FIELD_LABELS, field))
+            : [];
+    }
+
+    function formatChangedFields(fields) {
+        const labels = normalizeChangedFields(fields).map((field) => PROFILE_UPDATE_FIELD_LABELS[field]);
+        return labels.length > 0 ? labels.join(', ') : 'Profile';
     }
 
     function formatStatusLabel(status) {
@@ -231,6 +287,14 @@
         localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(requests));
     }
 
+    function getAllProfileUpdatesFromStorage() {
+        return parseJSONArray(localStorage.getItem(PROFILE_UPDATES_STORAGE_KEY));
+    }
+
+    function setAllProfileUpdatesToStorage(notifications) {
+        localStorage.setItem(PROFILE_UPDATES_STORAGE_KEY, JSON.stringify(notifications));
+    }
+
     function getTenantMapById() {
         const tenants = parseJSONArray(localStorage.getItem('quarto_tenants'));
         const tenantMap = new Map();
@@ -258,6 +322,32 @@
         return tenantMap;
     }
 
+    function getAnnouncementBackfillTenants() {
+        const merged = [];
+        const seen = new Set();
+
+        const pushTenant = (tenant) => {
+            const uid = String(tenant?.uid || '').trim();
+            const email = normalizeEmail(tenant?.email || tenant?.tenantEmail);
+            const key = uid || email;
+            if (!key || seen.has(key)) return;
+            seen.add(key);
+            merged.push(tenant);
+        };
+
+        parseJSONArray(localStorage.getItem('quarto_tenants')).forEach(pushTenant);
+        state.firestoreTenantMap.forEach((tenant) => pushTenant(tenant));
+
+        return merged;
+    }
+
+    function getAnnouncementRecipientDisplay(item) {
+        const baseRecipient = safeText(item?.recipient, '@all');
+        return item?.needsRecipientReview
+            ? `Review Needed (${baseRecipient})`
+            : baseRecipient;
+    }
+
     function getTenantDocForRecord(record, tenantMap) {
         const tenantId = String(record?.tenantID || record?.tenantId || '').trim();
         if (tenantId && tenantMap.has(tenantId)) {
@@ -277,7 +367,10 @@
         const emailMap = new Map();
 
         snapshot.docs.forEach((doc) => {
-            const tenant = doc.data() || {};
+            const tenant = {
+                uid: String(doc.data()?.uid || doc.id || '').trim(),
+                ...(doc.data() || {}),
+            };
             const idCandidates = [doc.id, tenant.uid, tenant.tenantID, tenant.tenantId]
                 .map((value) => String(value || '').trim())
                 .filter(Boolean);
@@ -296,6 +389,11 @@
     }
 
     function stopFirestoreInboxListeners() {
+        if (typeof state.unsubscribeProfileUpdates === 'function') {
+            state.unsubscribeProfileUpdates();
+            state.unsubscribeProfileUpdates = null;
+        }
+
         if (typeof state.unsubscribeSupportTickets === 'function') {
             state.unsubscribeSupportTickets();
             state.unsubscribeSupportTickets = null;
@@ -317,6 +415,23 @@
 
         stopFirestoreInboxListeners();
 
+        state.unsubscribeProfileUpdates = window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
+            .where('type', '==', 'tenant_profile_updated')
+            .onSnapshot(
+                (snapshot) => {
+                    state.firestoreProfileUpdates = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+                    state.hasLoadedFirestoreProfileUpdates = true;
+                    setAllProfileUpdatesToStorage(snapshot.docs.map((doc) => ({
+                        id: doc.id,
+                        ...normalizeFirestoreValue(doc.data() || {}),
+                    })));
+                    refreshInboxData();
+                },
+                (error) => {
+                    console.error('Failed to listen profile updates for inbox:', error);
+                }
+            );
+
         state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
             (snapshot) => {
                 const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
@@ -324,6 +439,7 @@
                 state.firestoreTenantEmailMap = emailMap;
                 state.hasLoadedFirestoreTenants = true;
                 refreshInboxData();
+                void maybeBackfillAnnouncementAudience();
             },
             (error) => {
                 console.error('Failed to listen tenants for inbox enrichment:', error);
@@ -388,6 +504,33 @@
             .sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
     }
 
+    function loadProfileUpdatesIntoState() {
+        const sourceUpdates = state.hasLoadedFirestoreProfileUpdates
+            ? state.firestoreProfileUpdates
+            : getAllProfileUpdatesFromStorage();
+
+        state.profileUpdates = sourceUpdates
+            .map((notification) => {
+                const id = String(notification.id || '').trim();
+                if (!id) return null;
+                if (String(notification.type || '').trim() !== 'tenant_profile_updated') return null;
+
+                const changedFields = normalizeChangedFields(notification.changedFields);
+
+                return {
+                    ...notification,
+                    id,
+                    tenantUid: String(notification.tenantUid || notification.createdBy || '').trim(),
+                    tenantName: safeText(notification.tenantName, 'Unknown Tenant'),
+                    tenantEmail: safeText(notification.tenantEmail, 'N/A'),
+                    changedFields,
+                    changedFieldsLabel: formatChangedFields(changedFields),
+                };
+            })
+            .filter(Boolean)
+            .sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+    }
+
     function loadPromissoryIntoState() {
         const tenantMap = getMergedTenantMap();
         const sourcePromissory = state.hasLoadedFirestorePromissory ? state.firestorePromissory : getAllPromissoryFromStorage();
@@ -414,6 +557,7 @@
     }
 
     function refreshInboxData({ rerender = true } = {}) {
+        loadProfileUpdatesIntoState();
         loadTicketsIntoState();
         loadPromissoryIntoState();
 
@@ -444,6 +588,8 @@
         if (!storageKey) return false;
 
         return (
+            storageKey === PROFILE_UPDATES_STORAGE_KEY
+            ||
             storageKey === TICKETS_STORAGE_KEY
             || storageKey === PROMISSORY_STORAGE_KEY
             || storageKey.startsWith('quarto_ticket_read_')
@@ -454,7 +600,9 @@
     }
 
     function getAnnouncementRows() {
-        const announcements = parseJSONArray(localStorage.getItem('quarto_announcements'));
+        const announcements = announcementState?.getCachedAnnouncements
+            ? announcementState.getCachedAnnouncements()
+            : parseJSONArray(localStorage.getItem('quarto_announcements'));
         const searchText = getSearchText();
 
         return announcements
@@ -474,7 +622,55 @@
 
                 return haystack.includes(searchText);
             })
-            .sort((a, b) => toMillis(b.timestamp || b.scheduleDate || b.id) - toMillis(a.timestamp || a.scheduleDate || a.id));
+            .sort((a, b) => {
+                const left = announcementState?.getPostedAtMillis
+                    ? announcementState.getPostedAtMillis(a)
+                    : toMillis(a.timestamp || a.createdAt || a.id);
+                const right = announcementState?.getPostedAtMillis
+                    ? announcementState.getPostedAtMillis(b)
+                    : toMillis(b.timestamp || b.createdAt || b.id);
+                return right - left;
+            });
+    }
+
+    async function maybeBackfillAnnouncementAudience() {
+        if (!window.db?.collection || !announcementState?.buildAnnouncementBackfillPayload) return;
+
+        const tenants = getAnnouncementBackfillTenants();
+        if (tenants.length === 0) return;
+
+        const rows = announcementState?.getCachedAnnouncements
+            ? announcementState.getCachedAnnouncements()
+            : parseJSONArray(localStorage.getItem('quarto_announcements'));
+
+        const pendingUpdates = rows
+            .map((item) => {
+                const normalizedId = String(item?.id || '').trim();
+                if (!normalizedId || state.announcementBackfillInFlightIds.has(normalizedId)) return null;
+
+                const payload = announcementState.buildAnnouncementBackfillPayload(item, { tenants });
+                if (!payload?.shouldUpdate) return null;
+
+                return {
+                    id: normalizedId,
+                    data: payload.data,
+                };
+            })
+            .filter(Boolean);
+
+        if (pendingUpdates.length === 0) return;
+
+        pendingUpdates.forEach((item) => state.announcementBackfillInFlightIds.add(item.id));
+
+        try {
+            for (const item of pendingUpdates) {
+                await window.db.collection('managed_announcements').doc(item.id).set(item.data, { merge: true });
+            }
+        } catch (error) {
+            console.error('Failed to backfill announcement audience fields:', error);
+        } finally {
+            pendingUpdates.forEach((item) => state.announcementBackfillInFlightIds.delete(item.id));
+        }
     }
 
     function renderAnnouncementsTab() {
@@ -514,7 +710,7 @@
                         <p class="inbox-card-message">${escapeHtml(preview)}</p>
 
                         <div class="inbox-card-meta">
-                            <span><strong>To:</strong> ${escapeHtml(safeText(item.recipient, '@all'))}</span>
+                            <span><strong>To:</strong> ${escapeHtml(getAnnouncementRecipientDisplay(item))}</span>
                             <span><strong>Scheduled:</strong> ${escapeHtml(scheduledDate)}</span>
                             <span><strong>Posted:</strong> ${escapeHtml(postedDate)}</span>
                         </div>
@@ -526,6 +722,47 @@
                     </article>
                 `;
             })
+            .join('');
+    }
+
+    function renderProfileUpdatesTab() {
+        const cardsContainer = document.getElementById('profileUpdatesCards');
+        const empty = document.getElementById('profileUpdatesEmpty');
+        if (!cardsContainer || !empty) return;
+
+        const filtered = filterBySearch(state.profileUpdates, [
+            'tenantName',
+            'tenantEmail',
+            'changedFieldsLabel',
+        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+
+        if (filtered.length === 0) {
+            cardsContainer.innerHTML = '';
+            empty.style.display = 'block';
+            return;
+        }
+
+        empty.style.display = 'none';
+        cardsContainer.innerHTML = filtered
+            .map((item) => `
+                <article class="inbox-card inbox-card-profile-update" data-id="${escapeHtml(item.id)}">
+                    <div class="inbox-card-header">
+                        <h3 class="inbox-card-title">${escapeHtml(safeText(item.tenantName, 'Unknown Tenant'))} updated profile</h3>
+                        <span class="inbox-pill inbox-pill-category">Profile Update</span>
+                    </div>
+
+                    <div class="inbox-card-meta">
+                        <span><strong>Email:</strong> ${escapeHtml(safeText(item.tenantEmail, 'N/A'))}</span>
+                        <span><strong>Changed:</strong> ${escapeHtml(item.changedFieldsLabel)}</span>
+                        <span><strong>Updated:</strong> ${escapeHtml(formatDateTime(item.createdAt || item.timestamp))}</span>
+                    </div>
+
+                    <div class="inbox-card-actions">
+                        <a class="btn-card btn-card-secondary" href="../admin/tenants.html">View Tenant</a>
+                        <button class="btn-card btn-card-danger" data-action="delete-profile-update" data-id="${escapeHtml(item.id)}">Delete</button>
+                    </div>
+                </article>
+            `)
             .join('');
     }
 
@@ -650,7 +887,7 @@
         document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach((content) => content.classList.remove('active'));
 
-        const tabIndex = ['announcements', 'tickets', 'promissory-notes'].indexOf(state.activeTab);
+        const tabIndex = ['announcements', 'profile-updates', 'tickets', 'promissory-notes'].indexOf(state.activeTab);
         const tabBtn = document.querySelectorAll('.tabs-header .tab-btn')[tabIndex];
         if (tabBtn) tabBtn.classList.add('active');
 
@@ -666,6 +903,11 @@
 
         if (state.activeTab === 'tickets') {
             renderTicketsTab();
+            return;
+        }
+
+        if (state.activeTab === 'profile-updates') {
+            renderProfileUpdatesTab();
             return;
         }
 
@@ -698,15 +940,37 @@
         return getAnnouncementRows().find((item) => String(item.id) === String(announcementId));
     }
 
-    function removeAnnouncementFromLocal(announcementId) {
+    function removeAnnouncementFromLocal(announcementId, detail = {}) {
+        if (announcementState?.removeCachedAnnouncement) {
+            announcementState.removeCachedAnnouncement(announcementId, detail);
+            return;
+        }
+
         const all = parseJSONArray(localStorage.getItem('quarto_announcements'));
         const next = all.filter((item) => String(item.id) !== String(announcementId));
         localStorage.setItem('quarto_announcements', JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
+            detail: {
+                storageKey: 'quarto_announcements',
+                count: next.length,
+                ...detail,
+            }
+        }));
     }
 
-    function deleteAnnouncementEverywhere(announcementId) {
-        removeAnnouncementFromLocal(announcementId);
+    async function deleteAnnouncementEverywhere(announcementId) {
+        const announcement = getAnnouncementById(announcementId);
+        if (window.db) {
+            await window.db.collection('managed_announcements').doc(String(announcementId)).delete();
+        }
+
+        removeAnnouncementFromLocal(announcementId, { source: 'admin-delete' });
         renderAnnouncementsTab();
+        logRecentActivity({
+            type: 'announcement_deleted',
+            icon: '📢',
+            text: `Deleted announcement "${safeText(announcement?.subject, 'Untitled')}"`,
+        });
     }
 
     function openAnnouncementDetails(announcementId) {
@@ -716,7 +980,7 @@
         state.activeAnnouncementId = String(announcementId);
 
         document.getElementById('adminAnnouncementModalSubject').textContent = safeText(item.subject, 'Untitled');
-        document.getElementById('adminAnnouncementModalRecipient').textContent = safeText(item.recipient, '@all');
+        document.getElementById('adminAnnouncementModalRecipient').textContent = getAnnouncementRecipientDisplay(item);
         document.getElementById('adminAnnouncementModalCategory').textContent = safeText(item.category || item.noticeType || 'General', 'General');
         document.getElementById('adminAnnouncementModalPriority').textContent = safeText(item.priority, 'Low');
         document.getElementById('adminAnnouncementModalSchedule').textContent = item.scheduleDate ? formatDate(item.scheduleDate) : 'Not scheduled';
@@ -784,6 +1048,7 @@
     }
 
     async function deleteTicket(ticketId) {
+        const ticket = getTicketById(ticketId);
         if (window.db) {
             await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).delete();
         } else {
@@ -794,9 +1059,15 @@
 
         localStorage.removeItem(getTicketReadKey(ticketId));
         localStorage.removeItem(getTicketCancelledKey(ticketId));
+        logRecentActivity({
+            type: 'support_ticket_deleted',
+            icon: '🗑️',
+            text: `Deleted support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+        });
     }
 
     async function updateTicketStatus(ticketId, nextStatus) {
+        const ticket = getTicketById(ticketId);
         if (window.db) {
             await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).update({
                 status: normalizeStatus(nextStatus),
@@ -818,9 +1089,15 @@
         }
 
         localStorage.setItem(getTicketReadKey(ticketId), 'true');
+        logRecentActivity({
+            type: `support_ticket_${normalizeStatus(nextStatus)}`,
+            icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
+            text: `${formatStatusLabel(normalizeStatus(nextStatus))} support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+        });
     }
 
     async function updatePromissoryStatus(requestId, nextStatus) {
+        const request = getPromissoryById(requestId);
         if (window.db) {
             await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).update({
                 status: normalizeStatus(nextStatus),
@@ -842,9 +1119,15 @@
         }
 
         localStorage.setItem(getPromissoryReadKey(requestId), 'true');
+        logRecentActivity({
+            type: `promissory_${normalizeStatus(nextStatus)}`,
+            icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
+            text: `${formatStatusLabel(normalizeStatus(nextStatus))} promissory request for ${getInboxTenantLabel(request)}`,
+        });
     }
 
     async function deletePromissoryRequest(requestId) {
+        const request = getPromissoryById(requestId);
         if (window.db) {
             await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).delete();
         } else {
@@ -855,6 +1138,23 @@
 
         localStorage.removeItem(getPromissoryReadKey(requestId));
         localStorage.removeItem(getPromissoryCancelledKey(requestId));
+        logRecentActivity({
+            type: 'promissory_deleted',
+            icon: '🗑️',
+            text: `Deleted promissory request for ${getInboxTenantLabel(request)}`,
+        });
+    }
+
+    async function deleteProfileUpdate(notificationId) {
+        if (window.db) {
+            await window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION).doc(String(notificationId)).delete();
+            return;
+        }
+
+        const nextNotifications = getAllProfileUpdatesFromStorage()
+            .filter((item) => String(item.id) !== String(notificationId));
+        setAllProfileUpdatesToStorage(nextNotifications);
+        refreshInboxData();
     }
 
     function getPromissoryById(requestId) {
@@ -978,9 +1278,25 @@
                 message: 'Delete this announcement from admin and tenant inbox views?',
                 confirmText: 'Delete',
                 confirmKind: 'danger',
-                onConfirm: () => {
-                    deleteAnnouncementEverywhere(id);
+                onConfirm: async () => {
+                    await deleteAnnouncementEverywhere(id);
                     closeAnnouncementDetails();
+                },
+            });
+        });
+
+        document.getElementById('profileUpdatesCards')?.addEventListener('click', (event) => {
+            const deleteBtn = event.target.closest('[data-action="delete-profile-update"]');
+            if (!deleteBtn) return;
+
+            const id = deleteBtn.dataset.id;
+            openActionConfirmModal({
+                title: 'Delete Profile Update',
+                message: 'Remove this tenant profile update notification from the admin inbox?',
+                confirmText: 'Delete',
+                confirmKind: 'danger',
+                onConfirm: async () => {
+                    await deleteProfileUpdate(id);
                 },
             });
         });
@@ -1083,6 +1399,7 @@
         });
 
         document.getElementById('adminModalXBtn')?.addEventListener('click', closePromissoryDetails);
+        document.getElementById('adminModalCloseBtn')?.addEventListener('click', closePromissoryDetails);
         document.getElementById('adminModalRejectBtn')?.addEventListener('click', () => {
             const id = state.activePromissoryId;
             if (!id) return;
@@ -1175,6 +1492,13 @@
             }
         });
 
+        if (announcementState?.UPDATE_EVENT) {
+            window.addEventListener(announcementState.UPDATE_EVENT, () => {
+                void maybeBackfillAnnouncementAudience();
+                renderAnnouncementsTab();
+            });
+        }
+
         window.addEventListener('focus', () => {
             refreshInboxData();
             renderAnnouncementsTab();
@@ -1224,6 +1548,7 @@
         startFirestoreInboxListeners();
         initPeriodicRefresh();
 
+        void maybeBackfillAnnouncementAudience();
         renderAnnouncementsTab();
         refreshInboxData({ rerender: false });
         renderActiveTab();

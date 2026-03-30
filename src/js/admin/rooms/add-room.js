@@ -4,6 +4,10 @@
  */
 
 window.showAddRoomModal = function () {
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
+
     // 1. Load available amenities from localStorage or use defaults
     let availableAmenities = JSON.parse(localStorage.getItem('quarto_amenities')) || [
         'AC', 'Gym Access', 'Parking', 'Balcony',
@@ -197,8 +201,8 @@ window.showAddRoomModal = function () {
                 : String(formData.get('availability') || 'Vacant').trim()
         };
 
-        try {
-            if (window.db) {
+	        try {
+	            if (window.db) {
                 const now = firebase.firestore.FieldValue.serverTimestamp();
                 const ref = window.db.collection('rooms').doc();
                 await ref.set({
@@ -215,13 +219,19 @@ window.showAddRoomModal = function () {
             } else if (typeof window.upsertRoomInMemory === 'function') {
                 window.upsertRoomInMemory(roomPayload, Date.now());
             } else {
-                const rooms = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
-                rooms.push({ ...roomPayload, id: Date.now() });
-                localStorage.setItem('quarto_rooms', JSON.stringify(rooms));
-            }
+	                const rooms = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
+	                rooms.push({ ...roomPayload, id: Date.now() });
+	                localStorage.setItem('quarto_rooms', JSON.stringify(rooms));
+	            }
 
-            modal.close();
-            if (window.showNotification) window.showNotification("Room added successfully!", "success");
+                logRecentActivity({
+                    type: 'room_added',
+                    icon: '🚪',
+                    text: `Added Room ${roomPayload.roomNumber} (${roomPayload.availability})`,
+                });
+
+	            modal.close();
+	            if (window.showNotification) window.showNotification("Room added successfully!", "success");
         } catch (error) {
             console.error('Failed to add room:', error);
             if (window.showNotification) window.showNotification('Failed to add room. Check Firestore rules.', 'error');
@@ -254,8 +264,8 @@ function showAmenitiesManagerModal(currentList, onSave) {
         title: 'Amenities',
         content: contentHtml,
         width: 'small',
-        showCloseButton: true,
-        showFooter: false
+        showFooter: true,
+        cancelText: 'Close'
     });
 
     managerModal.open();
@@ -302,7 +312,7 @@ function showAmenitiesManagerModal(currentList, onSave) {
     });
 
 
-    const originalCloseBtn = managerModal.overlay.querySelector('.modal-close-btn');
+    const originalCloseBtn = managerModal.overlay.querySelector('.close-action');
     const newCloseBtn = originalCloseBtn.cloneNode(true);
     originalCloseBtn.parentNode.replaceChild(newCloseBtn, originalCloseBtn);
 

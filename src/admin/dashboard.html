@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/admin/dashboard/dashboard.css">
+    <script src="../js/shared/local-state.js"></script>
     <script src="../js/layout.js" defer></script>
 </head>
 
@@ -52,13 +53,22 @@
         <!-- Charts -->
         <div class="charts-section">
             <div class="charts-row">
-                <div class="chart-card">
+                <div class="chart-card" data-chart="revenue">
                     <div class="chart-header">
-                        <h3>Revenue Trend</h3>
-                        <div class="chart-controls">
-                            <button class="chart-btn active" onclick="updateChart('revenue', 'week')">Week</button>
-                            <button class="chart-btn" onclick="updateChart('revenue', 'month')">Month</button>
-                            <button class="chart-btn" onclick="updateChart('revenue', 'year')">Year</button>
+                        <div class="chart-heading">
+                            <h3>Revenue Trend</h3>
+                            <p class="chart-range-label" data-chart-range>Current Week</p>
+                        </div>
+                        <div class="chart-toolbar">
+                            <div class="chart-controls">
+                                <button class="chart-btn active" data-chart="revenue" data-period="week" type="button">Week</button>
+                                <button class="chart-btn" data-chart="revenue" data-period="month" type="button">Month</button>
+                                <button class="chart-btn" data-chart="revenue" data-period="year" type="button">Year</button>
+                            </div>
+                            <div class="chart-nav">
+                                <button class="chart-nav-btn" data-chart="revenue" data-direction="prev" type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="revenue" data-direction="next" type="button" disabled>Next</button>
+                            </div>
                         </div>
                     </div>
                     <div class="chart-container">
@@ -66,13 +76,22 @@
                     </div>
                 </div>
 
-                <div class="chart-card">
+                <div class="chart-card" data-chart="occupancy">
                     <div class="chart-header">
-                        <h3>Occupancy Rate</h3>
-                        <div class="chart-controls">
-                            <button class="chart-btn active" onclick="updateChart('occupancy', 'week')">Week</button>
-                            <button class="chart-btn" onclick="updateChart('occupancy', 'month')">Month</button>
-                            <button class="chart-btn" onclick="updateChart('occupancy', 'year')">Year</button>
+                        <div class="chart-heading">
+                            <h3>Occupancy Rate</h3>
+                            <p class="chart-range-label" data-chart-range>Current Week</p>
+                        </div>
+                        <div class="chart-toolbar">
+                            <div class="chart-controls">
+                                <button class="chart-btn active" data-chart="occupancy" data-period="week" type="button">Week</button>
+                                <button class="chart-btn" data-chart="occupancy" data-period="month" type="button">Month</button>
+                                <button class="chart-btn" data-chart="occupancy" data-period="year" type="button">Year</button>
+                            </div>
+                            <div class="chart-nav">
+                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="prev" type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="next" type="button" disabled>Next</button>
+                            </div>
                         </div>
                     </div>
                     <div class="chart-container">
@@ -80,13 +99,22 @@
                     </div>
                 </div>
 
-                <div class="chart-card">
+                <div class="chart-card" data-chart="payment">
                     <div class="chart-header">
-                        <h3>Payment Collection</h3>
-                        <div class="chart-controls">
-                            <button class="chart-btn active" onclick="updateChart('payment', 'week')">Week</button>
-                            <button class="chart-btn" onclick="updateChart('payment', 'month')">Month</button>
-                            <button class="chart-btn" onclick="updateChart('payment', 'year')">Year</button>
+                        <div class="chart-heading">
+                            <h3>Payment Collection</h3>
+                            <p class="chart-range-label" data-chart-range>Current Week</p>
+                        </div>
+                        <div class="chart-toolbar">
+                            <div class="chart-controls">
+                                <button class="chart-btn active" data-chart="payment" data-period="week" type="button">Week</button>
+                                <button class="chart-btn" data-chart="payment" data-period="month" type="button">Month</button>
+                                <button class="chart-btn" data-chart="payment" data-period="year" type="button">Year</button>
+                            </div>
+                            <div class="chart-nav">
+                                <button class="chart-nav-btn" data-chart="payment" data-direction="prev" type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="payment" data-direction="next" type="button" disabled>Next</button>
+                            </div>
                         </div>
                     </div>
                     <div class="chart-container">

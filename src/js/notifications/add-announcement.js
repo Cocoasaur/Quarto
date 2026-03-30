@@ -10,6 +10,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+function logRecentActivity(entry) {
+    window.QuartoState?.pushAdminRecentActivity?.(entry);
+}
+
 function openAnnouncementModal() {
     const formHtml = `
         <form id="announcementForm" class="announcement-form-section">
@@ -114,14 +118,36 @@ function openAnnouncementModal() {
     setTimeout(setupAdminMentionsAutocomplete, 100);
 }
 
-function setupAdminMentionsAutocomplete() {
+async function loadTenantRecipientCandidates() {
+    const cachedTenants = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    if (Array.isArray(cachedTenants) && cachedTenants.length > 0) {
+        return cachedTenants;
+    }
+
+    if (!window.db?.collection) {
+        return [];
+    }
+
+    try {
+        const snapshot = await window.db.collection('managed_tenants').get();
+        return snapshot.docs.map((doc) => ({
+            uid: String(doc.data()?.uid || doc.id || '').trim(),
+            ...doc.data(),
+        }));
+    } catch (error) {
+        console.warn('Could not load tenant recipients for announcements:', error);
+        return [];
+    }
+}
+
+async function setupAdminMentionsAutocomplete() {
     const input = document.getElementById('announcementRecipient');
     const dropdown = document.getElementById('adminMentionDropdown');
     if (!input || !dropdown) return;
 
     // Build lists
     const special = [{ id: 'all', name: 'All Tenants', email: 'all' }];
-    const tenantsData = JSON.parse(localStorage.getItem('quarto_tenants')) || [];
+    const tenantsData = await loadTenantRecipientCandidates();
     const allOptions = [...special, ...tenantsData];
 
     input.addEventListener('input', (e) => {
@@ -129,10 +155,21 @@ function setupAdminMentionsAutocomplete() {
         if (val.startsWith('@')) {
             const search = val.substring(1).toLowerCase();
             const matches = allOptions.filter(t =>
-                (t.name && t.name.toLowerCase().includes(search)) ||
-                (t.email && t.email.toLowerCase().includes(search)) ||
-                (typeof t === 'string' && t.toLowerCase().includes(search)) ||
-                (t.id === 'all' && 'all tenants'.includes(search))
+                (() => {
+                    const fullName = (t.fullName || t.name || [t.firstName, t.lastName].filter(Boolean).join(' ') || '').trim();
+                    const values = [
+                        String(t.uid || ''),
+                        String(t.email || ''),
+                        fullName,
+                        fullName.replace(/\s+/g, '_'),
+                        typeof t === 'string' ? t : '',
+                        t.id === 'all' ? 'all tenants' : '',
+                    ]
+                        .map((value) => String(value || '').toLowerCase())
+                        .filter(Boolean);
+
+                    return values.some((value) => value.includes(search));
+                })()
             );
 
             if (matches.length > 0) {
@@ -171,72 +208,126 @@ function setupAdminMentionsAutocomplete() {
 
 async function handleSendAnnouncement(form, modal) {
     const formData = new FormData(form);
+    const announcementState = window.QuartoAnnouncements || null;
 
-    // Fetch the logged-in admin's real name from Firestore
-    let postedByName = 'Admin';
-    if (window.auth && window.db) {
-        const user = window.auth.currentUser;
-        if (user) {
-            try {
-                const doc = await window.db.collection('admins').doc(user.uid).get();
-                if (doc.exists) {
-                    const d = doc.data();
-                    const full = [(d.firstName || '').trim(), (d.lastName || '').trim()].filter(Boolean).join(' ');
-                    if (full) postedByName = full;
+    try {
+        const knownTenants = await loadTenantRecipientCandidates();
+        const recipientInput = String(formData.get('recipient') || '').trim();
+        const recipientResolution = announcementState?.resolveTenantRecipient
+            ? announcementState.resolveTenantRecipient(recipientInput, { tenants: knownTenants })
+            : null;
+
+        if (!recipientResolution?.ok) {
+            const errorMessage = recipientResolution?.error === 'ambiguous'
+                ? 'Recipient matches more than one tenant. Use the exact email or tenant UID.'
+                : 'Recipient must match exactly one existing tenant or be @all.';
+
+            if (window.showNotification) {
+                window.showNotification(errorMessage, 'error');
+            } else {
+                console.warn(errorMessage);
+            }
+            return;
+        }
+
+        // Fetch the logged-in admin's real name from Firestore
+        let postedByName = 'Admin';
+        if (window.auth && window.db) {
+            const user = window.auth.currentUser;
+            if (user) {
+                try {
+                    const doc = await window.db.collection('admins').doc(user.uid).get();
+                    if (doc.exists) {
+                        const d = doc.data();
+                        const full = [(d.firstName || '').trim(), (d.lastName || '').trim()].filter(Boolean).join(' ');
+                        if (full) postedByName = full;
+                    }
+                } catch (e) {
+                    console.warn('Could not fetch admin name:', e);
                 }
-            } catch (e) {
-                console.warn('Could not fetch admin name:', e);
             }
         }
-    }
 
-    const selectedCategory = formData.get('noticeType') || 'General';
+        const selectedCategory = formData.get('noticeType') || 'General';
+        const createdAt = new Date().toISOString();
 
-    const announcement = {
-        id: Date.now(),
-        recipient: formData.get('recipient'),
-        subject: formData.get('subject'),
-        category: selectedCategory,
-        noticeType: selectedCategory,
-        message: formData.get('message'),
-        scheduleDate: formData.get('scheduleDate'),
-        priority: formData.get('priority'),
-        timestamp: new Date().toISOString(),
-        status: 'Scheduled',
-        postedByName
-    };
+        const announcement = {
+            id: Date.now(),
+            visibility: recipientResolution.visibility,
+            recipient: recipientResolution.recipient,
+            recipientTenantUid: recipientResolution.recipientTenantUid,
+            recipientTenantEmail: recipientResolution.recipientTenantEmail,
+            needsRecipientReview: false,
+            recipientReviewStatus: '',
+            subject: formData.get('subject'),
+            category: selectedCategory,
+            noticeType: selectedCategory,
+            message: formData.get('message'),
+            scheduleDate: formData.get('scheduleDate'),
+            priority: formData.get('priority'),
+            timestamp: createdAt,
+            createdAt,
+            status: 'Scheduled',
+            postedByName
+        };
 
-    // Store in localStorage for now
-    const announcements = JSON.parse(localStorage.getItem('quarto_announcements')) || [];
-    announcements.unshift(announcement);
-    localStorage.setItem('quarto_announcements', JSON.stringify(announcements));
+        if (window.db) {
+            await window.db.collection('managed_announcements').doc(String(announcement.id)).set(announcement);
+            if (announcementState?.setCachedAnnouncements) {
+                const cached = announcementState.getCachedAnnouncements().filter((item) => String(item.id) !== String(announcement.id));
+                announcementState.setCachedAnnouncements([announcement, ...cached], { source: 'admin-create' });
+            }
+        } else {
+            const announcements = announcementState?.getCachedAnnouncements
+                ? announcementState.getCachedAnnouncements()
+                : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
+            const nextAnnouncements = [announcement, ...announcements];
 
-    // Sync to Firestore for tenant dashboard access
-    if (window.db) {
-        window.db.collection('managed_announcements').doc(String(announcement.id)).set(announcement)
-            .catch(err => console.error('Firestore sync error (add announcement):', err));
-    }
+            if (announcementState?.setCachedAnnouncements) {
+                announcementState.setCachedAnnouncements(nextAnnouncements, { source: 'local-create-fallback' });
+            } else {
+                localStorage.setItem('quarto_announcements', JSON.stringify(nextAnnouncements));
+                window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
+                    detail: {
+                        storageKey: 'quarto_announcements',
+                        count: nextAnnouncements.length,
+                        source: 'local-create-fallback',
+                    }
+                }));
+            }
+        }
 
-    // Show confirmation and close
-    if (window.showNotification) {
-        window.showNotification('Announcement scheduled successfully!', 'success');
-    } else if (typeof Modal !== 'undefined') {
-        new Modal({
-            title: 'Success',
-            content: '<p style="text-align:center; padding: 20px 0;">Announcement scheduled successfully!</p>',
-            width: 'small',
-            cancelText: 'OK',
-            showCloseButton: false
-        }).open();
-    } else {
-        // Fallback for absolutely no modal system
-        console.log('Announcement scheduled successfully');
-    }
+        logRecentActivity({
+            type: 'announcement_scheduled',
+            icon: '📣',
+            text: `Scheduled announcement "${String(announcement.subject || 'Untitled').trim() || 'Untitled'}"`,
+        });
 
-    modal.close();
+        if (window.showNotification) {
+            window.showNotification('Announcement scheduled successfully!', 'success');
+        } else if (typeof Modal !== 'undefined') {
+            new Modal({
+                title: 'Success',
+                content: '<p style="text-align:center; padding: 20px 0;">Announcement scheduled successfully!</p>',
+                width: 'small',
+                cancelText: 'OK',
+                showCloseButton: false
+            }).open();
+        } else {
+            console.log('Announcement scheduled successfully');
+        }
 
-    // Refresh admin Inbox announcements if the renderer is available.
-    if (window.renderAnnouncements) {
-        window.renderAnnouncements();
+        modal.close();
+
+        if (window.renderAnnouncements) {
+            window.renderAnnouncements();
+        }
+    } catch (error) {
+        console.error('Announcement creation failed:', error);
+        if (window.showNotification) {
+            window.showNotification('Failed to save announcement. Please try again.', 'error');
+        } else {
+            console.log('Failed to save announcement. Please try again.');
+        }
     }
 }

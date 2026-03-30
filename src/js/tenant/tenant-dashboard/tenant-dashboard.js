@@ -1,12 +1,11 @@
 /**
  * tenant-dashboard.js
- * V2 data flow:
+ * Active data flow:
  * 1) Auth user + approval check
  * 2) tenants/{uid} -> tenant profile
- * 3) charges (tenantUid) -> derived payment status + next due
- * 4) payments (tenantUid, Posted) -> recent payment events
- * 5) managed_payments (tenantUid) -> next due parity with My Payments page
- * 6) announcements cache -> dashboard feed
+ * 3) managed_payments (tenantUid) -> derived payment status + next due
+ * 4) managed_payments (tenantUid, Paid) -> recent payments
+ * 5) announcements cache -> dashboard feed
  */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -23,12 +22,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
 const dashboardState = window.QuartoState || null;
 const paymentStatusEngine = window.QuartoPaymentStatus || null;
+const announcementState = window.QuartoAnnouncements || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
 const DISMISSED_ANNOUNCEMENTS_KEY = 'quarto_tenant_dismissed_dashboard_announcements';
 const DISMISSED_PAYMENTS_KEY = 'quarto_tenant_dismissed_dashboard_payments';
 
 let currentTenantSession = null;
-let cachedCharges = [];
 let cachedPayments = [];
 let cachedFlatPayments = [];
 let cachedAnnouncements = [];
@@ -75,10 +74,7 @@ function initTenantDashboard() {
         try {
             showLoadingStates();
 
-            const [tenantData, announcements] = await Promise.all([
-                fetchTenantData(user),
-                fetchAnnouncements(),
-            ]);
+            const tenantData = await fetchTenantData(user);
 
             dashboardState?.setActiveSession?.({
                 uid: user.uid,
@@ -88,6 +84,7 @@ function initTenantDashboard() {
                 lastName: tenantData?.lastName || '',
             });
 
+            const announcements = await fetchAnnouncements({ user, tenantData });
             cachedAnnouncements = Array.isArray(announcements) ? announcements : [];
 
             populateRoomNumber(tenantData);
@@ -135,91 +132,41 @@ async function fetchTenantData(user) {
     };
 }
 
-function normalizeChargeDoc(raw, id = '') {
-    const amountDue = Math.max(0, Number(raw?.amountDue || 0));
-    const amountPaid = Math.max(0, Number(raw?.amountPaid || 0));
-    const balance = Math.max(0, Number(raw?.balance ?? (amountDue - amountPaid)));
-
-    return {
-        id: String(raw?.id || id || '').trim(),
-        tenantUid: String(raw?.tenantUid || '').trim(),
-        tenantId: raw?.tenantId ?? '',
-        tenantEmail: normalizeEmail(raw?.tenantEmail),
-        tenantName: String(raw?.tenantName || raw?.tenant || '').trim(),
-        room: String(raw?.room || '').trim(),
-        chargeType: String(raw?.chargeType || 'other').trim().toLowerCase(),
-        billingPeriod: String(raw?.billingPeriod || '').trim(),
-        dueDate: toYmd(raw?.dueDate),
-        amountDue,
-        amountPaid,
-        balance,
-        status: String(raw?.status || 'Pending').trim() || 'Pending',
-    };
-}
-
-function normalizePaymentEventDoc(raw, id = '') {
-    const totalAmount = Math.max(0, Number(raw?.totalAmount || raw?.amount || 0));
-    const allocatedAmount = Math.max(0, Number(raw?.allocatedAmount ?? totalAmount));
-    const unappliedAmount = Math.max(0, Number(raw?.unappliedAmount ?? (totalAmount - allocatedAmount)));
-
-    return {
-        id: String(raw?.id || id || '').trim(),
-        tenantUid: String(raw?.tenantUid || '').trim(),
-        tenantId: raw?.tenantId ?? '',
-        tenantEmail: normalizeEmail(raw?.tenantEmail),
-        tenantName: String(raw?.tenantName || raw?.tenant || '').trim(),
-        room: String(raw?.room || '').trim(),
-        totalAmount,
-        allocatedAmount,
-        unappliedAmount,
-        method: String(raw?.method || 'Cash').trim() || 'Cash',
-        referenceNumber: String(raw?.referenceNumber || '').trim(),
-        paidOn: toYmd(raw?.paidOn),
-        status: String(raw?.status || 'Posted').trim() || 'Posted',
-        notes: String(raw?.notes || '').trim(),
-        allocations: Array.isArray(raw?.allocations) ? raw.allocations : [],
-    };
-}
-
 function normalizeFlatPaymentDoc(raw, id = '') {
-    return {
+    const amount = Math.max(0, Number(raw?.amount || 0));
+    const payment = {
         id: String(raw?.id || id || '').trim(),
         tenantUid: String(raw?.tenantUid || '').trim(),
-        amount: Math.max(0, Number(raw?.amount || 0)),
+        tenantEmail: normalizeEmail(raw?.tenantEmail),
+        tenantName: String(raw?.tenantName || raw?.tenant || '').trim(),
+        room: String(raw?.room || '').trim(),
+        amount,
+        totalAmount: amount,
         dueDate: toYmd(raw?.dueDate),
         paidOn: toYmd(raw?.paidOn),
         status: String(raw?.status || 'Pending').trim() || 'Pending',
         type: String(raw?.type || '').trim(),
         method: String(raw?.method || 'Cash').trim() || 'Cash',
+        referenceNumber: String(raw?.referenceNumber || '').trim(),
+        notes: String(raw?.notes || '').trim(),
     };
+
+    if (payment.status !== 'Paid' && typeof paymentStatusEngine?.derivePaymentStatus === 'function') {
+        const todayYmd = typeof paymentStatusEngine?.getCurrentYmdInTimezone === 'function'
+            ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
+            : '';
+        payment.status = paymentStatusEngine.derivePaymentStatus(payment, todayYmd, TENANT_TIME_ZONE);
+    }
+
+    return payment;
 }
 
-async function fetchCharges(user, tenantData) {
-    if (!tenantData) return [];
-
-    try {
-        const snap = await db.collection('charges').where('tenantUid', '==', user.uid).get();
-        const rows = snap.docs.map((doc) => normalizeChargeDoc(doc.data(), doc.id));
-        return sortCharges(rows);
-    } catch (error) {
-        console.warn('Could not read charges for tenant dashboard:', error);
-        return [];
-    }
-}
-
-async function fetchPaymentEvents(user, tenantData) {
-    if (!tenantData) return [];
-
-    try {
-        const snap = await db.collection('payments').where('tenantUid', '==', user.uid).get();
-        const events = snap.docs
-            .map((doc) => normalizePaymentEventDoc(doc.data(), doc.id))
-            .filter((event) => String(event.status || '').toLowerCase() === 'posted');
-        return sortPayments(events);
-    } catch (error) {
-        console.warn('Could not read payment events for tenant dashboard:', error);
-        return [];
-    }
+function buildRecentPayments(payments) {
+    return sortPayments(
+        (payments || []).filter((payment) => {
+            return String(payment?.status || '').toLowerCase() === 'paid' && Boolean(payment?.paidOn);
+        })
+    );
 }
 
 async function fetchFlatPayments(user, tenantData) {
@@ -234,30 +181,21 @@ async function fetchFlatPayments(user, tenantData) {
     }
 }
 
-async function fetchAnnouncements() {
-    const announcements = dashboardState?.parseJSON
-        ? dashboardState.parseJSON(localStorage.getItem('quarto_announcements'), [])
-        : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
-
-    const user = window.auth?.currentUser;
-    let tenantFullName = "";
-    let tenantEmail = user?.email ? user.email.toLowerCase() : "";
-
-    if (dashboardState?.getActiveSession) {
-        const activeSession = dashboardState.getActiveSession() || {};
-        tenantFullName = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
-        if (!tenantEmail && activeSession.email) tenantEmail = activeSession.email.toLowerCase();
+async function fetchAnnouncements({ user = null, tenantData = null } = {}) {
+    if (!announcementState?.getVisibleAnnouncementsForTenant) {
+        return [];
     }
 
-    const filtered = (Array.isArray(announcements) ? announcements : []).filter((announcement) => {
-        const recipient = String(announcement.recipient || '').toLowerCase();
-        if (recipient.includes('@all')) return true;
-        if (tenantFullName && recipient.includes(tenantFullName)) return true;
-        if (tenantEmail && recipient.includes(tenantEmail)) return true;
-        return false;
+    const tenantContext = await announcementState.ensureTenantContextLoaded({
+        user,
+        tenantRecord: tenantData,
     });
 
-    return filtered.sort((a, b) => (b.id || 0) - (a.id || 0));
+    return announcementState.getVisibleAnnouncementsForTenant({
+        announcements: announcementState.getCachedAnnouncements(),
+        user,
+        tenantContext,
+    });
 }
 
 function clearBillingSubscriptions() {
@@ -268,97 +206,62 @@ function clearBillingSubscriptions() {
 }
 
 function renderBillingView(tenantData) {
-    const summary = summarizeCharges(tenantData, cachedCharges, cachedFlatPayments);
-    populateRoomNumber(tenantData, cachedCharges);
-    populatePaymentStatus(summary, cachedPayments);
-    populateNextDue(tenantData, summary, cachedPayments);
+    const summary = summarizeFlatPayments(tenantData, cachedFlatPayments);
+    populateRoomNumber(tenantData);
+    populatePaymentStatus(summary);
+    populateNextDue(summary);
     populateRecentPayments();
 }
 
 async function subscribeRealtimeBilling(user, tenantData) {
     if (!window.db?.collection) {
-        const [charges, paymentEvents, flatPayments] = await Promise.all([
-            fetchCharges(user, tenantData),
-            fetchPaymentEvents(user, tenantData),
-            fetchFlatPayments(user, tenantData),
-        ]);
-        cachedCharges = Array.isArray(charges) ? charges : [];
-        cachedPayments = Array.isArray(paymentEvents) ? paymentEvents : [];
+        const flatPayments = await fetchFlatPayments(user, tenantData);
         cachedFlatPayments = Array.isArray(flatPayments) ? flatPayments : [];
+        cachedPayments = buildRecentPayments(cachedFlatPayments);
         renderBillingView(tenantData);
         return;
     }
 
-    let chargesReady = false;
-    let paymentsReady = false;
-    let flatPaymentsReady = false;
-    const maybeRender = () => {
-        if (!chargesReady || !paymentsReady || !flatPaymentsReady) return;
-        renderBillingView(tenantData);
-    };
-
-    const chargesRef = window.db.collection('charges').where('tenantUid', '==', user.uid);
-    const paymentsRef = window.db.collection('payments').where('tenantUid', '==', user.uid);
     const flatPaymentsRef = window.db.collection('managed_payments').where('tenantUid', '==', user.uid);
-
-    const unsubCharges = chargesRef.onSnapshot((snapshot) => {
-        const rows = snapshot.docs.map((doc) => normalizeChargeDoc(doc.data(), doc.id));
-        cachedCharges = sortCharges(rows);
-        chargesReady = true;
-        maybeRender();
-    }, (error) => {
-        console.warn('Tenant dashboard charges realtime listener failed:', error);
-        cachedCharges = [];
-        chargesReady = true;
-        maybeRender();
-    });
-
-    const unsubPayments = paymentsRef.onSnapshot((snapshot) => {
-        const events = snapshot.docs
-            .map((doc) => normalizePaymentEventDoc(doc.data(), doc.id))
-            .filter((event) => String(event.status || '').toLowerCase() === 'posted');
-        cachedPayments = sortPayments(events);
-        paymentsReady = true;
-        maybeRender();
-    }, (error) => {
-        console.warn('Tenant dashboard payments realtime listener failed:', error);
-        cachedPayments = [];
-        paymentsReady = true;
-        maybeRender();
-    });
 
     const unsubFlatPayments = flatPaymentsRef.onSnapshot((snapshot) => {
         cachedFlatPayments = snapshot.docs.map((doc) => normalizeFlatPaymentDoc(doc.data(), doc.id));
-        flatPaymentsReady = true;
-        maybeRender();
+        cachedPayments = buildRecentPayments(cachedFlatPayments);
+        renderBillingView(tenantData);
     }, (error) => {
         console.warn('Tenant dashboard flat payments realtime listener failed:', error);
         cachedFlatPayments = [];
-        flatPaymentsReady = true;
-        maybeRender();
+        cachedPayments = [];
+        renderBillingView(tenantData);
     });
 
-    billingRealtimeUnsubs = [unsubCharges, unsubPayments, unsubFlatPayments];
+    billingRealtimeUnsubs = [unsubFlatPayments];
 }
 
 // =============================================
 // DASHBOARD POPULATION
 // =============================================
 
-function populateRoomNumber(tenantData, charges = []) {
+function populateRoomNumber(tenantData) {
     const el = document.getElementById('tenantRoomNumber');
     if (!el) return;
 
     const roomFromTenant = tenantData?.room ?? tenantData?.roomNumber ?? tenantData?.roomNo ?? '';
-    const roomFromCharges = (Array.isArray(charges) ? charges : [])
-        .map((charge) => String(charge?.room || '').trim())
-        .find(Boolean) || '';
-    const roomValue = roomFromTenant || roomFromCharges;
+    const roomValue = String(roomFromTenant || '').trim();
     el.textContent = roomValue || 'Not Assigned';
 }
 
 function summarizeFlatPayments(tenantData, flatPayments) {
     const rows = Array.isArray(flatPayments) ? flatPayments : [];
+    if (rows.length === 0) {
+        return {
+            status: 'No Status',
+            nextDue: '',
+            lastPaidOn: '',
+            openCount: 0,
+        };
+    }
+
     const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
         ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
         : '';
@@ -371,8 +274,10 @@ function summarizeFlatPayments(tenantData, flatPayments) {
             TENANT_TIME_ZONE
         );
         return {
+            status: summary?.paymentStatus || summary?.status || 'Pending',
             nextDue: summary?.nextDueDate || summary?.nearestOpenDueDate || '',
             lastPaidOn: summary?.lastPaidOn || '',
+            openCount: Number(summary?.openCount || 0),
         };
     }
 
@@ -385,51 +290,28 @@ function summarizeFlatPayments(tenantData, flatPayments) {
         .filter((row) => row?.paidOn)
         .sort((a, b) => String(b.paidOn).localeCompare(String(a.paidOn)))[0]?.paidOn || '';
 
-    return { nextDue, lastPaidOn };
-}
-
-function summarizeCharges(tenantData, charges, flatPayments = []) {
-    const rows = Array.isArray(charges) ? charges : [];
-    const flatSummary = summarizeFlatPayments(tenantData, flatPayments);
-    if (paymentStatusEngine?.deriveTenantBillingSnapshot) {
-        const todayYmd = paymentStatusEngine.getCurrentYmdInTimezone
-            ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
-            : '';
-        const summary = paymentStatusEngine.deriveTenantBillingSnapshot(tenantData || {}, rows, todayYmd, TENANT_TIME_ZONE);
-        const chargeNextDue = summary?.nextDueDate || summary?.nearestOpenDueDate || '';
-        return {
-            status: summary?.paymentStatus || summary?.status || 'Pending',
-            downpaymentState: summary?.downpaymentState || 'Missing',
-            nextDue: flatSummary.nextDue || chargeNextDue,
-            openCount: Number(summary?.openCount || 0),
-            lastPaidOn: flatSummary.lastPaidOn || '',
-        };
-    }
-
-    const open = rows
-        .filter((charge) => String(charge.status || '').toLowerCase() !== 'voided')
-        .filter((charge) => Number(charge.balance || 0) > 0);
-
-    const sortedOpen = [...open].sort((a, b) => String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31')));
+    const hasOverdue = unpaid.some((row) => {
+        const dueDate = String(row?.dueDate || '').trim();
+        return dueDate && todayYmd && dueDate < todayYmd;
+    });
 
     return {
-        status: open.length > 0 ? 'Pending' : 'Paid',
-        downpaymentState: open.length > 0 ? 'Pending' : 'Missing',
-        nextDue: flatSummary.nextDue || sortedOpen[0]?.dueDate || '',
-        openCount: open.length,
-        lastPaidOn: flatSummary.lastPaidOn || '',
+        status: hasOverdue ? 'Overdue' : (unpaid.length > 0 ? 'Pending' : 'Paid'),
+        nextDue,
+        openCount: unpaid.length,
+        lastPaidOn,
     };
 }
 
-function populatePaymentStatus(summary, paymentEvents) {
+function populatePaymentStatus(summary) {
     const statusEl = document.getElementById('tenantPaymentStatus');
 
     if (statusEl) {
-        statusEl.textContent = summary?.status || 'Pending';
+        statusEl.textContent = summary?.status || 'No Status';
     }
 }
 
-function populateNextDue(tenantData, summary, paymentEvents) {
+function populateNextDue(summary) {
     const dueEl = document.getElementById('tenantNextDue');
     const badgeEl = document.getElementById('tenantNextDueLastPayment');
     if (!dueEl) return;
@@ -440,7 +322,7 @@ function populateNextDue(tenantData, summary, paymentEvents) {
         dueEl.textContent = 'No Due Date';
     }
 
-    const lastPaidOn = summary?.lastPaidOn || ((paymentEvents && paymentEvents.length > 0) ? paymentEvents[0].paidOn : '');
+    const lastPaidOn = summary?.lastPaidOn || '';
     if (badgeEl) {
         badgeEl.textContent = lastPaidOn
             ? `Last Payment: ${formatDate(lastPaidOn)}`
@@ -509,7 +391,7 @@ function populateRecentPayments() {
                 </div>
                 <div class="payment-item-right">
                     <span class="payment-item-amount">${amount}</span>
-                    <span class="payment-item-status ${statusClass}">${payment.status || 'Posted'}</span>
+                    <span class="payment-item-status ${statusClass}">${payment.status || 'Paid'}</span>
                 </div>
                 <button type="button" class="dismiss-item-btn" data-action="dismiss-payment" data-item-id="${getPaymentDismissId(payment)}" aria-label="Dismiss payment entry">✕</button>
             </div>
@@ -581,6 +463,32 @@ function bindDashboardDismissActions() {
         dismissDashboardItem(DISMISSED_ANNOUNCEMENTS_KEY, button.dataset.itemId);
         populateAnnouncements();
     });
+
+    if (announcementState?.UPDATE_EVENT) {
+        window.addEventListener(announcementState.UPDATE_EVENT, async () => {
+            if (!currentTenantSession) return;
+            cachedAnnouncements = await fetchAnnouncements({
+                user: {
+                    uid: currentTenantSession.uid,
+                    email: currentTenantSession.email,
+                },
+            });
+            populateAnnouncements();
+        });
+    }
+
+    if (announcementState?.TENANT_CONTEXT_EVENT) {
+        window.addEventListener(announcementState.TENANT_CONTEXT_EVENT, async () => {
+            if (!currentTenantSession) return;
+            cachedAnnouncements = await fetchAnnouncements({
+                user: {
+                    uid: currentTenantSession.uid,
+                    email: currentTenantSession.email,
+                },
+            });
+            populateAnnouncements();
+        });
+    }
 }
 
 // =============================================
@@ -629,14 +537,6 @@ function toYmd(value) {
     const dateObj = new Date(value);
     if (Number.isNaN(dateObj.getTime())) return '';
     return dateObj.toISOString().split('T')[0];
-}
-
-function sortCharges(charges) {
-    return [...(charges || [])].sort((a, b) => {
-        const dueSort = String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31'));
-        if (dueSort !== 0) return dueSort;
-        return String(a.id || '').localeCompare(String(b.id || ''));
-    });
 }
 
 function sortPayments(payments) {

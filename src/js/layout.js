@@ -121,6 +121,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     }
 
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
+    }
+
+    function notifyAnnouncementCacheUpdated(detail = {}) {
+        window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
+            detail: {
+                storageKey: 'quarto_announcements',
+                ...detail,
+            }
+        }));
+    }
+
     function normalizeFirestoreValue(value) {
         if (value && typeof value.toDate === 'function') {
             const dateObj = value.toDate();
@@ -180,6 +193,155 @@ document.addEventListener("DOMContentLoaded", async () => {
             unsubscribers.forEach((unsubscribe) => {
                 if (typeof unsubscribe === 'function') unsubscribe();
             });
+        });
+    }
+
+    function bindAnnouncementCollectionSync() {
+        if (!window.db) return;
+
+        const persistRows = (rows, detail = {}) => {
+            const normalizedRows = window.QuartoAnnouncements?.mergeAnnouncementRowsById
+                ? window.QuartoAnnouncements.mergeAnnouncementRowsById(rows)
+                : (Array.isArray(rows) ? rows : []);
+
+            if (window.QuartoAnnouncements?.setCachedAnnouncements) {
+                window.QuartoAnnouncements.setCachedAnnouncements(normalizedRows, detail);
+                return;
+            }
+
+            setLocalArrayStorage('quarto_announcements', normalizedRows);
+            notifyAnnouncementCacheUpdated({
+                count: Array.isArray(normalizedRows) ? normalizedRows.length : 0,
+                ...detail,
+            });
+        };
+
+        if (isAdmin) {
+            const unsubscribe = window.db.collection('managed_announcements').onSnapshot(
+                (snapshot) => {
+                    persistRows(serializeSnapshotRows(snapshot), { source: 'firestore-sync' });
+                },
+                (error) => {
+                    console.warn('Could not sync managed_announcements into local cache:', error);
+                }
+            );
+
+            window.addEventListener('beforeunload', () => {
+                if (typeof unsubscribe === 'function') unsubscribe();
+            });
+            return;
+        }
+
+        if (!isTenant || !window.auth) return;
+
+        let unsubscribeAuth = null;
+        let unsubscribePublic = null;
+        let unsubscribeLegacyPublic = null;
+        let unsubscribePrivateUid = null;
+        let unsubscribePrivateEmail = null;
+
+        let publicRows = [];
+        let legacyPublicRows = [];
+        let privateUidRows = [];
+        let privateEmailRows = [];
+
+        const clearAnnouncementUnsubs = () => {
+            [unsubscribePublic, unsubscribeLegacyPublic, unsubscribePrivateUid, unsubscribePrivateEmail].forEach((unsubscribe) => {
+                if (typeof unsubscribe === 'function') unsubscribe();
+            });
+            unsubscribePublic = null;
+            unsubscribeLegacyPublic = null;
+            unsubscribePrivateUid = null;
+            unsubscribePrivateEmail = null;
+        };
+
+        const syncTenantAnnouncementCache = (source) => {
+            const mergedRows = window.QuartoAnnouncements?.mergeAnnouncementRowsById
+                ? window.QuartoAnnouncements.mergeAnnouncementRowsById(
+                    publicRows,
+                    legacyPublicRows,
+                    privateUidRows,
+                    privateEmailRows
+                )
+                : [...publicRows, ...legacyPublicRows, ...privateUidRows, ...privateEmailRows];
+
+            persistRows(mergedRows, { source });
+        };
+
+        const attachAnnouncementListeners = (user) => {
+            clearAnnouncementUnsubs();
+            publicRows = [];
+            legacyPublicRows = [];
+            privateUidRows = [];
+            privateEmailRows = [];
+
+            if (!user?.uid) {
+                persistRows([], { source: 'tenant-auth-cleared' });
+                return;
+            }
+
+            const userEmail = normalizeEmail(user.email);
+
+            unsubscribePublic = window.db.collection('managed_announcements')
+                .where('visibility', '==', 'public')
+                .onSnapshot(
+                    (snapshot) => {
+                        publicRows = serializeSnapshotRows(snapshot);
+                        syncTenantAnnouncementCache('tenant-public-sync');
+                    },
+                    (error) => {
+                        console.warn('Could not sync public announcements into tenant cache:', error);
+                    }
+                );
+
+            unsubscribeLegacyPublic = window.db.collection('managed_announcements')
+                .where('recipient', '==', '@all')
+                .onSnapshot(
+                    (snapshot) => {
+                        legacyPublicRows = serializeSnapshotRows(snapshot);
+                        syncTenantAnnouncementCache('tenant-legacy-public-sync');
+                    },
+                    (error) => {
+                        console.warn('Could not sync legacy public announcements into tenant cache:', error);
+                    }
+                );
+
+            unsubscribePrivateUid = window.db.collection('managed_announcements')
+                .where('recipientTenantUid', '==', user.uid)
+                .onSnapshot(
+                    (snapshot) => {
+                        privateUidRows = serializeSnapshotRows(snapshot);
+                        syncTenantAnnouncementCache('tenant-private-uid-sync');
+                    },
+                    (error) => {
+                        console.warn('Could not sync tenant-targeted announcements by UID:', error);
+                    }
+                );
+
+            if (userEmail) {
+                unsubscribePrivateEmail = window.db.collection('managed_announcements')
+                    .where('recipientTenantEmail', '==', userEmail)
+                    .onSnapshot(
+                        (snapshot) => {
+                            privateEmailRows = serializeSnapshotRows(snapshot);
+                            syncTenantAnnouncementCache('tenant-private-email-sync');
+                        },
+                        (error) => {
+                            console.warn('Could not sync tenant-targeted announcements by email:', error);
+                        }
+                    );
+            }
+        };
+
+        unsubscribeAuth = window.auth.onAuthStateChanged((user) => {
+            attachAnnouncementListeners(user || null);
+        });
+
+        attachAnnouncementListeners(window.auth.currentUser || null);
+
+        window.addEventListener('beforeunload', () => {
+            clearAnnouncementUnsubs();
+            if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
         });
     }
 
@@ -359,6 +521,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Inject dependent scripts
         const scripts = [
+            '../js/shared/announcements.js',
             '../js/components/sidebar-toggle.js',
             '../js/components/user-profile.js',
             '../js/components/mini-notifications.js'
@@ -367,6 +530,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             if (!document.querySelector(`script[src="${src}"]`)) {
                 const s = document.createElement('script');
                 s.src = src;
+                s.async = false;
                 document.body.appendChild(s);
             }
         });
@@ -407,6 +571,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                         const firstName = String(data.firstName || '').trim();
                         const lastName = String(data.lastName || '').trim();
                         const phone = String(data.phone || '').trim();
+                        const gender = String(data.gender || '').trim();
                         const registrationDate = toIsoDate(data.createdAt || data.updatedAt);
 
                         const mapKey = `${uid.toLowerCase()}::${email.toLowerCase()}`;
@@ -416,6 +581,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                             lastName,
                             email,
                             phone,
+                            gender,
                             registrationDate
                         };
 
@@ -443,6 +609,10 @@ document.addEventListener("DOMContentLoaded", async () => {
             } catch (err) {
                 console.warn('Could not sync pending approvals from Firestore:', err);
             }
+        }
+
+        if (isAdmin || isTenant) {
+            bindAnnouncementCollectionSync();
         }
 
         if (isAdmin) {

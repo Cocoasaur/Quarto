@@ -29,7 +29,7 @@
     color: var(--text-dark);
 }
 
-.notifications-list {
+.mini-notifications-popup .notifications-list {
     max-height: 350px;
     overflow-y: auto;
 }

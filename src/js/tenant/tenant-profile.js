@@ -1,5 +1,7 @@
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     const state = window.QuartoState || null;
+    const VALID_GENDERS = new Set(['male', 'female', 'other', 'prefer-not-to-say']);
+    const TRACKED_PROFILE_FIELDS = ['firstName', 'lastName', 'phone', 'gender'];
 
     const form = document.getElementById('profileForm');
     const firstNameInput = document.getElementById('firstName');
@@ -7,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const genderInput = document.getElementById('gender');
     const emailInput = document.getElementById('email');
     const phoneInput = document.getElementById('phone');
+    const submitButton = form?.querySelector('button[type="submit"]') || null;
 
     if (!form || !firstNameInput || !lastNameInput || !genderInput || !emailInput || !phoneInput) return;
 
@@ -22,8 +25,25 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
     }
 
+    emailInput.readOnly = true;
+    emailInput.setAttribute('readonly', 'true');
+    emailInput.setAttribute('aria-readonly', 'true');
+
+    function notify(message, type = 'info') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+
+        console.log(String(message || ''));
+    }
+
     function normalizeEmail(value) {
         return state?.normalizeEmail ? state.normalizeEmail(value) : String(value || '').trim().toLowerCase();
+    }
+
+    function getSafeEmail(profile = {}) {
+        return String(profile.email || session.email || '').trim();
     }
 
     function readRegistrationSnapshot() {
@@ -31,7 +51,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const email = normalizeEmail(session.email);
 
         const pendingApprovals = state?.getPendingApprovals ? state.getPendingApprovals() : [];
-        const pending = pendingApprovals.find(item => {
+        const pending = pendingApprovals.find((item) => {
             const sameUid = uid && String(item?.uid || '').trim() === uid;
             const sameEmail = email && normalizeEmail(item?.email) === email;
             return sameUid || sameEmail;
@@ -42,12 +62,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 firstName: String(pending.firstName || '').trim(),
                 lastName: String(pending.lastName || '').trim(),
                 email: String(pending.email || session.email || '').trim(),
-                phone: String(pending.phone || '').trim()
+                phone: String(pending.phone || '').trim(),
+                gender: String(pending.gender || '').trim()
             };
         }
 
         const tenants = state?.getTenants ? state.getTenants() : [];
-        const managed = tenants.find(item => {
+        const managed = tenants.find((item) => {
             const sameUid = uid && String(item?.uid || '').trim() === uid;
             const sameEmail = email && normalizeEmail(item?.email) === email;
             return sameUid || sameEmail;
@@ -58,7 +79,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 firstName: String(managed.firstName || '').trim(),
                 lastName: String(managed.lastName || '').trim(),
                 email: String(managed.email || session.email || '').trim(),
-                phone: String(managed.phone || '').trim()
+                phone: String(managed.phone || '').trim(),
+                gender: String(managed.gender || '').trim()
             };
         }
 
@@ -66,14 +88,36 @@ document.addEventListener('DOMContentLoaded', () => {
             firstName: String(session.firstName || '').trim(),
             lastName: String(session.lastName || '').trim(),
             email: String(session.email || '').trim(),
-            phone: ''
+            phone: '',
+            gender: ''
         };
+    }
+
+    async function readFirestoreProfile() {
+        if (!window.db?.collection) return null;
+
+        try {
+            const tenantSnap = await window.db.collection('tenants').doc(String(session.uid || '').trim()).get();
+            if (!tenantSnap.exists) return null;
+
+            const tenantData = tenantSnap.data() || {};
+            return {
+                firstName: String(tenantData.firstName || '').trim(),
+                lastName: String(tenantData.lastName || '').trim(),
+                email: String(tenantData.email || session.email || '').trim(),
+                phone: String(tenantData.phone || '').trim(),
+                gender: String(tenantData.gender || '').trim()
+            };
+        } catch (error) {
+            console.warn('Could not load tenant profile from Firestore:', error);
+            return null;
+        }
     }
 
     function populateForm(profile) {
         firstNameInput.value = profile.firstName || '';
         lastNameInput.value = profile.lastName || '';
-        emailInput.value = profile.email || '';
+        emailInput.value = getSafeEmail(profile);
         phoneInput.value = profile.phone || '';
         genderInput.value = profile.gender || '';
     }
@@ -84,63 +128,131 @@ document.addEventListener('DOMContentLoaded', () => {
             ...cached,
             firstName: profile.firstName || session.firstName || '',
             lastName: profile.lastName || session.lastName || '',
-            email: profile.email || session.email || ''
+            email: getSafeEmail(profile)
         };
         localStorage.setItem('quartoUserParams', JSON.stringify(next));
     }
 
-    function showSavedMessage() {
-        if (typeof window.showNotification === 'function') {
-            window.showNotification('Profile updated successfully.', 'success');
-            return;
-        }
+    function setSubmitState(active) {
+        if (!submitButton) return;
+        submitButton.disabled = Boolean(active);
+        submitButton.textContent = active ? 'Saving...' : 'Update Profile';
+    }
 
-        const toast = document.createElement('div');
-        toast.textContent = 'Profile updated successfully.';
-        toast.style.cssText = 'position:fixed;top:20px;right:20px;padding:10px 14px;background:#10b981;color:#fff;border-radius:8px;z-index:10050;font-size:13px;font-weight:600;';
-        document.body.appendChild(toast);
-        setTimeout(() => toast.remove(), 2200);
+    function getTrackedProfileChanges(previousProfile, nextProfile) {
+        return TRACKED_PROFILE_FIELDS.filter((field) => String(previousProfile?.[field] || '') !== String(nextProfile?.[field] || ''));
     }
 
     const existingProfile = state?.getTenantProfile ? state.getTenantProfile(session.uid) : null;
     const registrationProfile = readRegistrationSnapshot();
 
-    const initialProfile = {
+    let currentProfile = {
         firstName: existingProfile?.firstName || registrationProfile.firstName || '',
         lastName: existingProfile?.lastName || registrationProfile.lastName || '',
         email: existingProfile?.email || registrationProfile.email || session.email || '',
         phone: existingProfile?.phone || registrationProfile.phone || '',
-        gender: existingProfile?.gender || ''
+        gender: existingProfile?.gender || registrationProfile.gender || ''
     };
 
-    populateForm(initialProfile);
-    state?.upsertTenantProfile?.(session.uid, initialProfile);
+    populateForm(currentProfile);
+    state?.upsertTenantProfile?.(session.uid, currentProfile);
 
-    form.addEventListener('submit', (event) => {
+    const firestoreProfile = await readFirestoreProfile();
+    if (firestoreProfile) {
+        currentProfile = {
+            firstName: firestoreProfile.firstName || currentProfile.firstName || '',
+            lastName: firestoreProfile.lastName || currentProfile.lastName || '',
+            email: firestoreProfile.email || currentProfile.email || session.email || '',
+            phone: firestoreProfile.phone || currentProfile.phone || '',
+            gender: firestoreProfile.gender || currentProfile.gender || ''
+        };
+
+        populateForm(currentProfile);
+        state?.upsertTenantProfile?.(session.uid, currentProfile);
+    }
+
+    form.addEventListener('submit', async (event) => {
         event.preventDefault();
 
         const nextProfile = {
             firstName: String(firstNameInput.value || '').trim(),
             lastName: String(lastNameInput.value || '').trim(),
-            email: String(emailInput.value || '').trim(),
+            email: getSafeEmail(currentProfile),
             phone: String(phoneInput.value || '').trim(),
             gender: String(genderInput.value || '').trim()
         };
 
         if (!nextProfile.firstName || !nextProfile.lastName || !nextProfile.email || !nextProfile.phone) {
+            notify('Please complete all required profile fields.', 'warning');
             return;
         }
 
-        state?.upsertTenantProfile?.(session.uid, nextProfile);
-        state?.setActiveSession?.({
-            ...session,
-            firstName: nextProfile.firstName,
-            lastName: nextProfile.lastName,
-            email: nextProfile.email,
-            role: 'tenant'
-        });
+        if (!VALID_GENDERS.has(nextProfile.gender)) {
+            notify('Please select a valid gender option.', 'warning');
+            return;
+        }
 
-        updateTopbarCache(nextProfile);
-        showSavedMessage();
+        if (!window.db?.collection) {
+            notify('Firestore is not available right now. Please try again.', 'error');
+            return;
+        }
+
+        const changedFields = getTrackedProfileChanges(currentProfile, nextProfile);
+        if (changedFields.length === 0) {
+            notify('No profile changes to save.', 'info');
+            return;
+        }
+
+        setSubmitState(true);
+
+        try {
+            const tenantUid = String(session.uid || '').trim();
+            const tenantRef = window.db.collection('tenants').doc(tenantUid);
+            const notificationRef = window.db.collection('admin_notifications').doc();
+            const batch = window.db.batch();
+
+            batch.set(tenantRef, {
+                firstName: nextProfile.firstName,
+                lastName: nextProfile.lastName,
+                phone: nextProfile.phone,
+                gender: nextProfile.gender,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+
+            batch.set(notificationRef, {
+                type: 'tenant_profile_updated',
+                tenantUid,
+                tenantEmail: nextProfile.email,
+                tenantName: [nextProfile.firstName, nextProfile.lastName].filter(Boolean).join(' ').trim(),
+                changedFields,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                createdBy: tenantUid
+            });
+
+            await batch.commit();
+
+            currentProfile = { ...nextProfile };
+            state?.upsertTenantProfile?.(session.uid, currentProfile);
+            state?.setActiveSession?.({
+                ...session,
+                firstName: nextProfile.firstName,
+                lastName: nextProfile.lastName,
+                email: nextProfile.email,
+                role: 'tenant'
+            });
+
+            updateTopbarCache(currentProfile);
+            populateForm(currentProfile);
+            notify('Profile updated successfully.', 'success');
+        } catch (error) {
+            console.error('Failed to save tenant profile:', error);
+            if (String(error?.code || '').trim().toLowerCase() === 'permission-denied') {
+                notify('You do not have permission to update this profile right now.', 'error');
+            } else {
+                notify('Failed to update profile. Please try again.', 'error');
+            }
+        } finally {
+            setSubmitState(false);
+        }
     });
 });

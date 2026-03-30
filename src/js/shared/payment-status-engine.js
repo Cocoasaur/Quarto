@@ -83,6 +83,7 @@
     function derivePaymentStatus(payment, todayYmd = '', timeZone = DEFAULT_TIME_ZONE) {
         const status = normalizeText(payment?.status).toLowerCase();
         if (status === 'paid') return 'Paid';
+        if (status === 'no status' || status === 'no_status' || status === 'no-status') return 'No Status';
 
         const dueDate = toYmd(payment?.dueDate, timeZone);
         const today = todayYmd || getCurrentYmdInTimezone(timeZone);
@@ -97,6 +98,18 @@
      */
     function summarizeTenantPayments(payments, tenantCheckinYmd = '', todayYmd = '', timeZone = DEFAULT_TIME_ZONE) {
         const list = Array.isArray(payments) ? payments : [];
+        if (list.length === 0) {
+            return {
+                paymentStatus: 'No Status',
+                status: 'No Status',
+                totalBalance: 0,
+                nextDueDate: '',
+                nearestOpenDueDate: '',
+                openCount: 0,
+                lastPaidOn: ''
+            };
+        }
+
         const today = todayYmd || getCurrentYmdInTimezone(timeZone);
 
         const unpaid = list.filter((p) => derivePaymentStatus(p, today, timeZone) !== 'Paid');

@@ -6,6 +6,11 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerified() {
+      return isLoggedIn()
+        && request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
       return isLoggedIn() && request.auth.uid == userId;
     }
@@ -15,6 +20,168 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    function isApprovedTenant() {
+      return isLoggedIn()
+        && exists(/databases/$(database)/documents/tenants/$(request.auth.uid))
+        && get(/databases/$(database)/documents/tenants/$(request.auth.uid)).data.approvalState == "approved";
+    }
+
+    function canAccessTenantContent() {
+      return isAdmin() || isApprovedTenant();
+    }
+
+    function isAnnouncementPublic(data) {
+      return data.visibility == "public"
+        || data.recipient == "@all"
+        || data.recipient == ""
+        || !data.keys().hasAny(["recipient"]);
+    }
+
+    function isAnnouncementTargetedToCurrentTenant(data) {
+      return data.recipientTenantUid == request.auth.uid
+        || (request.auth.token.email != null
+          && data.recipientTenantEmail == request.auth.token.email);
+    }
+
+    function isValidGenderValue(value) {
+      return value == "male"
+        || value == "female"
+        || value == "other"
+        || value == "prefer-not-to-say";
+    }
+
+    function hasRequiredPendingApplicantFields() {
+      return request.resource.data.keys().hasAll([
+        "uid",
+        "email",
+        "firstName",
+        "lastName",
+        "phone",
+        "role",
+        "status",
+        "termsCondition",
+        "createdAt",
+        "updatedAt"
+      ]);
+    }
+
+    function hasOnlyPendingApplicantCreateFields() {
+      return request.resource.data.keys().hasOnly([
+        "uid",
+        "email",
+        "firstName",
+        "lastName",
+        "phone",
+        "gender",
+        "role",
+        "status",
+        "termsCondition",
+        "createdAt",
+        "updatedAt"
+      ]);
+    }
+
+    function hasOnlyPendingApplicantChangedFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        "uid",
+        "email",
+        "firstName",
+        "lastName",
+        "phone",
+        "gender",
+        "role",
+        "status",
+        "termsCondition",
+        "createdAt",
+        "updatedAt"
+      ]);
+    }
+
+    function isValidPendingApplicantPayload(applicationId) {
+      return isVerified()
+        && applicationId == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email is string
+        && request.resource.data.firstName is string
+        && request.resource.data.lastName is string
+        && request.resource.data.phone is string
+        && (!request.resource.data.keys().hasAny(["gender"])
+          || (request.resource.data.gender is string
+            && isValidGenderValue(request.resource.data.gender)))
+        && request.resource.data.role == "tenant"
+        && request.resource.data.status == "pending"
+        && request.resource.data.termsCondition is bool
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp
+        && hasRequiredPendingApplicantFields();
+    }
+
+    function canWriteOwnPendingApplication() {
+      return !exists(/databases/$(database)/documents/tenants/$(request.auth.uid))
+        || get(/databases/$(database)/documents/tenants/$(request.auth.uid)).data.approvalState == "pending";
+    }
+
+    function isValidTenantProfileOwnerUpdate(tenantId) {
+      return isOwner(tenantId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "firstName",
+          "lastName",
+          "phone",
+          "gender",
+          "updatedAt"
+        ])
+        && request.resource.data.firstName is string
+        && request.resource.data.firstName.size() > 0
+        && request.resource.data.lastName is string
+        && request.resource.data.lastName.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() > 0
+        && request.resource.data.gender is string
+        && isValidGenderValue(request.resource.data.gender)
+        && request.resource.data.updatedAt is timestamp;
+    }
+
+    function hasOnlyAdminNotificationCreateFields() {
+      return request.resource.data.keys().hasOnly([
+        "type",
+        "tenantUid",
+        "tenantEmail",
+        "tenantName",
+        "changedFields",
+        "createdAt",
+        "createdBy"
+      ]);
+    }
+
+    function hasValidAdminNotificationChangedFields() {
+      return request.resource.data.changedFields is list
+        && request.resource.data.changedFields.size() > 0
+        && request.resource.data.changedFields.size() <= 4
+        && request.resource.data.changedFields.hasOnly([
+          "firstName",
+          "lastName",
+          "phone",
+          "gender"
+        ]);
+    }
+
+    function isValidTenantProfileUpdateNotification() {
+      return isApprovedTenant()
+        && request.resource.data.type == "tenant_profile_updated"
+        && request.resource.data.tenantUid is string
+        && request.resource.data.tenantUid == request.auth.uid
+        && request.resource.data.tenantEmail is string
+        && request.auth.token.email != null
+        && request.resource.data.tenantEmail == request.auth.token.email
+        && request.resource.data.tenantName is string
+        && request.resource.data.tenantName.size() > 0
+        && request.resource.data.createdBy is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && hasValidAdminNotificationChangedFields()
+        && hasOnlyAdminNotificationCreateFields();
+    }
+
     // ADMINS
     match /admins/{adminId} {
       allow read: if isOwner(adminId) || isAdmin();
@@ -22,37 +189,32 @@ service cloud.firestore {
     }
 
     // PENDING APPLICATIONS
-    // Created/approved/rejected by backend Cloud Functions.
-    // Applicants can read their own doc to check pending state.
+    // Verified applicants can create/update their own pending doc.
+    // Admins can review and remove submissions.
     match /pendingApproval/{applicationId} {
       allow read: if isAdmin()
         || isOwner(applicationId)
         || (isLoggedIn() && resource.data.uid == request.auth.uid);
 
-      allow create: if isLoggedIn()
-        && request.auth.token.email_verified == true
-        && applicationId == request.auth.uid
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == "pending";
+      allow create: if isValidPendingApplicantPayload(applicationId)
+        && canWriteOwnPendingApplication()
+        && hasOnlyPendingApplicantCreateFields();
 
       allow update: if isAdmin()
-        || (isLoggedIn()
-          && request.auth.token.email_verified == true
-          && applicationId == request.auth.uid
+        || (isValidPendingApplicantPayload(applicationId)
+          && canWriteOwnPendingApplication()
           && resource.data.uid == request.auth.uid
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.status == "pending");
+          && resource.data.status == "pending"
+          && hasOnlyPendingApplicantChangedFields());
 
       allow delete: if isAdmin();
     }
 
     // TENANTS
     match /tenants/{tenantId} {
-      allow create: if isAdmin()
-        || (isOwner(tenantId)
-          && request.resource.data.role == "tenant");
+      allow create: if isAdmin();
       allow read: if isAdmin() || isOwner(tenantId);
-      allow update: if isAdmin() || isOwner(tenantId);
+      allow update: if isAdmin() || isValidTenantProfileOwnerUpdate(tenantId);
       allow delete: if isAdmin();
     }
 
@@ -62,75 +224,72 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /admin_notifications/{docId} {
+      allow create: if isValidTenantProfileUpdateNotification();
+      allow read, update, delete: if isAdmin();
+    }
+
     // PAYMENT LOGGING (simplified flat model)
     match /managed_payments/{docId} {
       allow read: if isAdmin()
-        || (isLoggedIn() && resource.data.tenantUid == request.auth.uid);
+        || (isApprovedTenant() && resource.data.tenantUid == request.auth.uid);
       allow write: if isAdmin();
-    }
-
-    // OLD V2 collections — kept read-only for safety, no new writes
-    // TODO: Delete these rules once you confirm no data needs preserving
-    match /payments/{docId} {
-      allow read: if isAdmin();
-      allow write: if false;
-    }
-
-    match /charges/{docId} {
-      allow read: if isAdmin();
-      allow write: if false;
-    }
-
-    match /payment_audit/{docId} {
-      allow read: if isAdmin();
-      allow write: if false;
     }
 
     match /settings/{docId} {
       allow read, write: if isAdmin();
     }
 
+    // Tenant-facing configuration (writeable by admins only).
+    match /public_settings/{docId} {
+      allow read: if canAccessTenantContent();
+      allow write: if isAdmin();
+    }
+
     match /managed_announcements/{docId} {
-      allow read: if isLoggedIn();
+      allow read: if isAdmin()
+        || (isApprovedTenant()
+          && (isAnnouncementPublic(resource.data)
+            || isAnnouncementTargetedToCurrentTenant(resource.data)));
       allow write: if isAdmin();
     }
 
     // ROOMS
     match /rooms/{roomId} {
-      allow read: if isLoggedIn();
+      allow read: if canAccessTenantContent();
       allow write: if isAdmin();
     }
 
     // PROMISSORY REQUESTS
     match /promissory_request/{docId} {
-      allow create: if isLoggedIn()
+      allow create: if isApprovedTenant()
         && request.resource.data.tenantID == request.auth.uid
         && request.resource.data.status == "pending";
 
       allow read: if isAdmin()
-        || (isLoggedIn() && resource.data.tenantID == request.auth.uid);
+        || (isApprovedTenant() && resource.data.tenantID == request.auth.uid);
 
       allow update: if isAdmin();
 
       allow delete: if isAdmin()
-        || (isLoggedIn()
+        || (isApprovedTenant()
           && resource.data.tenantID == request.auth.uid
           && resource.data.status == "pending");
     }
 
     // SUPPORT TICKETS
     match /supportTickets/{docId} {
-      allow create: if isLoggedIn()
+      allow create: if isApprovedTenant()
         && request.resource.data.tenantID == request.auth.uid
         && request.resource.data.status == "pending";
 
       allow read: if isAdmin()
-        || (isLoggedIn() && resource.data.tenantID == request.auth.uid);
+        || (isApprovedTenant() && resource.data.tenantID == request.auth.uid);
 
       allow update: if isAdmin();
 
       allow delete: if isAdmin()
-        || (isLoggedIn()
+        || (isApprovedTenant()
           && resource.data.tenantID == request.auth.uid
           && resource.data.status == "pending");
     }

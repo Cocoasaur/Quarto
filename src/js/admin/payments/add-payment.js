@@ -35,6 +35,10 @@
         });
     }
 
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
+
     function getCurrentMonthPeriod() {
         const now = new Date();
         const year = now.getFullYear();
@@ -1453,6 +1457,12 @@
                         notes,
                     });
 
+                    const tenantName = composeTenantDisplayName(selectedTenant) || 'Tenant';
+                    logRecentActivity({
+                        type: 'payment_initial_setup_saved',
+                        icon: '🧾',
+                        text: `Saved initial payment setup for ${tenantName}${result.paymentId ? ` and posted ${formatMoney(result.allocatedAmount || 0)}` : ''}`,
+                    });
                     modal.close();
                     const paidLine = result.paymentId
                         ? ` Payment posted: ${formatMoney(result.allocatedAmount || 0)}${(result.unappliedAmount || 0) > 0 ? `, Unapplied: ${formatMoney(result.unappliedAmount || 0)}` : ''}.`
@@ -1658,6 +1668,12 @@
                         room: selectedTenant?.room || '',
                     });
 
+                    const tenantName = composeTenantDisplayName(selectedTenant || {}) || 'Tenant';
+                    logRecentActivity({
+                        type: 'payment_posted',
+                        icon: '💵',
+                        text: `Posted payment for ${tenantName} (${formatMoney(result.allocatedAmount || totalAmount)})`,
+                    });
                     modal.close();
                     notify(
                         `Payment posted. Allocated: ${formatMoney(result.allocatedAmount || 0)}${(result.unappliedAmount || 0) > 0 ? `, Unapplied: ${formatMoney(result.unappliedAmount || 0)}` : ''}`,
@@ -1735,6 +1751,11 @@
 
                 try {
                     const result = await callGenerateMonthlyCharges({ billingPeriod: period });
+                    logRecentActivity({
+                        type: 'monthly_charges_generated',
+                        icon: '📆',
+                        text: `Generated monthly charges for ${period} (Created: ${result.created || 0}, Skipped: ${result.skipped || 0})`,
+                    });
                     modal.close();
                     const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
                     notify(

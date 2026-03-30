@@ -27,6 +27,10 @@ function notify(message, type = 'info') {
     console.log(String(message || ''));
 }
 
+function logRecentActivity(entry) {
+    window.QuartoState?.pushAdminRecentActivity?.(entry);
+}
+
 async function confirmAction(title, message, options = {}) {
     if (typeof window.showGlobalConfirmationAsync === 'function') {
         return window.showGlobalConfirmationAsync(title, message, options);
@@ -36,12 +40,48 @@ async function confirmAction(title, message, options = {}) {
 
 async function loadSettings() {
     // Property Info
-    const propertyInfo = JSON.parse(localStorage.getItem('quarto_property_info')) || {
-        propertyName: '',
-        address: ''
-    };
     const nameInput = document.getElementById('propertyName');
     const addressInput = document.getElementById('address');
+
+    const cachedPropertyInfo = (() => {
+        try {
+            const parsed = JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
+            if (parsed && typeof parsed === 'object') {
+                return {
+                    propertyName: String(parsed.propertyName || '').trim(),
+                    address: String(parsed.address || '').trim(),
+                };
+            }
+        } catch (_) {
+            // ignore cache parse errors
+        }
+        return { propertyName: '', address: '' };
+    })();
+
+    let propertyInfo = { ...cachedPropertyInfo };
+
+    if (window.db) {
+        try {
+            const propertySnap = await window.db.collection('public_settings').doc('property').get();
+            if (propertySnap.exists) {
+                const remote = propertySnap.data() || {};
+                const remoteName = String(remote.propertyName || '').trim();
+                const remoteAddress = String(remote.address || '').trim();
+                propertyInfo = { propertyName: remoteName, address: remoteAddress };
+                localStorage.setItem('quarto_property_info', JSON.stringify(propertyInfo));
+            } else if (cachedPropertyInfo.propertyName || cachedPropertyInfo.address) {
+                window.db.collection('public_settings').doc('property').set({
+                    propertyName: cachedPropertyInfo.propertyName,
+                    address: cachedPropertyInfo.address,
+                    updatedAt: new Date().toISOString(),
+                }, { merge: true }).catch((error) => {
+                    console.warn('Could not bootstrap property info to Firestore:', error);
+                });
+            }
+        } catch (error) {
+            console.warn('Could not load property info from Firestore:', error);
+        }
+    }
 
     if (nameInput) nameInput.value = propertyInfo.propertyName;
     if (addressInput) addressInput.value = propertyInfo.address;
@@ -51,6 +91,7 @@ async function loadSettings() {
     if (propertyForm && !document.getElementById('editPropertyBtn')) {
         const btnGroup = document.createElement('div');
         btnGroup.style.display = 'flex';
+        btnGroup.style.flexWrap = 'wrap';
         btnGroup.style.gap = '10px';
         btnGroup.style.marginTop = '15px';
 
@@ -127,6 +168,20 @@ function handlePropertySave(e) {
         address: document.getElementById('address').value.trim()
     };
     localStorage.setItem('quarto_property_info', JSON.stringify(propertyInfo));
+    if (window.db) {
+        window.db.collection('public_settings').doc('property').set({
+            propertyName: propertyInfo.propertyName,
+            address: propertyInfo.address,
+            updatedAt: new Date().toISOString()
+        }, { merge: true }).catch((error) => {
+            console.warn('Could not sync property info to Firestore:', error);
+        });
+    }
+    logRecentActivity({
+        type: 'settings_property_saved',
+        icon: '🏢',
+        text: `Updated property information${propertyInfo.propertyName ? ` for ${propertyInfo.propertyName}` : ''}`,
+    });
     notify('Property information saved successfully!', 'success');
 }
 
@@ -147,5 +202,10 @@ function handlePaymentSettingsSave(e) {
         });
     }
 
+    logRecentActivity({
+        type: 'settings_payment_saved',
+        icon: '⚙️',
+        text: `Updated payment settings (due day: ${paymentSettings.dueDate})`,
+    });
     notify('Payment settings saved successfully!', 'success');
 }

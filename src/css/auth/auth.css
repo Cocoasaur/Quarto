@@ -343,6 +343,39 @@ select:focus {
     text-decoration: underline;
 }
 
+.form-helper {
+    color: #666;
+    font-size: 14px;
+    line-height: 1.6;
+    margin-bottom: 24px;
+}
+
+.form-status {
+    display: none;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.6;
+    margin-bottom: 20px;
+    padding: 12px 14px;
+}
+
+.form-status.show {
+    display: block;
+}
+
+.form-status-success {
+    background: #eef4f8;
+    border-color: rgba(15, 76, 129, 0.18);
+    color: var(--accent-2);
+}
+
+.form-status-error {
+    background: #fff1f2;
+    border-color: rgba(239, 68, 68, 0.2);
+    color: #b91c1c;
+}
+
 /* Register form row (two-column) */
 .form-row-register {
     display: grid;

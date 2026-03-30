@@ -52,6 +52,18 @@
                 </div>
 
                 <div class="form-group">
+                    <label class="form-label" for="regGender">Gender</label>
+                    <select id="regGender" required aria-label="Select your gender">
+                        <option value="">Select your gender</option>
+                        <option value="male">Male</option>
+                        <option value="female">Female</option>
+                        <option value="other">Other</option>
+                        <option value="prefer-not-to-say">Prefer not to say</option>
+                    </select>
+                    <small class="form-error" id="genderError">Please select your gender.</small>
+                </div>
+
+                <div class="form-group">
                     <label class="form-label" for="regPassword">Password</label>
                     <div class="password-input">
                         <input type="password" id="regPassword" placeholder="Create a password"

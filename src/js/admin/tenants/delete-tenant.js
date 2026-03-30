@@ -21,20 +21,278 @@ function normalizeDeleteEmail(value) {
     return String(value || '').trim().toLowerCase();
 }
 
+function normalizeRoomNumberValue(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return '';
+
+    const numeric = Number(text);
+    if (Number.isFinite(numeric) && numeric > 0) return String(numeric);
+
+    return text;
+}
+
+function normalizeRoomKey(value) {
+    return normalizeRoomNumberValue(value).toLowerCase();
+}
+
+function getTenantAssignedRoom(tenantData) {
+    return normalizeRoomNumberValue(
+        tenantData?.room ?? tenantData?.roomNumber ?? tenantData?.roomNo ?? ''
+    );
+}
+
+function buildDeletedTenantDisplayName(tenantData, fallbackName = '') {
+    const firstName = String(tenantData?.firstName || '').trim();
+    const lastName = String(tenantData?.lastName || '').trim();
+    const fromParts = [firstName, lastName].filter(Boolean).join(' ').trim();
+    const fallback = String(fallbackName || '').trim();
+    return fromParts || String(tenantData?.fullName || '').trim() || fallback || 'Tenant';
+}
+
+function isCurrentTenantAssignment(tenant) {
+    const status = String(tenant?.status || tenant?.paymentStatus || '').trim().toLowerCase();
+    return status !== 'past' && status !== 'inactive' && status !== 'deleted';
+}
+
+function getServerTimestampValue() {
+    try {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+    } catch {
+        // ignore and use ISO fallback
+    }
+
+    return new Date().toISOString();
+}
+
+function getRoomNumberValue(roomLike) {
+    return normalizeRoomNumberValue(
+        roomLike?.roomNumber ?? roomLike?.number ?? roomLike?.room ?? roomLike?.roomNo ?? ''
+    );
+}
+
+function findRoomByNumber(roomValue) {
+    const roomKey = normalizeRoomKey(roomValue);
+    if (!roomKey) return null;
+
+    const rooms = Array.isArray(window.rooms) ? window.rooms : [];
+    return rooms.find((room) => normalizeRoomKey(getRoomNumberValue(room)) === roomKey) || null;
+}
+
+async function resolveManagedTenantDocRef(tenantData) {
+    if (!window.db?.collection) return null;
+
+    const managedCollection = window.db.collection('managed_tenants');
+    const directDocId = String(tenantData?._docId || '').trim();
+
+    if (directDocId) {
+        try {
+            const directRef = managedCollection.doc(directDocId);
+            const directSnap = await directRef.get();
+            if (directSnap.exists) return directRef;
+        } catch (error) {
+            console.warn('Could not verify managed_tenants doc by _docId:', error);
+        }
+    }
+
+    const tenantUid = String(tenantData?.uid || '').trim();
+    if (tenantUid) {
+        try {
+            const byUidSnap = await managedCollection.where('uid', '==', tenantUid).limit(1).get();
+            if (!byUidSnap.empty) return byUidSnap.docs[0].ref;
+        } catch (error) {
+            console.warn('Could not query managed_tenants by uid:', error);
+        }
+    }
+
+    const tenantIdRaw = String(tenantData?.id || '').trim();
+    const tenantIdNumeric = Number(tenantIdRaw);
+
+    if (tenantIdRaw) {
+        try {
+            const byStringIdSnap = await managedCollection.where('id', '==', tenantIdRaw).limit(1).get();
+            if (!byStringIdSnap.empty) return byStringIdSnap.docs[0].ref;
+        } catch (error) {
+            console.warn('Could not query managed_tenants by string id:', error);
+        }
+    }
+
+    if (tenantIdRaw && Number.isFinite(tenantIdNumeric)) {
+        try {
+            const byNumericIdSnap = await managedCollection.where('id', '==', tenantIdNumeric).limit(1).get();
+            if (!byNumericIdSnap.empty) return byNumericIdSnap.docs[0].ref;
+        } catch (error) {
+            console.warn('Could not query managed_tenants by numeric id:', error);
+        }
+    }
+
+    const tenantEmail = normalizeDeleteEmail(tenantData?.email);
+    if (tenantEmail) {
+        try {
+            const byEmailSnap = await managedCollection.where('email', '==', tenantEmail).limit(1).get();
+            if (!byEmailSnap.empty) return byEmailSnap.docs[0].ref;
+        } catch (error) {
+            console.warn('Could not query managed_tenants by email:', error);
+        }
+    }
+
+    return null;
+}
+
+async function getRemainingActiveTenantsInRoom(roomValue) {
+    const normalizedRoom = normalizeRoomNumberValue(roomValue);
+    if (!normalizedRoom) return [];
+
+    if (!window.db?.collection) {
+        const cachedTenants = tenantDeleteState?.getTenants ? tenantDeleteState.getTenants() : [];
+        return (Array.isArray(cachedTenants) ? cachedTenants : []).filter((tenant) => {
+            if (!isCurrentTenantAssignment(tenant)) return false;
+            return normalizeRoomKey(tenant?.room ?? tenant?.roomNumber ?? tenant?.roomNo) === normalizeRoomKey(normalizedRoom);
+        });
+    }
+
+    const managedCollection = window.db.collection('managed_tenants');
+    const numericRoom = Number(normalizedRoom);
+    const hasNumeric = Number.isFinite(numericRoom) && numericRoom > 0;
+    const queries = [];
+    const addQuery = (field, value) => {
+        if (value === '' || value === null || value === undefined) return;
+        queries.push(managedCollection.where(field, '==', value).get());
+    };
+
+    ['room', 'roomNumber', 'roomNo'].forEach((field) => {
+        addQuery(field, normalizedRoom);
+        if (hasNumeric) addQuery(field, numericRoom);
+    });
+
+    try {
+        const snapshots = await Promise.all(queries);
+        const docsByPath = new Map();
+
+        snapshots.forEach((snap) => {
+            (snap?.docs || []).forEach((doc) => {
+                if (doc?.ref?.path) docsByPath.set(doc.ref.path, doc);
+            });
+        });
+
+        return [...docsByPath.values()]
+            .map((doc) => ({
+                ...(doc.data() || {}),
+                _docId: String(doc.id || '').trim()
+            }))
+            .filter((tenant) => {
+                if (!isCurrentTenantAssignment(tenant)) return false;
+                return normalizeRoomKey(tenant?.room ?? tenant?.roomNumber ?? tenant?.roomNo) === normalizeRoomKey(normalizedRoom);
+            });
+    } catch (error) {
+        console.warn(`Failed to check remaining tenants for room ${normalizedRoom}.`, error);
+        return null;
+    }
+}
+
+async function markRoomAsVacant(roomValue) {
+    const roomRaw = normalizeRoomNumberValue(roomValue);
+    const roomKey = normalizeRoomKey(roomRaw);
+    if (!roomKey) return false;
+
+    const payload = {
+        availability: 'Vacant',
+        status: 'Vacant',
+        tenantName: '',
+        occupantName: '',
+        updatedAt: getServerTimestampValue()
+    };
+
+    const inMemoryRoom = findRoomByNumber(roomRaw);
+
+    if (window.db?.collection) {
+        try {
+            let updated = false;
+
+            if (inMemoryRoom?.id) {
+                await window.db.collection('rooms').doc(String(inMemoryRoom.id)).set(payload, { merge: true });
+                updated = true;
+            } else {
+                const numericRoom = Number(roomRaw);
+                const querySnapshots = [];
+
+                if (Number.isFinite(numericRoom) && numericRoom > 0) {
+                    querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', numericRoom).limit(1).get());
+                }
+
+                querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', roomRaw).limit(1).get());
+
+                const matchedDoc = querySnapshots.find((snap) => !snap.empty)?.docs?.[0];
+                if (matchedDoc?.ref) {
+                    await matchedDoc.ref.set(payload, { merge: true });
+                    updated = true;
+                }
+            }
+
+            if (updated) {
+                if (typeof window.refreshRoomsData === 'function') {
+                    await window.refreshRoomsData();
+                } else if (inMemoryRoom && typeof window.upsertRoomInMemory === 'function') {
+                    window.upsertRoomInMemory({ ...inMemoryRoom, availability: 'Vacant', status: 'Vacant' }, inMemoryRoom.id);
+                }
+                return true;
+            }
+        } catch (error) {
+            console.warn(`Failed to set room ${roomRaw} to Vacant after tenant delete.`, error);
+        }
+    }
+
+    if (inMemoryRoom && typeof window.upsertRoomInMemory === 'function') {
+        window.upsertRoomInMemory({ ...inMemoryRoom, availability: 'Vacant', status: 'Vacant' }, inMemoryRoom.id);
+        return true;
+    }
+
+    return false;
+}
+
+async function syncAssignedRoomAfterTenantDelete(tenantData) {
+    const assignedRoom = getTenantAssignedRoom(tenantData);
+    if (!assignedRoom) {
+        return { assignedRoom: '', roomVacated: false, roomCheckFailed: false };
+    }
+
+    const remainingTenants = await getRemainingActiveTenantsInRoom(assignedRoom);
+
+    if (remainingTenants === null) {
+        if (typeof window.renderRoomsTable === 'function') {
+            window.renderRoomsTable();
+        }
+        return { assignedRoom, roomVacated: false, roomCheckFailed: true };
+    }
+
+    if (remainingTenants.length > 0) {
+        if (typeof window.renderRoomsTable === 'function') {
+            window.renderRoomsTable();
+        }
+        return { assignedRoom, roomVacated: false, roomCheckFailed: false };
+    }
+
+    const roomVacated = await markRoomAsVacant(assignedRoom);
+    return { assignedRoom, roomVacated, roomCheckFailed: false };
+}
 
 async function deleteTenantClientSide(tenantData) {
     if (!window.db) throw new Error('Firestore not initialized.');
 
     const uid = String(tenantData?.uid || '').trim();
     const docId = String(tenantData?._docId || '').trim();
+    const managedTenantRef = await resolveManagedTenantDocRef(tenantData);
 
-    if (!uid && !docId) {
+    if (!uid && !docId && !managedTenantRef) {
         throw new Error('Tenant identifiers missing.');
     }
 
     const batch = window.db.batch();
 
-    if (docId) {
+    if (managedTenantRef) {
+        batch.delete(managedTenantRef);
+    } else if (docId) {
         batch.delete(window.db.collection('managed_tenants').doc(docId));
     }
 
@@ -69,6 +327,7 @@ function removeTenantRecords(tenantData) {
 
     tenantDeleteState?.saveTenants?.(tenants);
     window.tenants = tenants;
+    window.roomTenants = tenants;
 
     const payments = (tenantDeleteState?.getPayments ? tenantDeleteState.getPayments() : []).filter(payment => {
         const byTenantId = tenantId && String(payment?.tenantId || '') === tenantId;
@@ -93,6 +352,10 @@ function removeTenantRecords(tenantData) {
         if (sameUid || sameEmail) {
             tenantDeleteState.clearActiveSession();
         }
+    }
+
+    if (typeof window.renderRoomsTable === 'function') {
+        window.renderRoomsTable();
     }
 }
 
@@ -120,7 +383,12 @@ window.deleteTenant = function (row) {
 
     const modal = new Modal({
         title: 'Delete Tenant',
-        content: `<p class="delete-tenant-confirmation">Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>? This action is permanent and cannot be undone. The tenant will lose all access to the system.</p>`,
+        content: `
+            <p class="delete-tenant-confirmation">
+                Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>?
+                This action is permanent and cannot be undone. The tenant will lose all access to the system.
+            </p>
+        `,
         width: 'small',
         confirmText: 'Yes, Delete',
         cancelText: 'Cancel',
@@ -137,6 +405,7 @@ window.deleteTenant = function (row) {
                 await deleteTenantClientSide(tenantData);
 
                 removeTenantRecords(tenantData);
+                const roomSync = await syncAssignedRoomAfterTenantDelete(tenantData);
 
                 if (typeof window.reloadTenantsTable === 'function') {
                     await window.reloadTenantsTable();
@@ -144,8 +413,19 @@ window.deleteTenant = function (row) {
                     window.renderTenantsTable();
                 }
 
+                tenantDeleteState?.pushAdminRecentActivity?.({
+                    type: 'tenant_deleted',
+                    icon: '🗑️',
+                    text: `Deleted tenant ${buildDeletedTenantDisplayName(tenantData, tenantName)}`
+                });
+
                 if (typeof window.showNotification === 'function') {
-                    window.showNotification('Tenant deleted successfully. (Auth account will remain but cannot log in).', 'success');
+                    const roomMessage = roomSync?.roomVacated && roomSync?.assignedRoom
+                        ? ` Room ${roomSync.assignedRoom} is now set to Vacant.`
+                        : roomSync?.roomCheckFailed && roomSync?.assignedRoom
+                            ? ` Room ${roomSync.assignedRoom} could not be rechecked automatically, so please verify its status.`
+                            : '';
+                    window.showNotification(`Tenant deleted.${roomMessage}`, 'success');
                 }
 
                 modal.close();

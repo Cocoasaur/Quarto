@@ -73,6 +73,45 @@
             .replace(/'/g, '&#39;');
     }
 
+    async function getPropertyInfoForReceipt() {
+        const cached = (() => {
+            try {
+                const parsed = JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
+                if (parsed && typeof parsed === 'object') {
+                    return {
+                        propertyName: normalizeText(parsed.propertyName),
+                        address: normalizeText(parsed.address),
+                    };
+                }
+            } catch (_) {
+                // ignore cache parse errors
+            }
+            return { propertyName: '', address: '' };
+        })();
+
+        if (!window.db?.collection) return cached;
+
+        try {
+            const snap = await window.db.collection('public_settings').doc('property').get();
+            if (!snap.exists) return cached;
+
+            const remote = snap.data() || {};
+            const resolved = {
+                propertyName: normalizeText(remote.propertyName),
+                address: normalizeText(remote.address),
+            };
+
+            if (resolved.propertyName || resolved.address) {
+                localStorage.setItem('quarto_property_info', JSON.stringify(resolved));
+                return resolved;
+            }
+        } catch (error) {
+            console.warn('Could not load property info for receipt:', error);
+        }
+
+        return cached;
+    }
+
     function getCurrentYmd() {
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone: TENANT_TIME_ZONE,
@@ -265,6 +304,8 @@
             return;
         }
 
+        const propertyInfoPromise = getPropertyInfoForReceipt();
+
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
         const tenantName = payment.tenantName || 'Tenant';
         const tenantRoom = payment.room || 'N/A';
@@ -290,6 +331,10 @@
 
         const totalPaid = allPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
 
+        Promise.resolve(propertyInfoPromise).then((propertyInfo) => {
+            const propertyName = normalizeText(propertyInfo?.propertyName) || 'Boarding House';
+            const propertyAddress = normalizeText(propertyInfo?.address);
+
         const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -299,10 +344,12 @@
 <style>
 body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-width: 850px; margin: 0 auto; line-height: 1.5; }
 .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 50px; }
+.header-left { display: flex; flex-direction: column; gap: 4px; }
 .logo { font-size: 28px; font-weight: 800; display: flex; align-items: center; letter-spacing: -0.5px; }
 .q-dark { color: #1e3a8a; }
 .q-light { color: #3b82f6; }
 .q-sub { font-size: 15px; font-weight: 500; color: #64748b; margin-left: 10px; letter-spacing: 0; position: relative; top: 1px; }
+.property-address { font-size: 12px; color: #94a3b8; max-width: 360px; }
 
 .header-right { text-align: right; }
 .doc-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
@@ -348,9 +395,12 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
 <body>
 
 <div class="header">
-    <div class="logo">
-        <span class="q-dark">Quar</span><span class="q-light">to</span>
-        <span class="q-sub">Boarding House</span>
+    <div class="header-left">
+        <div class="logo">
+            <span class="q-dark">Quar</span><span class="q-light">to</span>
+            <span class="q-sub">${escapeHtml(propertyName)}</span>
+        </div>
+        ${propertyAddress ? `<div class="property-address">${escapeHtml(propertyAddress)}</div>` : ''}
     </div>
     <div class="header-right">
         <div class="doc-title">Payment Receipt</div>
@@ -417,6 +467,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
         if (!printWindow) return;
         printWindow.document.write(html);
         printWindow.document.close();
+        });
     };
 
     /* ── Render ───────────────────────────────────────────────────── */

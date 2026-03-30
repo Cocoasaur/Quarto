@@ -14,7 +14,8 @@ class Modal {
             onClose: null,
             onConfirm: null,
             showFooter: true,
-            showCloseButton: true,
+            // Deprecated: the header close button was removed. Keep the option for backwards compatibility.
+            showCloseButton: false,
             confirmText: 'Confirm',
             cancelText: 'Cancel',
         }, options);
@@ -63,13 +64,6 @@ class Modal {
                     <h2 style="margin: 0; font-size: 17px; font-weight: 600; color: #111827;">
                         ${this.options.title}
                     </h2>
-                    ${this.options.showCloseButton
-                ? `<button class="modal-close-btn" style="
-                            background: none; border: none; cursor: pointer;
-                            font-size: 22px; color: #6b7280; line-height: 1;
-                            padding: 0 4px;
-                        ">&times;</button>`
-                : ''}
                 </div>
 
                 <div class="modal-body" style="padding: 24px; overflow-y: auto; max-height: 60vh;">
@@ -107,11 +101,9 @@ class Modal {
     }
 
     _bindEvents() {
-        const closeBtn = this.overlay.querySelector('.modal-close-btn');
         const cancelBtn = this.overlay.querySelector('.close-action');
         const confirmBtn = this.overlay.querySelector('.confirm-action');
 
-        if (closeBtn) closeBtn.addEventListener('click', () => this.close());
         if (cancelBtn) cancelBtn.addEventListener('click', () => this.close());
 
         if (confirmBtn && this.options.onConfirm) {
@@ -122,6 +114,41 @@ class Modal {
             if (event.key === 'Escape') this.close();
         };
         document.addEventListener('keydown', this._escListener);
+
+        this._enterListener = (event) => {
+            if (event.key !== 'Enter' ||
+                event.defaultPrevented ||
+                event.isComposing ||
+                event.repeat ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey) {
+                return;
+            }
+
+            const target = event.target;
+            if (!(target instanceof HTMLElement) || !this.overlay.contains(target)) return;
+
+            const form = target.closest('form');
+            if (!form) return;
+
+            if (target.closest('[contenteditable="true"]')) return;
+            if (target.matches('textarea, select, button, a, summary')) return;
+            if (target.hasAttribute('disabled') || target.getAttribute('aria-disabled') === 'true') return;
+
+            if (target instanceof HTMLInputElement) {
+                const inputType = String(target.type || '').trim().toLowerCase();
+                if (['button', 'submit', 'reset', 'checkbox', 'radio', 'file'].includes(inputType)) return;
+            }
+
+            const submitBtn = this.overlay.querySelector('.confirm-action');
+            if (!(submitBtn instanceof HTMLButtonElement) || submitBtn.disabled) return;
+
+            event.preventDefault();
+            submitBtn.click();
+        };
+        this.overlay.addEventListener('keydown', this._enterListener);
     }
 
     open() {
@@ -133,6 +160,9 @@ class Modal {
         this.overlay.style.display = 'none';
         document.body.style.overflow = '';
         document.removeEventListener('keydown', this._escListener);
+        if (this._enterListener) {
+            this.overlay.removeEventListener('keydown', this._enterListener);
+        }
 
         window.setTimeout(() => {
             this.overlay?.parentNode?.removeChild(this.overlay);

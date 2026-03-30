@@ -70,6 +70,36 @@ function normalizeStatus(s) {
   return String(s || "pending").toLowerCase();
 }
 
+function formatPromissoryStatusLabel(status) {
+  const labels = {
+    pending: "Pending",
+    approved: "Approved",
+    rejected: "Rejected",
+    cancelled: "Cancelled",
+    closed: "Closed",
+  };
+
+  if (labels[status]) return labels[status];
+  if (!status) return "Pending";
+  return status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+}
+
+function getRequestExplanationText(request) {
+  return safeText(
+    request?.detailedExplaination ||
+    request?.detailedExplanation ||
+    request?.explanation,
+    "No explanation provided."
+  );
+}
+
+function truncateText(value, maxLength = 140) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, Math.max(0, maxLength - 1)).trimEnd()}...`;
+}
+
 function getSortableTimestamp(value) {
   if (!value) return 0;
   if (typeof value === "object" && value !== null && typeof value.toDate === "function") {
@@ -395,29 +425,32 @@ function renderMyRequests() {
     .map((r) => {
       const status = normalizeStatus(r.status);
       const submittedOn = formatDateFromAny(r.createdAt || r.timestamp);
-
       const proposed = formatDateFromAny(r.proposedDate);
       const room = safeText(r.roomNumber);
-
       const canCancel = status === "pending";
+      const statusLabel = formatPromissoryStatusLabel(status);
+      const explanationPreview = truncateText(getRequestExplanationText(r), 150);
+      const amountLabel = safeText(r.dueAmount, "N/A");
 
       return `
         <article class="request-card" data-request-id="${r.id}">
           <div class="request-header">
             <div>
-              <p class="request-title">Promissory Request - ₱${safeText(r.dueAmount, "")}</p>
+              <p class="request-title">Promissory Request - ₱${amountLabel}</p>
               <p class="request-date">Submitted ${submittedOn}</p>
             </div>
             <span class="request-status ${status}">
-              ${status.charAt(0).toUpperCase() + status.slice(1)}
+              ${statusLabel}
             </span>
           </div>
 
-          <p class="request-details">
-            <strong>Room:</strong> ${room}<br>
-            <strong>Reason:</strong> ${safeText(r.reasonCategory)}<br>
+          <p class="request-meta">
+            <strong>Room:</strong> ${room} |
+            <strong>Reason:</strong> ${safeText(r.reasonCategory)} |
             <strong>Proposed Date:</strong> ${proposed}
           </p>
+
+          <p class="request-description-preview">${explanationPreview}</p>
 
           <div class="request-actions">
             <button type="button" class="btn-view-details"
@@ -431,6 +464,8 @@ function renderMyRequests() {
               Cancel Request
             </button>
           </div>
+
+          ${canCancel ? "" : '<p class="request-note">Cancellation is unavailable once admin has reviewed or resolved this request.</p>'}
         </article>
       `;
     })
@@ -464,7 +499,7 @@ function openTenantDetailsModal(requestId) {
 
   const statusEl = document.getElementById("tenantModalStatus");
   statusEl.textContent =
-    status === "pending" ? "Pending Review" : status.charAt(0).toUpperCase() + status.slice(1);
+    status === "pending" ? "Pending Review" : formatPromissoryStatusLabel(status);
   statusEl.className = `request-status ${status}`;
 
   document.getElementById("tenantModalAmount").textContent = safeText(r.dueAmount);
@@ -475,9 +510,7 @@ function openTenantDetailsModal(requestId) {
   document.getElementById("tenantModalOriginalDue").textContent = formatDateFromAny(r.originalDueDate);
   document.getElementById("tenantModalProposedDate").textContent = formatDateFromAny(r.proposedDate);
 
-  const explanation =
-    r.detailedExplaination || r.detailedExplanation || r.explanation || "N/A";
-  document.getElementById("tenantModalExplanation").textContent = safeText(explanation);
+  document.getElementById("tenantModalExplanation").textContent = getRequestExplanationText(r);
 
   document.getElementById("tenantModalSubmittedOn").textContent =
     `Submitted on ${formatDateFromAny(r.createdAt || r.timestamp)}`;

@@ -33,6 +33,48 @@ function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }
 
+function normalizeApprovalState(value) {
+  const normalized = normalizeText(value, 40).toLowerCase();
+  if (normalized === "pending" || normalized === "approved" || normalized === "rejected") {
+    return normalized;
+  }
+  return "";
+}
+
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value));
+}
+
+function buildPendingSubmissionResult({
+  ok = true,
+  pendingId = "",
+  tenantUid = "",
+  status = "pending",
+  skipped = false,
+  reason = "",
+  profileComplete,
+  missingProfileFields,
+} = {}) {
+  const payload = {
+    ok: ok !== false,
+    pendingId: normalizeText(pendingId, 160),
+    tenantUid: normalizeText(tenantUid, 160),
+    status: normalizeApprovalState(status) || "pending",
+    skipped: Boolean(skipped),
+    reason: normalizeText(reason, 160),
+  };
+
+  if (typeof profileComplete === "boolean") {
+    payload.profileComplete = profileComplete;
+  }
+
+  if (Array.isArray(missingProfileFields)) {
+    payload.missingProfileFields = missingProfileFields;
+  }
+
+  return payload;
+}
+
 function deriveNameFromDisplayName(displayName) {
   const raw = normalizeText(displayName, 160);
   if (!raw) return { firstName: "", lastName: "" };
@@ -138,6 +180,43 @@ async function resolveAuthUidForRejection({ tenantUid, email }) {
   return "";
 }
 
+exports.requestTenantPasswordResetEligibility = onCall({ region: REGION }, async (request) => {
+  const email = normalizeEmail(request.data?.email);
+
+  if (!isValidEmail(email)) {
+    throw new HttpsError("invalid-argument", "A valid email is required.");
+  }
+
+  try {
+    const userRecord = await getAuth().getUserByEmail(email);
+    const uid = normalizeText(userRecord?.uid, 160);
+
+    if (!uid) {
+      return { eligible: false };
+    }
+
+    const [tenantSnap, pendingSnap] = await Promise.all([
+      db.collection(COLLECTIONS.TENANTS).doc(uid).get(),
+      db.collection(COLLECTIONS.PENDING_APPLICATION).doc(uid).get(),
+    ]);
+
+    return {
+      eligible: tenantSnap.exists || pendingSnap.exists,
+    };
+  } catch (error) {
+    if (error?.code === "auth/user-not-found") {
+      return { eligible: false };
+    }
+
+    logger.error("Failed to verify tenant password reset eligibility", {
+      email,
+      error: error?.message || String(error),
+    });
+
+    throw new HttpsError("internal", "Unable to verify tenant eligibility right now.");
+  }
+});
+
 exports.submitPendingApplication = onCall({ region: REGION }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
@@ -178,6 +257,24 @@ exports.submitPendingApplication = onCall({ region: REGION }, async (request) =>
   const existingPendingSnap = pendingSnap;
   const pendingData = existingPendingSnap.exists ? existingPendingSnap.data() || {} : {};
   const tenantData = tenantSnap.exists ? tenantSnap.data() || {} : {};
+  const tenantApprovalState = normalizeApprovalState(tenantData.approvalState);
+
+  if (tenantApprovalState === "approved" || tenantApprovalState === "rejected") {
+    logger.info("Pending application submission skipped due to terminal tenant state", {
+      uid,
+      email,
+      status: tenantApprovalState,
+    });
+
+    return buildPendingSubmissionResult({
+      pendingId: existingPendingSnap.exists ? uid : "",
+      tenantUid: uid,
+      status: tenantApprovalState,
+      skipped: true,
+      reason: `tenant-already-${tenantApprovalState}`,
+    });
+  }
+
   const displayNameParts = deriveNameFromDisplayName(token.name);
   const emailNameParts = deriveNameFromEmail(email);
 
@@ -234,13 +331,15 @@ exports.submitPendingApplication = onCall({ region: REGION }, async (request) =>
 
   logger.info("Pending application submitted", { uid, email });
 
-  return {
-    ok: true,
+  return buildPendingSubmissionResult({
     pendingId: uid,
+    tenantUid: uid,
     status: "pending",
+    skipped: false,
+    reason: existingPendingSnap.exists ? "pending-application-updated" : "pending-application-created",
     profileComplete: missingProfileFields.length === 0,
     missingProfileFields,
-  };
+  });
 });
 
 exports.approvePendingApplication = onCall({ region: REGION }, async (request) => {
@@ -354,8 +453,8 @@ exports.approvePendingApplication = onCall({ region: REGION }, async (request) =
         leaseEnd: "",
         duration: "",
         rent: 0,
-        status: "Unpaid",
-        paymentStatus: "Unpaid",
+        status: "No Status",
+        paymentStatus: "No Status",
         registrationDate,
         createdAt,
         updatedAt: now,

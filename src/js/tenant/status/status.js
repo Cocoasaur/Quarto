@@ -33,9 +33,9 @@ function toMillis(value) {
     return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function formatDate(value) {
+function formatDate(value, fallback = 'N/A') {
     const millis = toMillis(value);
-    if (!millis) return 'N/A';
+    if (!millis) return fallback;
 
     try {
         return new Date(millis).toLocaleDateString('en-US', {
@@ -44,8 +44,12 @@ function formatDate(value) {
             day: '2-digit'
         });
     } catch {
-        return 'N/A';
+        return fallback;
     }
+}
+
+function formatMoveInDate(value) {
+    return formatDate(value, 'Not Set');
 }
 
 function setText(id, value, fallback = 'N/A') {
@@ -85,6 +89,9 @@ function mapAccountStatus(rawStatus, hasTenantRecord) {
 function mapPaymentStatus(rawStatus) {
     const key = String(rawStatus || '').trim().toLowerCase();
 
+    if (key === 'no status' || key === 'no_status' || key === 'no-status') {
+        return { label: 'No Status', className: 'badge-no-status' };
+    }
     if (key === 'paid' || key === 'active') {
         return { label: 'Paid', className: 'badge-paid' };
     }
@@ -123,7 +130,7 @@ function mapDownpaymentStatus(rawStatus) {
 
 function derivePaymentStatusFromCharges(rows) {
     const charges = Array.isArray(rows) ? rows : [];
-    if (charges.length === 0) return '';
+    if (charges.length === 0) return 'no status';
 
     if (paymentStatusEngine?.deriveTenantStatus) {
         const todayYmd = paymentStatusEngine.getCurrentYmdInTimezone
@@ -188,12 +195,10 @@ function resolveMoveInValue(managedTenant, tenantProfile) {
     return (
         managedTenant?.checkInDate ||
         tenantProfile?.checkInDate ||
+        managedTenant?.checkIn ||
+        tenantProfile?.checkIn ||
         managedTenant?.checkin ||
         tenantProfile?.checkin ||
-        managedTenant?.registrationDate ||
-        tenantProfile?.registrationDate ||
-        tenantProfile?.createdAt ||
-        managedTenant?.createdAt ||
         null
     );
 }
@@ -236,7 +241,7 @@ function renderStatus({
 }) {
     setText('roomNumber', roomNumber, 'Not Assigned');
     setText('floor', floor, 'N/A');
-    setText('moveInDate', formatDate(moveInDate), 'N/A');
+    setText('moveInDate', formatMoveInDate(moveInDate), 'Not Set');
 
     const account = mapAccountStatus(accountStatus, hasTenantRecord);
     // Suppress error if the specific element was removed natively from HTML
@@ -275,9 +280,9 @@ function renderFallbackFromCache(user) {
     renderStatus({
         roomNumber: cachedTenant.room || '',
         floor: '',
-        moveInDate: cachedTenant.checkin || cachedTenant.registrationDate || null,
+        moveInDate: cachedTenant.checkInDate || cachedTenant.checkIn || cachedTenant.checkin || null,
         accountStatus: approvalState || 'pending',
-        paymentStatus: cachedTenant.status || cachedTenant.paymentStatus || 'pending',
+        paymentStatus: cachedTenant.status || cachedTenant.paymentStatus || 'no status',
         downpaymentStatus: cachedTenant.downpaymentState || 'missing',
         hasTenantRecord: Boolean(cachedTenant.uid || cachedTenant.email)
     });
@@ -305,10 +310,7 @@ function subscribeTenantStatusRealtime(user) {
     };
 
     const renderLiveState = async () => {
-        const roomFromCharges = (liveState.charges || [])
-            .map((charge) => normalizeText(charge?.room))
-            .find(Boolean) || '';
-        const roomNumber = resolveRoomNumber(null, liveState.tenantProfile) || roomFromCharges;
+        const roomNumber = resolveRoomNumber(null, liveState.tenantProfile);
         const floor = await fetchFloorByRoom(roomNumber);
         const moveInDate = resolveMoveInValue(null, liveState.tenantProfile);
         const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
@@ -320,7 +322,7 @@ function subscribeTenantStatusRealtime(user) {
         const paymentStatus = normalizeText(
             billingSnapshot?.paymentStatus
             || derivePaymentStatusFromCharges(liveState.charges || [])
-            || 'pending'
+            || 'no status'
         );
         const downpaymentStatus = normalizeText(
             billingSnapshot?.downpaymentState

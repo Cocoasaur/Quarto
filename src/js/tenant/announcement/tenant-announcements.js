@@ -5,8 +5,11 @@
 
 let currentTypeFilter = 'general';
 let activeAnnouncementId = null;
+let tenantAnnouncementContext = null;
+let tenantAnnouncementContextLoading = false;
 
 const VALID_ANNOUNCEMENT_TABS = new Set(['payment', 'maintenance', 'general']);
+const announcementState = window.QuartoAnnouncements || null;
 
 function safeText(value, fallback = 'N/A') {
     const text = String(value ?? '').trim();
@@ -23,17 +26,7 @@ function escapeHtml(value) {
 }
 
 function toMillis(value) {
-    if (!value) return 0;
-
-    if (typeof value === 'object' && typeof value.toDate === 'function') {
-        const d = value.toDate();
-        return Number.isNaN(d.getTime()) ? 0 : d.getTime();
-    }
-
-    if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+    return announcementState?.toMillis ? announcementState.toMillis(value) : 0;
 }
 
 function formatDateTime(value) {
@@ -95,29 +88,32 @@ function applyFilterFromHash() {
     setActiveAnnouncementButton(hash);
 }
 
+async function ensureTenantAnnouncementContext() {
+    if (!announcementState?.ensureTenantContextLoaded) return null;
+    tenantAnnouncementContextLoading = true;
+
+    try {
+        tenantAnnouncementContext = await announcementState.ensureTenantContextLoaded();
+        return tenantAnnouncementContext;
+    } finally {
+        tenantAnnouncementContextLoading = false;
+    }
+}
+
 function getTenantAnnouncements() {
-    const announcements = JSON.parse(localStorage.getItem('quarto_announcements')) || [];
+    const announcements = announcementState?.getCachedAnnouncements
+        ? announcementState.getCachedAnnouncements()
+        : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
     const deletedAnnouncements = JSON.parse(localStorage.getItem('quarto_tenant_deleted_announcements')) || [];
     const deletedSet = new Set(deletedAnnouncements.map((id) => String(id)));
+    const visibleAnnouncements = announcementState?.getVisibleAnnouncementsForTenant
+        ? announcementState.getVisibleAnnouncementsForTenant({
+            announcements,
+            tenantContext: tenantAnnouncementContext,
+        })
+        : [];
 
-    const user = window.auth && window.auth.currentUser;
-    let tenantFullName = "";
-    let tenantEmail = user && user.email ? user.email.toLowerCase() : "";
-
-    if (window.QuartoState && window.QuartoState.getActiveSession) {
-        const activeSession = window.QuartoState.getActiveSession() || {};
-        tenantFullName = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
-        if (!tenantEmail && activeSession.email) tenantEmail = activeSession.email.toLowerCase();
-    }
-
-    return announcements.filter((announcement) => {
-        if (deletedSet.has(String(announcement.id))) return false;
-        const recipient = String(announcement.recipient || '').toLowerCase();
-        if (recipient.includes('@all')) return true;
-        if (tenantFullName && recipient.includes(tenantFullName)) return true;
-        if (tenantEmail && recipient.includes(tenantEmail)) return true;
-        return false;
-    });
+    return visibleAnnouncements.filter((announcement) => !deletedSet.has(String(announcement.id)));
 }
 
 function getAnnouncementById(id) {
@@ -262,6 +258,11 @@ window.renderTenantAnnouncements = function () {
     const listContainer = document.getElementById('tenantAnnouncementsList');
     if (!listContainer) return;
 
+    if (tenantAnnouncementContextLoading) {
+        listContainer.innerHTML = '<p class="inbox-empty-state">Loading announcements...</p>';
+        return;
+    }
+
     const searchText = (document.getElementById('searchAnnouncements')?.value || '').trim().toLowerCase();
     const priorityFilter = String(document.getElementById('filterPriority')?.value || 'all').toLowerCase();
 
@@ -289,13 +290,10 @@ window.renderTenantAnnouncements = function () {
         });
     }
 
-    filtered.sort((a, b) => toMillis(b.timestamp || b.id) - toMillis(a.timestamp || a.id));
+    filtered.sort((a, b) => toMillis(b.timestamp || b.createdAt || b.id) - toMillis(a.timestamp || a.createdAt || a.id));
 
     if (filtered.length === 0) {
-        listContainer.innerHTML = `
-            <p style="text-align:center; padding:40px; color:#6b7280;">
-                No announcements at this time.
-            </p>`;
+        listContainer.innerHTML = '<p class="inbox-empty-state">No announcements at this time.</p>';
         return;
     }
 
@@ -351,15 +349,28 @@ function bindTenantAnnouncementEvents() {
         }
     });
 
+    if (announcementState?.UPDATE_EVENT) {
+        window.addEventListener(announcementState.UPDATE_EVENT, renderTenantAnnouncements);
+    }
+
+    if (announcementState?.TENANT_CONTEXT_EVENT) {
+        window.addEventListener(announcementState.TENANT_CONTEXT_EVENT, async () => {
+            await ensureTenantAnnouncementContext();
+            renderTenantAnnouncements();
+        });
+    }
+
     window.addEventListener('hashchange', () => {
         applyFilterFromHash();
         renderTenantAnnouncements();
     });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     applyFilterFromHash();
     setActiveAnnouncementButton(currentTypeFilter);
-    renderTenantAnnouncements();
     bindTenantAnnouncementEvents();
+    renderTenantAnnouncements();
+    await ensureTenantAnnouncementContext();
+    renderTenantAnnouncements();
 });

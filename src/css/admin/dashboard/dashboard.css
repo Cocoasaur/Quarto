@@ -173,8 +173,93 @@
 .chart-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     margin-bottom: 20px;
+    gap: 16px;
+}
+
+.chart-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.chart-heading h3 {
+    margin-bottom: 0;
+}
+
+.chart-range-label {
+    margin: 0;
+    color: #64748b;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.chart-toolbar {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.chart-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 999px;
+    background: #eef2ff;
+}
+
+.chart-btn {
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: #42526b;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+    transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chart-btn:hover {
+    background: rgba(15, 76, 129, 0.12);
+}
+
+.chart-btn.active {
+    background: #ffffff;
+    color: #0f4c81;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.chart-nav {
+    display: inline-flex;
+    gap: 8px;
+}
+
+.chart-nav-btn {
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #1e293b;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 14px;
+    transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.chart-nav-btn:hover:not(:disabled) {
+    border-color: #0f4c81;
+    color: #0f4c81;
+    background: #f8fbff;
+}
+
+.chart-nav-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
 }
 
 .chart-title {
@@ -274,9 +359,15 @@
 /* Activity Item Styles */
 .activity-item {
     display: flex;
+    align-items: flex-start;
     gap: 15px;
     padding: 12px 0;
     border-bottom: 1px solid #f3f4f6;
+}
+
+.activity-body {
+    flex: 1;
+    min-width: 0;
 }
 
 .activity-icon {
@@ -299,6 +390,23 @@
 .activity-time {
     font-size: 12px;
     color: #9ca3af;
+}
+
+.activity-dismiss {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 2px 0 0;
+    flex-shrink: 0;
+    transition: color 0.2s ease;
+}
+
+.activity-dismiss:hover {
+    color: #334155;
 }
 
 /* Due Soon Item Styles */
@@ -461,6 +569,15 @@
     .chart-card {
         padding: 20px;
     }
+
+    .chart-header {
+        flex-direction: column;
+    }
+
+    .chart-toolbar {
+        width: 100%;
+        align-items: stretch;
+    }
 }
 
 /* Tablets */
@@ -502,6 +619,24 @@
     .chart-card {
         padding: 18px;
     }
+
+    .chart-controls,
+    .chart-nav {
+        width: 100%;
+    }
+
+    .chart-controls {
+        justify-content: space-between;
+        border-radius: 18px;
+    }
+
+    .chart-nav {
+        justify-content: space-between;
+    }
+
+    .chart-nav-btn {
+        flex: 1;
+    }
 }
 
 /* Mobile */
@@ -536,6 +671,11 @@
 
     .chart-card h3 {
         font-size: 16px;
+    }
+
+    .chart-btn {
+        flex: 1 1 calc(33.333% - 6px);
+        text-align: center;
     }
 
     .top-bar {

@@ -18,9 +18,22 @@ function escapeTenantView(value, fallback = 'N/A') {
 
 function formatRegistrationDate(value) {
     if (!value) return 'N/A';
+    if (typeof value === 'object' && typeof value.toDate === 'function') {
+        const dateFromTimestamp = value.toDate();
+        if (!Number.isNaN(dateFromTimestamp.getTime())) {
+            return dateFromTimestamp.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+        }
+    }
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function formatGenderLabel(value) {
+    const normalized = String(value || '').trim().toLowerCase();
+    if (!normalized) return 'N/A';
+    if (normalized === 'prefer-not-to-say') return 'Prefer not to say';
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 
 window.viewTenant = function (row) {
@@ -68,6 +81,10 @@ window.viewTenant = function (row) {
                             <span class="info-value">${escapeTenantView(tenant.phone)}</span>
                         </div>
                         <div class="info-row">
+                            <span class="info-label">Gender:</span>
+                            <span class="info-value">${escapeTenantView(formatGenderLabel(tenant.gender))}</span>
+                        </div>
+                        <div class="info-row">
                             <span class="info-label">Registration Date:</span>
                             <span class="info-value">${escapeTenantView(formatRegistrationDate(tenant.registrationDate || tenant.createdAt))}</span>
                         </div>
@@ -109,7 +126,7 @@ window.viewTenant = function (row) {
         title: 'Tenant Information',
         content: contentHtml,
         width: 'large',
-        showFooter: false,
+        showFooter: true,
         cancelText: 'Close'
     });
 

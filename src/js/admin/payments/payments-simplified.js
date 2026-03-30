@@ -49,6 +49,49 @@
             .replace(/'/g, '&#39;');
     }
 
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
+
+    async function getPropertyInfoForReceipt() {
+        const cached = (() => {
+            try {
+                const parsed = JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
+                if (parsed && typeof parsed === 'object') {
+                    return {
+                        propertyName: normalizeText(parsed.propertyName),
+                        address: normalizeText(parsed.address),
+                    };
+                }
+            } catch (_) {
+                // ignore cache parse errors
+            }
+            return { propertyName: '', address: '' };
+        })();
+
+        if (!window.db?.collection) return cached;
+
+        try {
+            const snap = await window.db.collection('public_settings').doc('property').get();
+            if (!snap.exists) return cached;
+
+            const remote = snap.data() || {};
+            const resolved = {
+                propertyName: normalizeText(remote.propertyName),
+                address: normalizeText(remote.address),
+            };
+
+            if (resolved.propertyName || resolved.address) {
+                localStorage.setItem('quarto_property_info', JSON.stringify(resolved));
+                return resolved;
+            }
+        } catch (error) {
+            console.warn('Could not load property info for receipt:', error);
+        }
+
+        return cached;
+    }
+
     function getCurrentYmd() {
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone: TIME_ZONE,
@@ -436,6 +479,12 @@
                         updatedAt: getServerTimestamp(),
                     });
 
+                    window.QuartoState?.pushAdminRecentActivity?.({
+                        type: 'payment_entry_added',
+                        icon: '🧾',
+                        text: `Added payment entry for ${normalizeText(tenantName || 'Tenant')} (${formatCurrency(roundMoney(amount))})`,
+                    });
+
                     await updateTenantPaymentStatus(tenantUid);
                     modal.close();
                     notify('Payment added successfully.', 'success');
@@ -472,14 +521,14 @@
 
         const sc = getStatusClass(payment.status);
 
-        const modal = new Modal({
-            title: 'Payment Details',
-            width: 'medium',
-            showFooter: false,
-            cancelText: 'Close',
-            content: `
-                <div class="payment-view-modal">
-                    <div class="pvm-header-row">
+	        const modal = new Modal({
+	            title: 'Payment Details',
+	            width: 'medium',
+	            showFooter: true,
+	            cancelText: 'Close',
+	            content: `
+	                <div class="payment-view-modal">
+	                    <div class="pvm-header-row">
                         <div class="pvm-name">${escapeHtml(payment.tenantName || 'Unknown Tenant')}</div>
                         <span class="pvm-status-badge payment-status ${sc}">${escapeHtml(payment.status)}</span>
                     </div>
@@ -509,12 +558,15 @@
 
     /* ── Print Receipt ───────────────────────────────────────────── */
 
-    window.printPaymentReceipt = function (paymentId) {
+    window.printPaymentReceipt = async function (paymentId) {
         const payment = pageState.payments.find((p) => p.id === paymentId);
         if (!payment) { notify('Payment record not found.', 'error'); return; }
 
         const tenant = pageState.tenants.find((t) => t.uid === payment.tenantUid) || {};
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+        const propertyInfo = await getPropertyInfoForReceipt();
+        const propertyName = normalizeText(propertyInfo?.propertyName) || 'Boarding House';
+        const propertyAddress = normalizeText(propertyInfo?.address);
 
         // Get ALL payments for this tenant
         const tenantPayments = pageState.payments
@@ -544,10 +596,12 @@
 <style>
 body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-width: 850px; margin: 0 auto; line-height: 1.5; }
 .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 50px; }
+.header-left { display: flex; flex-direction: column; gap: 4px; }
 .logo { font-size: 28px; font-weight: 800; display: flex; align-items: center; letter-spacing: -0.5px; }
 .q-dark { color: #1e3a8a; }
 .q-light { color: #3b82f6; }
 .q-sub { font-size: 15px; font-weight: 500; color: #64748b; margin-left: 10px; letter-spacing: 0; position: relative; top: 1px; }
+.property-address { font-size: 12px; color: #94a3b8; max-width: 360px; }
 
 .header-right { text-align: right; }
 .doc-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
@@ -593,9 +647,12 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
 <body>
 
 <div class="header">
-    <div class="logo">
-        <span class="q-dark">Quar</span><span class="q-light">to</span>
-        <span class="q-sub">Boarding House</span>
+    <div class="header-left">
+        <div class="logo">
+            <span class="q-dark">Quar</span><span class="q-light">to</span>
+            <span class="q-sub">${escapeHtml(propertyName)}</span>
+        </div>
+        ${propertyAddress ? `<div class="property-address">${escapeHtml(propertyAddress)}</div>` : ''}
     </div>
     <div class="header-right">
         <div class="doc-title">Payment Record</div>
@@ -722,6 +779,11 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                     }, { merge: true });
 
                     await updateTenantPaymentStatus(payment.tenantUid);
+                    logRecentActivity({
+                        type: 'payment_marked_paid',
+                        icon: '✅',
+                        text: `Marked payment as paid for ${normalizeText(payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                    });
                     modal.close();
                     notify('Payment marked as paid.', 'success');
                     await refresh();
@@ -759,6 +821,11 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                 try {
                     await window.db.collection('managed_payments').doc(paymentId).delete();
                     await updateTenantPaymentStatus(payment.tenantUid);
+                    logRecentActivity({
+                        type: 'payment_deleted',
+                        icon: '🗑️',
+                        text: `Deleted payment for ${normalizeText(payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                    });
                     modal.close();
                     notify('Payment deleted.', 'success');
                     await refresh();

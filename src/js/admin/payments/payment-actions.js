@@ -37,6 +37,10 @@
         });
     }
 
+    function logRecentActivity(entry) {
+        window.QuartoState?.pushAdminRecentActivity?.(entry);
+    }
+
     function getCurrentYmdInTimezone(timeZone = TIME_ZONE) {
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone,
@@ -71,6 +75,45 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    async function getPropertyInfoForReceipt() {
+        const cached = (() => {
+            try {
+                const parsed = JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
+                if (parsed && typeof parsed === 'object') {
+                    return {
+                        propertyName: normalizeText(parsed.propertyName),
+                        address: normalizeText(parsed.address),
+                    };
+                }
+            } catch (_) {
+                // ignore cache parse errors
+            }
+            return { propertyName: '', address: '' };
+        })();
+
+        if (!window.db?.collection) return cached;
+
+        try {
+            const snap = await window.db.collection('public_settings').doc('property').get();
+            if (!snap.exists) return cached;
+
+            const remote = snap.data() || {};
+            const resolved = {
+                propertyName: normalizeText(remote.propertyName),
+                address: normalizeText(remote.address),
+            };
+
+            if (resolved.propertyName || resolved.address) {
+                localStorage.setItem('quarto_property_info', JSON.stringify(resolved));
+                return resolved;
+            }
+        } catch (error) {
+            console.warn('Could not load property info for receipt:', error);
+        }
+
+        return cached;
     }
 
     function getStatusClass(status) {
@@ -496,6 +539,11 @@
 
                 try {
                     await callVoidPayment(paymentId, reason);
+                    logRecentActivity({
+                        type: 'payment_voided',
+                        icon: '↩️',
+                        text: `Voided payment for ${normalizeText(payment.tenantName || 'Tenant')} (${formatCurrency(payment.totalAmount)})`,
+                    });
                     modal.close();
                     notify('Payment voided successfully.', 'success');
                     if (typeof state.refresh === 'function') {
@@ -516,12 +564,16 @@
         modal.open();
     };
 
-    window.printPaymentEventReceipt = function (paymentId) {
+    window.printPaymentEventReceipt = async function (paymentId) {
         const payment = findPaymentEvent(paymentId);
         if (!payment) {
             notify('Payment event not found.', 'error');
             return;
         }
+
+        const propertyInfo = await getPropertyInfoForReceipt();
+        const propertyName = normalizeText(propertyInfo?.propertyName) || 'Boarding House';
+        const propertyAddress = normalizeText(propertyInfo?.address);
 
         const chargeLookup = getChargeLookup();
         const allocations = Array.isArray(payment.allocations) ? payment.allocations : [];
@@ -552,6 +604,10 @@
 <style>
 body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
 .header { display:flex; justify-content:space-between; margin-bottom: 18px; }
+.brand { display: flex; flex-direction: column; gap: 2px; }
+.property-name { font-size: 14px; font-weight: 700; }
+.property-address { font-size: 12px; color: #475569; max-width: 340px; }
+.header-right { text-align: right; }
 .title { font-size: 20px; font-weight: 700; }
 .meta { font-size: 12px; color: #475569; }
 .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; margin-bottom: 16px; }
@@ -568,8 +624,14 @@ th { text-align:left; padding:8px 10px; }
 </head>
 <body>
 <div class="header">
-    <div class="title">Payment Receipt</div>
-    <div class="meta">Printed: ${escapeHtml(printedOn)}</div>
+    <div class="brand">
+        <div class="property-name">${escapeHtml(propertyName)}</div>
+        ${propertyAddress ? `<div class="property-address">${escapeHtml(propertyAddress)}</div>` : ''}
+    </div>
+    <div class="header-right">
+        <div class="title">Payment Receipt</div>
+        <div class="meta">Printed: ${escapeHtml(printedOn)}</div>
+    </div>
 </div>
 <div class="grid">
     <div><div class="label">Payment ID</div><div class="value">${escapeHtml(payment.id)}</div></div>

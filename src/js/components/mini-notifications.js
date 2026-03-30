@@ -9,13 +9,21 @@
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const ANNOUNCEMENTS_STORAGE_KEY = 'quarto_announcements';
+    const PROFILE_UPDATES_STORAGE_KEY = 'quarto_admin_notifications';
     const PENDING_APPROVALS_STORAGE_KEY = 'quarto_pending_approvals';
     const ADMIN_DISMISSED_KEY = 'quarto_admin_dismissed_notifications';
     const TENANT_DISMISSED_KEY = 'quarto_tenant_dismissed_notifications';
     const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
     const PROMISSORY_COLLECTION = 'promissory_request';
-    const ANNOUNCEMENTS_COLLECTION = 'managed_announcements';
+    const ADMIN_NOTIFICATIONS_COLLECTION = 'admin_notifications';
     const PENDING_APPROVAL_COLLECTIONS = ['pendingApproval'];
+    const announcementState = window.QuartoAnnouncements || null;
+    const PROFILE_UPDATE_FIELD_LABELS = {
+        firstName: 'First Name',
+        lastName: 'Last Name',
+        phone: 'Phone',
+        gender: 'Gender',
+    };
 
     function toMillis(value) {
         if (!value) return 0;
@@ -78,6 +86,19 @@
             console.warn('Failed to parse JSON array from localStorage:', error);
             return [];
         }
+    }
+
+    function normalizeChangedFields(fields) {
+        return Array.isArray(fields)
+            ? fields
+                .map((field) => String(field || '').trim())
+                .filter((field) => Object.prototype.hasOwnProperty.call(PROFILE_UPDATE_FIELD_LABELS, field))
+            : [];
+    }
+
+    function formatChangedFields(fields) {
+        const labels = normalizeChangedFields(fields).map((field) => PROFILE_UPDATE_FIELD_LABELS[field]);
+        return labels.length > 0 ? labels.join(', ') : 'Profile';
     }
 
     function setLocalArrayStorage(key, rows) {
@@ -196,12 +217,6 @@
         pendingSnapshotsByCollection.clear();
     }
 
-    function matchesTenantUid(record, tenantUid) {
-        if (!tenantUid) return false;
-        const ownerUid = String(record?.tenantID || record?.tenantId || record?.uid || '').trim();
-        return ownerUid === tenantUid;
-    }
-
     function startRealtimeDataSync({ isTenant, user, render }) {
         if (!window.db) return;
 
@@ -212,6 +227,7 @@
             setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
             setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
             if (!isTenant) {
+                setLocalArrayStorage(PROFILE_UPDATES_STORAGE_KEY, []);
                 setLocalArrayStorage(PENDING_APPROVALS_STORAGE_KEY, []);
             }
             return;
@@ -220,18 +236,6 @@
         const tenantUid = String(activeUser?.uid || getCurrentTenantUid()).trim();
 
         if (isTenant) {
-            pushRealtimeUnsubscriber(
-                window.db.collection(ANNOUNCEMENTS_COLLECTION).onSnapshot(
-                    (snapshot) => {
-                        setLocalArrayStorage(ANNOUNCEMENTS_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                        render();
-                    },
-                    (error) => {
-                        console.warn('Failed to sync announcements for mini notifications:', error);
-                    }
-                )
-            );
-
             if (!tenantUid) {
                 setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
                 setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
@@ -240,9 +244,11 @@
             }
 
             pushRealtimeUnsubscriber(
-                window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
+                window.db.collection(SUPPORT_TICKETS_COLLECTION)
+                    .where('tenantID', '==', tenantUid)
+                    .onSnapshot(
                     (snapshot) => {
-                        const rows = serializeSnapshotRows(snapshot).filter((row) => matchesTenantUid(row, tenantUid));
+                        const rows = serializeSnapshotRows(snapshot);
                         setLocalArrayStorage(TICKETS_STORAGE_KEY, rows);
                         render();
                     },
@@ -253,9 +259,11 @@
             );
 
             pushRealtimeUnsubscriber(
-                window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
+                window.db.collection(PROMISSORY_COLLECTION)
+                    .where('tenantID', '==', tenantUid)
+                    .onSnapshot(
                     (snapshot) => {
-                        const rows = serializeSnapshotRows(snapshot).filter((row) => matchesTenantUid(row, tenantUid));
+                        const rows = serializeSnapshotRows(snapshot);
                         setLocalArrayStorage(PROMISSORY_STORAGE_KEY, rows);
                         render();
                     },
@@ -290,6 +298,20 @@
                     console.warn('Failed to sync admin promissory requests for mini notifications:', error);
                 }
             )
+        );
+
+        pushRealtimeUnsubscriber(
+            window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
+                .where('type', '==', 'tenant_profile_updated')
+                .onSnapshot(
+                    (snapshot) => {
+                        setLocalArrayStorage(PROFILE_UPDATES_STORAGE_KEY, serializeSnapshotRows(snapshot));
+                        render();
+                    },
+                    (error) => {
+                        console.warn('Failed to sync admin profile updates for mini notifications:', error);
+                    }
+                )
         );
 
         PENDING_APPROVAL_COLLECTIONS.forEach((collectionName) => {
@@ -367,40 +389,6 @@
         localStorage.removeItem(legacyReadKey);
     }
 
-    function getTenantAudienceTokens() {
-        const currentUser = window.auth?.currentUser || null;
-        const tokens = [];
-
-        if (currentUser?.email) {
-            const email = currentUser.email.trim().toLowerCase();
-            tokens.push(email);
-            const emailName = email.split('@')[0];
-            if (emailName) tokens.push(`@${emailName}`);
-        }
-
-        if (currentUser?.displayName) {
-            const display = currentUser.displayName.trim().toLowerCase();
-            if (display) {
-                tokens.push(display);
-                tokens.push(`@${display.replace(/\s+/g, '_')}`);
-            }
-        }
-
-        if (window.QuartoState?.getActiveSession) {
-            const activeSession = window.QuartoState.getActiveSession() || {};
-            const full = [activeSession.firstName, activeSession.lastName].filter(Boolean).join(' ').toLowerCase();
-            if (full) {
-                tokens.push(full);
-                tokens.push(`@${full.replace(/\s+/g, '_')}`);
-            }
-            if (activeSession.email) {
-                tokens.push(activeSession.email.toLowerCase());
-            }
-        }
-
-        return tokens;
-    }
-
     function getCurrentTenantUid() {
         const authUid = String(window.auth?.currentUser?.uid || '').trim();
         if (authUid) return authUid;
@@ -417,28 +405,52 @@
             || normalized === 'closed';
     }
 
-    function isAnnouncementForTenant(announcement, audienceTokens) {
-        const recipientRaw = safeText(announcement.recipient, '@all').toLowerCase();
+    function isAnnouncementForTenant(announcement, tenantIdentity = {}) {
+        const visibility = String(
+            announcement?.visibility
+            || (announcement?.recipientTenantUid || announcement?.recipientTenantEmail ? 'private' : '')
+        ).trim().toLowerCase();
+        const recipientRaw = safeText(announcement?.recipient, '@all').trim().toLowerCase();
+        const recipientTenantUid = String(announcement?.recipientTenantUid || '').trim();
+        const recipientTenantEmail = safeText(announcement?.recipientTenantEmail, '').trim().toLowerCase();
+        const tenantUid = String(tenantIdentity?.uid || '').trim();
+        const tenantEmail = safeText(tenantIdentity?.email, '').trim().toLowerCase();
 
-        if (!recipientRaw || recipientRaw.includes('@all')) return true;
-        if (!recipientRaw.startsWith('@')) return true;
-
-        if (audienceTokens.length === 0) return true;
-        return audienceTokens.some((token) => recipientRaw.includes(token));
+        if (visibility === 'public' || !recipientRaw || recipientRaw === '@all') return true;
+        if (recipientTenantUid && tenantUid) return recipientTenantUid === tenantUid;
+        if (recipientTenantEmail && tenantEmail) return recipientTenantEmail === tenantEmail;
+        return false;
     }
 
     function buildTenantPopupItems() {
-        const announcements = parseJSONArray(localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY));
+        const announcements = announcementState?.getCachedAnnouncements
+            ? announcementState.getCachedAnnouncements()
+            : parseJSONArray(localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY));
         const deletedAnnouncements = parseJSONArray(localStorage.getItem('quarto_tenant_deleted_announcements'));
         const deletedSet = new Set(deletedAnnouncements.map((id) => String(id)));
-        const audienceTokens = getTenantAudienceTokens();
+        const currentUser = window.auth?.currentUser || null;
+        const activeSession = window.QuartoState?.getActiveSession?.() || null;
+        const tenantContext = announcementState?.getCachedTenantContext
+            ? announcementState.getCachedTenantContext({ user: currentUser, session: activeSession })
+            : null;
         const tenantUid = getCurrentTenantUid();
         const tickets = parseJSONArray(localStorage.getItem(TICKETS_STORAGE_KEY));
         const promissory = parseJSONArray(localStorage.getItem(PROMISSORY_STORAGE_KEY));
 
-        const announcementItems = announcements
+        const visibleAnnouncements = announcementState?.getVisibleAnnouncementsForTenant
+            ? announcementState.getVisibleAnnouncementsForTenant({
+                announcements,
+                user: currentUser,
+                session: activeSession,
+                tenantContext,
+            })
+            : announcements.filter((announcement) => isAnnouncementForTenant(announcement, {
+                uid: tenantUid,
+                email: currentUser?.email || activeSession?.email,
+            }));
+
+        const announcementItems = visibleAnnouncements
             .filter((announcement) => !deletedSet.has(String(announcement.id)))
-            .filter((announcement) => isAnnouncementForTenant(announcement, audienceTokens))
             .map((announcement) => {
                 const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
 
@@ -454,8 +466,8 @@
                     key: `announcement:${announcement.id}`,
                     title: safeText(announcement.subject, 'Announcement'),
                     subtitle: `${category} · New announcement from Admin`,
-                    timestampValue: announcement.timestamp || announcement.scheduleDate || announcement.id,
-                    timestampLabel: formatTimestamp(announcement.timestamp || announcement.scheduleDate || announcement.id),
+                    timestampValue: announcement.timestamp || announcement.createdAt || announcement.id,
+                    timestampLabel: formatTimestamp(announcement.timestamp || announcement.createdAt || announcement.id),
                     link: `../tenant/inbox.html#${targetTab}`,
                 };
             });
@@ -543,6 +555,7 @@
         const tenantMap = getTenantMapById();
         const tickets = parseJSONArray(localStorage.getItem(TICKETS_STORAGE_KEY));
         const promissory = parseJSONArray(localStorage.getItem(PROMISSORY_STORAGE_KEY));
+        const profileUpdates = parseJSONArray(localStorage.getItem(PROFILE_UPDATES_STORAGE_KEY));
 
         const ticketItems = tickets
             .map((item) => {
@@ -610,7 +623,25 @@
             })
             .filter(Boolean);
 
-        return [...ticketItems, ...promissoryItems, ...pendingItems].sort((a, b) => toMillis(b.timestampValue) - toMillis(a.timestampValue));
+        const profileUpdateItems = profileUpdates
+            .map((item) => {
+                const id = String(item.id || '').trim();
+                if (!id) return null;
+                if (String(item.type || '').trim() !== 'tenant_profile_updated') return null;
+
+                return {
+                    key: `profile-update:${id}`,
+                    title: `${safeText(item.tenantName, 'Unknown Tenant')} updated profile`,
+                    subtitle: `Changed: ${formatChangedFields(item.changedFields)}`,
+                    timestampValue: item.createdAt || item.updatedAt || item.timestamp,
+                    timestampLabel: formatTimestamp(item.createdAt || item.updatedAt || item.timestamp),
+                    link: '../admin/inbox.html#profile-updates',
+                };
+            })
+            .filter(Boolean);
+
+        return [...ticketItems, ...promissoryItems, ...pendingItems, ...profileUpdateItems]
+            .sort((a, b) => toMillis(b.timestampValue) - toMillis(a.timestampValue));
     }
 
     function dismissNotification({ isTenant, itemKey }) {
@@ -683,6 +714,7 @@
         if (!storageKey) return false;
 
         if (storageKey === TICKETS_STORAGE_KEY || storageKey === PROMISSORY_STORAGE_KEY) return true;
+        if (storageKey === PROFILE_UPDATES_STORAGE_KEY) return true;
         if (storageKey === PENDING_APPROVALS_STORAGE_KEY) return true;
         if (storageKey === getDismissedStorageKey(isTenant)) return true;
         if (storageKey === getLegacyReadKey(isTenant)) return true;
@@ -751,10 +783,22 @@
             }
         });
 
+        if (announcementState?.UPDATE_EVENT) {
+            window.addEventListener(announcementState.UPDATE_EVENT, render);
+        }
+
+        if (announcementState?.TENANT_CONTEXT_EVENT) {
+            window.addEventListener(announcementState.TENANT_CONTEXT_EVENT, render);
+        }
+
         window.addEventListener('focus', render);
 
         const syncRealtimeAndRender = (user) => {
             startRealtimeDataSync({ isTenant, user, render });
+            if (isTenant && announcementState?.ensureTenantContextLoaded) {
+                announcementState.ensureTenantContextLoaded({ user }).finally(render);
+                return;
+            }
             render();
         };
 

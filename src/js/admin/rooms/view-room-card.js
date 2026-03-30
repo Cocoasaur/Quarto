@@ -189,8 +189,8 @@ window.viewRoomDetails = function (roomId) {
         title: `Room Details - Room ${roomNumberText}`,
         content: contentHtml,
         width: 'large', // Need a wider modal for this layout
-        showCloseButton: true,
-        showFooter: false // No footer actions, buttons are inside
+        showFooter: true,
+        cancelText: 'Close'
     });
 
     modal.open();

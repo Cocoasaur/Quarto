@@ -43,6 +43,15 @@
         return Number(Math.max(0, Number.isFinite(parsed) ? parsed : 0).toFixed(2));
     }
 
+    function formatCurrency(value) {
+        return Number(value || 0).toLocaleString('en-PH', {
+            style: 'currency',
+            currency: 'PHP',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
+
     window.showRecordPaymentModal = function (tenantData) {
         const tenantUid = normalizeText(tenantData?.uid);
         if (!tenantUid) {
@@ -138,6 +147,11 @@
                     });
 
                     modal.close();
+                    window.QuartoState?.pushAdminRecentActivity?.({
+                        type: 'payment_recorded',
+                        icon: '💵',
+                        text: `Recorded payment for ${normalizeText(tenantName)} (${formatCurrency(roundMoney(amount))})`,
+                    });
                     notify('Payment posted successfully.', 'success');
 
                     // Update tenant status

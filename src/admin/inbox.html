@@ -9,9 +9,10 @@
     <link rel="stylesheet" href="../css/components/sidebar.css">
     <link rel="stylesheet" href="../css/components/topbar.css">
     <link rel="stylesheet" href="../css/admin/notifications/notifications.css">
-    <link rel="stylesheet" href="../css/admin/promissory/promissory.css">
     <link rel="stylesheet" href="../css/components/modal.css">
     <link rel="stylesheet" href="../css/notifications/add-announcement.css">
+    <script src="../js/shared/local-state.js"></script>
+    <script src="../js/shared/announcements.js"></script>
     <script src="../js/layout.js" defer></script>
 </head>
 
@@ -20,7 +21,7 @@
         <div class="page-header">
             <div class="title-group">
                 <h1 class="page-title">Inbox</h1>
-                <p class="page-subtitle">Monitor announcements, tenant tickets, and promissory notes in one place.</p>
+                <p class="page-subtitle">Monitor announcements, profile updates, tenant tickets, and promissory notes in one place.</p>
             </div>
             <div class="header-actions">
                 <button class="btn-primary" id="addAnnouncementBtn">+ Add Announcement</button>
@@ -34,6 +35,7 @@
         <div class="tabs-container">
             <div class="tabs-header">
                 <button class="tab-btn active" onclick="switchInboxTab('announcements', event)">Announcements</button>
+                <button class="tab-btn" onclick="switchInboxTab('profile-updates', event)">Profile Updates</button>
                 <button class="tab-btn" onclick="switchInboxTab('tickets', event)">Tickets</button>
                 <button class="tab-btn" onclick="switchInboxTab('promissory-notes', event)">Promissory Notes</button>
             </div>
@@ -41,6 +43,11 @@
             <div class="tab-content active" id="announcements-tab">
                 <div class="inbox-card-list" id="announcementsCards"></div>
                 <p class="inbox-empty-state" id="announcementsEmpty">No announcements at this time.</p>
+            </div>
+
+            <div class="tab-content" id="profile-updates-tab">
+                <div class="inbox-card-list" id="profileUpdatesCards"></div>
+                <p class="inbox-empty-state" id="profileUpdatesEmpty">No tenant profile updates yet.</p>
             </div>
 
             <div class="tab-content" id="tickets-tab">
@@ -56,7 +63,7 @@
     </main>
 
     <!-- Announcement details modal -->
-    <div id="adminAnnouncementDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+    <div id="adminAnnouncementDetailsModal" class="request-details-modal admin-inbox-modal" role="dialog" aria-modal="true"
         aria-labelledby="adminAnnouncementModalTitle">
         <div class="request-details-modal-content inbox-detail-modal-content">
             <div class="request-modal-header">
@@ -103,7 +110,7 @@
     </div>
 
     <!-- Ticket details modal -->
-    <div id="adminTicketDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+    <div id="adminTicketDetailsModal" class="request-details-modal admin-inbox-modal" role="dialog" aria-modal="true"
         aria-labelledby="adminTicketModalTitle">
         <div class="request-details-modal-content inbox-detail-modal-content">
             <div class="request-modal-header">
@@ -112,6 +119,10 @@
                     aria-label="Close modal">&times;</button>
             </div>
             <div class="request-modal-body">
+                <div class="request-detail-row">
+                    <span class="detail-label">Status</span>
+                    <span class="request-status pending" id="adminTicketModalStatus">Pending</span>
+                </div>
                 <div class="inbox-detail-grid">
                     <div class="detail-box">
                         <span class="detail-label">Tenant Name</span>
@@ -132,10 +143,6 @@
                     <div class="detail-box">
                         <span class="detail-label">Priority</span>
                         <span class="detail-value" id="adminTicketModalPriority">N/A</span>
-                    </div>
-                    <div class="detail-box">
-                        <span class="detail-label">Status</span>
-                        <span class="detail-value" id="adminTicketModalStatus">N/A</span>
                     </div>
                     <div class="detail-box">
                         <span class="detail-label">Submitted Date</span>
@@ -165,19 +172,13 @@
     </div>
 
     <!-- Promissory request details modal -->
-    <div id="adminRequestDetailsModal" class="request-details-modal" role="dialog" aria-modal="true"
+    <div id="adminRequestDetailsModal" class="request-details-modal admin-inbox-modal" role="dialog" aria-modal="true"
         aria-labelledby="adminRequestModalTitle">
-        <div class="request-details-modal-content">
-            <div class="request-modal-header tenant-header">
-                <div>
-                    <h3 id="adminRequestModalTitle" class="tenant-heading">Promissory Request Details</h3>
-                    <p class="tenant-email" id="adminModalTenantEmail">N/A</p>
-                </div>
-                <div class="request-modal-header-actions">
-                    <span class="tenant-name" id="adminModalTenantName">Unknown Tenant</span>
-                    <button type="button" class="modal-x-btn" id="adminModalXBtn"
-                        aria-label="Close modal">&times;</button>
-                </div>
+        <div class="request-details-modal-content inbox-detail-modal-content">
+            <div class="request-modal-header">
+                <h3 id="adminRequestModalTitle">Promissory Request Details</h3>
+                <button type="button" class="modal-x-btn" id="adminModalXBtn"
+                    aria-label="Close modal">&times;</button>
             </div>
 
             <div class="request-modal-body">
@@ -186,7 +187,15 @@
                     <span class="request-status pending" id="adminModalStatus">Pending Review</span>
                 </div>
 
-                <div class="request-detail-grid">
+                <div class="inbox-detail-grid">
+                    <div class="detail-box">
+                        <span class="detail-label">Tenant Name</span>
+                        <span class="detail-value" id="adminModalTenantName">Unknown Tenant</span>
+                    </div>
+                    <div class="detail-box">
+                        <span class="detail-label">Email Address</span>
+                        <span class="detail-value" id="adminModalTenantEmail">N/A</span>
+                    </div>
                     <div class="detail-box">
                         <span class="detail-label">Room Number</span>
                         <span class="detail-value" id="adminModalRoom">N/A</span>
@@ -228,6 +237,7 @@
             <div class="request-modal-footer">
                 <button type="button" class="btn btn-danger" id="adminModalRejectBtn">Reject</button>
                 <button type="button" class="btn btn-success" id="adminModalApproveBtn">Approve</button>
+                <button type="button" class="btn btn-secondary" id="adminModalCloseBtn">Close</button>
                 <button type="button" class="btn btn-danger" id="adminModalDeleteBtn">Delete</button>
             </div>
         </div>

@@ -141,6 +141,11 @@
     color: #92400e;
 }
 
+.badge-no-status {
+    background: #e5e7eb;
+    color: #4b5563;
+}
+
 .badge-partially-paid {
     background: #fde68a;
     color: #92400e;

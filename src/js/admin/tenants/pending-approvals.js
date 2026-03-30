@@ -60,6 +60,7 @@
             lastName: String(data.lastName || '').trim(),
             email: String(data.email || '').trim(),
             phone: String(data.phone || '').trim(),
+            gender: String(data.gender || '').trim(),
             createdAt: data.createdAt || data.updatedAt || null,
             sourceCollection: String(sourceCollection || '').trim()
         };
@@ -109,18 +110,24 @@
         return records;
     }
 
+    function isAdminSession() {
+        const session = typeof state?.getActiveSession === 'function' ? state.getActiveSession() : null;
+        return String(session?.role || '').trim().toLowerCase() === 'admin';
+    }
+
     function isRejectActionAvailable() {
-        return Boolean(window.functions?.httpsCallable);
+        // Spark-friendly: rejection is a Firestore write/delete, so we only need Firestore + an admin session.
+        return Boolean(window.db) && isAdminSession();
     }
 
     function getRejectUnavailableReason() {
-        return 'Reject requires Cloud Functions (with Auth deletion).';
+        return 'Reject requires admin access.';
     }
 
     function buildModalContent(records) {
         const rejectAvailable = isRejectActionAvailable();
         const rejectTitle = rejectAvailable ? 'Reject application' : getRejectUnavailableReason();
-        const rejectLabel = rejectAvailable ? 'Reject' : 'Reject (Functions required)';
+        const rejectLabel = rejectAvailable ? 'Reject' : 'Reject (admin required)';
 
         if (!records.length) {
             return `
@@ -393,18 +400,25 @@
         const fallbackUid = String(record?.uid || record?.id || '').trim();
         const email = String(record?.email || '').trim().toLowerCase();
 
-        return {
+        const payload = {
             uid: fallbackUid,
             email,
             firstName: String(record?.firstName || '').trim(),
             lastName: String(record?.lastName || '').trim(),
             phone: String(record?.phone || '').trim(),
+            gender: String(record?.gender || '').trim(),
             role: 'tenant',
             status: 'pending',
             termsCondition: true,
             createdAt: record?.createdAt || now,
             updatedAt: now
         };
+
+        if (!payload.gender) {
+            delete payload.gender;
+        }
+
+        return payload;
     }
 
     async function getExistingCallablePendingId(record) {
@@ -500,6 +514,7 @@
         const lastName = String(record?.lastName || '').trim();
         const email = String(record?.email || '').trim().toLowerCase();
         const phone = String(record?.phone || '').trim();
+        const gender = String(record?.gender || '').trim();
 
         let managedDocId = '';
         let managedTenantId = 0;
@@ -531,15 +546,16 @@
             duration: '',
             email,
             firstName,
+            gender,
             id: managedTenantId,
             lastName,
             leaseEnd: '',
-            paymentStatus: 'Unpaid',
+            paymentStatus: 'No Status',
             phone,
             registrationDate,
             rent: 0,
             room: '',
-            status: 'Unpaid',
+            status: 'No Status',
             uid: tenantUid
         };
 
@@ -572,6 +588,7 @@
             lastName: String(record?.lastName || '').trim(),
             email: String(record?.email || '').trim().toLowerCase(),
             phone: String(record?.phone || '').trim(),
+            gender: String(record?.gender || '').trim(),
             role: 'tenant',
             approvalState: 'approved',
             createdAt: record?.createdAt || now,
@@ -632,47 +649,84 @@
         }
 
         const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
+        state?.pushAdminRecentActivity?.({
+            type: 'tenant_application_approved',
+            icon: '✅',
+            text: `Approved application for ${displayName}`,
+        });
         notify(`${displayName} approved.`, 'success');
+    }
+
+    async function rejectPendingDirect(record) {
+        if (!window.db) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const tenantUid = getTenantUidFromRecord(record);
+        if (!tenantUid) {
+            throw new Error('Pending record has no tenant UID.');
+        }
+
+        const now = firebase.firestore.FieldValue.serverTimestamp();
+        const payload = {
+            uid: tenantUid,
+            firstName: String(record?.firstName || '').trim() || 'Tenant',
+            lastName: String(record?.lastName || '').trim(),
+            email: String(record?.email || '').trim().toLowerCase(),
+            phone: String(record?.phone || '').trim(),
+            gender: String(record?.gender || '').trim(),
+            role: 'tenant',
+            approvalState: 'rejected',
+            createdAt: record?.createdAt || now,
+            updatedAt: now,
+            rejectedAt: now,
+            rejectedBy: String(window.auth?.currentUser?.uid || '').trim()
+        };
+
+        const tenantRef = window.db.collection(TENANTS_COLLECTION).doc(tenantUid);
+        await tenantRef.set(payload, { merge: true });
+
+        await deletePendingEverywhere(record);
     }
 
     async function rejectPending(record) {
         if (!window.functions) {
-            throw new Error('Cloud Functions is required to reject applications and remove Firebase Authentication accounts.');
-        }
-
-        const callable = window.functions.httpsCallable('rejectPendingApplication');
-        let pendingIdForCallable = await getExistingCallablePendingId(record);
-        if (!pendingIdForCallable) {
-            pendingIdForCallable = await mirrorPendingToCallableCollections(record);
-        }
-
-        let callableResult;
-        try {
-            callableResult = await callable({
-                pendingId: pendingIdForCallable,
-                uid: record.uid || '',
-                email: record.email || '',
-                requireAuthDeletion: true
-            });
-        } catch (error) {
-            const message = getCallableErrorMessage(error);
-            throw new Error(
-                `rejectPendingApplication failed: ${message}. ` +
-                'No fallback was used because authentication deletion is required.'
-            );
-        }
-
-        const resultData = callableResult?.data || {};
-        const authDeleted = resultData?.authDeleted === true;
-        if (!authDeleted) {
-            const reason = String(resultData?.authDeleteError || '').trim();
-            if (reason) {
-                throw new Error(`Application was rejected, but auth account was not deleted: ${reason}`);
+            await rejectPendingDirect(record);
+        } else {
+            const callable = window.functions.httpsCallable('rejectPendingApplication');
+            let pendingIdForCallable = await getExistingCallablePendingId(record);
+            if (!pendingIdForCallable) {
+                pendingIdForCallable = await mirrorPendingToCallableCollections(record);
             }
-            throw new Error(
-                'Application was rejected, but auth account deletion could not be confirmed. ' +
-                'Deploy latest Cloud Functions and retry.'
-            );
+
+            let callableResult;
+            try {
+                callableResult = await callable({
+                    pendingId: pendingIdForCallable,
+                    uid: record.uid || '',
+                    email: record.email || '',
+                    requireAuthDeletion: true
+                });
+            } catch (error) {
+                const message = getCallableErrorMessage(error);
+                throw new Error(
+                    `rejectPendingApplication failed: ${message}. ` +
+                    'No fallback was used because authentication deletion is required.'
+                );
+            }
+
+            const resultData = callableResult?.data || {};
+            const authDeleted = resultData?.authDeleted === true;
+            if (!authDeleted) {
+                const reason = String(resultData?.authDeleteError || '').trim();
+                if (reason) {
+                    throw new Error(`Application was rejected, but auth account was not deleted: ${reason}`);
+                }
+                throw new Error(
+                    'Application was rejected, but auth account deletion could not be confirmed. ' +
+                    'Deploy latest Cloud Functions and retry.'
+                );
+            }
         }
 
         await cleanupLegacyPendingCopies(record);
@@ -683,6 +737,12 @@
 
         removePendingRecordLocally(record);
 
+        const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
+        state?.pushAdminRecentActivity?.({
+            type: 'tenant_application_rejected',
+            icon: '❌',
+            text: `Rejected application for ${displayName}`,
+        });
         notify('Application Rejected', 'error');
     }
 
@@ -704,7 +764,7 @@
             title: 'Pending Approvals',
             content: buildModalContent(records),
             width: 'large',
-            showFooter: false,
+            showFooter: true,
             cancelText: 'Close',
             onClose: () => {
                 unsubscribeRecordUpdates();

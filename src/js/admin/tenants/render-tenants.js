@@ -12,8 +12,10 @@ window.tenants = [];
 
 const tenantsRealtimeState = {
     rawTenants: [],
+    rawTenantProfiles: [],
     charges: [],
     unsubTenants: null,
+    unsubTenantProfiles: null,
     unsubCharges: null,
     usingFallback: false,
     waitIntervalId: null,
@@ -44,6 +46,7 @@ function normalizeChargeStatus(value) {
 
 function normalizeTenantStatus(value) {
     const normalized = String(value || '').trim().toLowerCase();
+    if (normalized === 'no status' || normalized === 'no_status' || normalized === 'no-status') return 'No Status';
     if (normalized === 'unpaid') return 'Unpaid';
     if (normalized === 'paid' || normalized === 'active') return 'Paid';
     if (normalized === 'partially paid' || normalized === 'partially_paid') return 'Partially Paid';
@@ -210,9 +213,63 @@ function normalizeTenantDoc(raw, docId = '') {
         firstName: normalizeText(raw?.firstName),
         lastName: normalizeText(raw?.lastName),
         fullName: normalizeText(raw?.fullName),
+        phone: normalizeText(raw?.phone),
+        gender: normalizeText(raw?.gender),
+        registrationDate: raw?.registrationDate || raw?.createdAt || null,
+        createdAt: raw?.createdAt || null,
         status: normalizeTenantStatus(raw?.status || raw?.paymentStatus),
         paymentStatus: normalizeTenantStatus(raw?.paymentStatus || raw?.status),
     };
+}
+
+function getTenantProfileLookupKeys(tenant) {
+    const keys = [];
+    const uid = normalizeText(tenant?.uid);
+    const email = normalizeEmail(tenant?.email);
+
+    if (uid) keys.push(`uid:${uid}`);
+    if (email) keys.push(`email:${email}`);
+    return keys;
+}
+
+function mergeManagedTenantsWithProfiles(managedTenants, tenantProfiles) {
+    const profileByKey = new Map();
+    const managedList = Array.isArray(managedTenants) ? managedTenants : [];
+    const profileList = Array.isArray(tenantProfiles) ? tenantProfiles : [];
+
+    profileList.forEach((tenantProfile) => {
+        const normalizedProfile = normalizeTenantDoc(tenantProfile, tenantProfile?._docId || '');
+        getTenantProfileLookupKeys(normalizedProfile).forEach((key) => {
+            if (!key || profileByKey.has(key)) return;
+            profileByKey.set(key, normalizedProfile);
+        });
+    });
+
+    return managedList.map((managedTenant) => {
+        const normalizedManagedTenant = normalizeTenantDoc(managedTenant, managedTenant?._docId || '');
+        const matchingProfile = getTenantProfileLookupKeys(normalizedManagedTenant)
+            .map((key) => profileByKey.get(key))
+            .find(Boolean);
+
+        if (!matchingProfile) {
+            return normalizedManagedTenant;
+        }
+
+        return {
+            ...normalizedManagedTenant,
+            uid: normalizeText(matchingProfile.uid || normalizedManagedTenant.uid),
+            firstName: normalizeText(matchingProfile.firstName || normalizedManagedTenant.firstName),
+            lastName: normalizeText(matchingProfile.lastName || normalizedManagedTenant.lastName),
+            email: normalizeEmail(matchingProfile.email || normalizedManagedTenant.email),
+            phone: normalizeText(matchingProfile.phone || normalizedManagedTenant.phone),
+            gender: normalizeText(matchingProfile.gender || normalizedManagedTenant.gender),
+            registrationDate: normalizedManagedTenant.registrationDate
+                || matchingProfile.registrationDate
+                || matchingProfile.createdAt
+                || null,
+            createdAt: matchingProfile.createdAt || normalizedManagedTenant.createdAt || null,
+        };
+    });
 }
 
 function getTenantMatchKeys(tenant) {
@@ -249,7 +306,7 @@ function buildDisplayTenants(rawTenants, charges) {
         const tenantCharges = chargeList.filter((charge) => chargeMatchesTenant(charge, tenantKeys));
         const hasBillingRecords = tenantCharges.length > 0;
         const billingSnapshot = deriveTenantBillingSnapshotFromCharges(tenant, tenantCharges, todayYmd);
-        const storedStatus = normalizeTenantStatus(tenant.paymentStatus || tenant.status || 'Unpaid');
+        const storedStatus = normalizeTenantStatus(tenant.paymentStatus || tenant.status || 'No Status');
         const derivedStatus = normalizeTenantStatus(billingSnapshot?.paymentStatus || deriveTenantStatusFromCharges(tenantCharges, todayYmd));
         const effectiveStatus = hasBillingRecords ? derivedStatus : storedStatus;
         const dueDateFromCheckin = getNextDueDateFromCheckin(
@@ -370,7 +427,12 @@ function renderTenantsTableNow() {
 }
 
 function rerenderFromRealtimeState() {
-    window.tenants = buildDisplayTenants(tenantsRealtimeState.rawTenants, tenantsRealtimeState.charges);
+    const mergedTenants = mergeManagedTenantsWithProfiles(
+        tenantsRealtimeState.rawTenants,
+        tenantsRealtimeState.rawTenantProfiles
+    );
+
+    window.tenants = buildDisplayTenants(mergedTenants, tenantsRealtimeState.charges);
     persistTableCaches();
     renderTenantsTableNow();
 }
@@ -379,10 +441,14 @@ function detachRealtimeListeners() {
     if (typeof tenantsRealtimeState.unsubTenants === 'function') {
         tenantsRealtimeState.unsubTenants();
     }
+    if (typeof tenantsRealtimeState.unsubTenantProfiles === 'function') {
+        tenantsRealtimeState.unsubTenantProfiles();
+    }
     if (typeof tenantsRealtimeState.unsubCharges === 'function') {
         tenantsRealtimeState.unsubCharges();
     }
     tenantsRealtimeState.unsubTenants = null;
+    tenantsRealtimeState.unsubTenantProfiles = null;
     tenantsRealtimeState.unsubCharges = null;
 }
 
@@ -404,6 +470,7 @@ function loadCacheFallback(reason = '') {
     const cachedCharges = JSON.parse(localStorage.getItem('quarto_charges_v2') || '[]');
 
     tenantsRealtimeState.rawTenants = (Array.isArray(cachedTenants) ? cachedTenants : []).map((tenant) => normalizeTenantDoc(tenant));
+    tenantsRealtimeState.rawTenantProfiles = [];
     tenantsRealtimeState.charges = Array.isArray(cachedCharges) ? cachedCharges : [];
 
     setFallbackIndicator(true, reason || 'Firestore unavailable');
@@ -417,6 +484,7 @@ function subscribeRealtimeTenantsTable() {
     }
 
     const tenantsRef = window.db.collection('managed_tenants');
+    const tenantProfilesRef = window.db.collection('tenants');
     const chargesRef = window.db.collection('managed_payments');
 
     detachRealtimeListeners();
@@ -429,6 +497,16 @@ function subscribeRealtimeTenantsTable() {
     }, (error) => {
         console.error('Realtime tenants listener failed. Falling back to cache.', error);
         loadCacheFallback('Tenants listener failed');
+    });
+
+    tenantsRealtimeState.unsubTenantProfiles = tenantProfilesRef.onSnapshot((snapshot) => {
+        tenantsRealtimeState.rawTenantProfiles = snapshot.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
+        setFallbackIndicator(false);
+        rerenderFromRealtimeState();
+    }, (error) => {
+        console.warn('Realtime tenant profile listener failed. Rendering admin-managed data only.', error);
+        tenantsRealtimeState.rawTenantProfiles = [];
+        rerenderFromRealtimeState();
     });
 
     tenantsRealtimeState.unsubCharges = chargesRef.onSnapshot((snapshot) => {

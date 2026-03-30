@@ -25,6 +25,36 @@ document.addEventListener('DOMContentLoaded', () => {
         return code.includes('permission-denied') || message.includes('permission-denied');
     }
 
+    function normalizeApprovalState(value) {
+        const normalized = String(value || '').trim().toLowerCase();
+        if (normalized === 'pending' || normalized === 'approved' || normalized === 'rejected') {
+            return normalized;
+        }
+        return '';
+    }
+
+    function isTerminalApprovalState(value) {
+        const normalized = normalizeApprovalState(value);
+        return normalized === 'approved' || normalized === 'rejected';
+    }
+
+    function buildPendingSubmissionResult(result = {}) {
+        const missingProfileFields = Array.isArray(result?.missingProfileFields)
+            ? result.missingProfileFields.map((field) => String(field || '').trim()).filter(Boolean)
+            : [];
+
+        return {
+            ok: result?.ok !== false,
+            pendingId: String(result?.pendingId || '').trim(),
+            tenantUid: String(result?.tenantUid || '').trim(),
+            status: normalizeApprovalState(result?.status) || 'pending',
+            skipped: result?.skipped === true,
+            reason: String(result?.reason || '').trim(),
+            profileComplete: result?.profileComplete === true,
+            missingProfileFields
+        };
+    }
+
     function getNamePartsFromProfile(profile) {
         const firstName = String(profile?.firstName || '').trim();
         const lastName = String(profile?.lastName || '').trim();
@@ -57,7 +87,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return {
             firstName: String(profile.firstName || pendingDoc.firstName || '').trim(),
             lastName: String(profile.lastName || pendingDoc.lastName || '').trim(),
-            phone: String(profile.phone || pendingDoc.phone || '').trim()
+            phone: String(profile.phone || pendingDoc.phone || '').trim(),
+            gender: String(profile.gender || pendingDoc.gender || '').trim()
         };
     }
 
@@ -104,6 +135,47 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function getTenantSnapshotByUid(uid) {
+        let tenantSnap = null;
+
+        try {
+            tenantSnap = await window.db.collection('tenants').doc(uid).get();
+        } catch (error) {
+            console.warn('Could not read tenant doc:', error);
+        }
+
+        if (tenantSnap?.exists) return tenantSnap;
+        return tenantSnap || { exists: false, data: () => ({}) };
+    }
+
+    async function getTerminalPendingSubmissionResult(user, tenantProfile = {}) {
+        const profileApproval = normalizeApprovalState(tenantProfile?.approvalState);
+        if (isTerminalApprovalState(profileApproval)) {
+            return buildPendingSubmissionResult({
+                pendingId: user?.uid || '',
+                tenantUid: user?.uid || '',
+                status: profileApproval,
+                skipped: true,
+                reason: `tenant-already-${profileApproval}`
+            });
+        }
+
+        const tenantSnap = await getTenantSnapshotByUid(user?.uid);
+        const tenantData = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+        const approvalState = normalizeApprovalState(tenantData.approvalState);
+        if (isTerminalApprovalState(approvalState)) {
+            return buildPendingSubmissionResult({
+                pendingId: user?.uid || '',
+                tenantUid: user?.uid || '',
+                status: approvalState,
+                skipped: true,
+                reason: `tenant-already-${approvalState}`
+            });
+        }
+
+        return null;
+    }
+
     async function submitPendingApplicationDirectFallback(user, payload = {}) {
         if (!window.db || !user) {
             throw new Error('Firestore or user session is unavailable for pending fallback submission.');
@@ -116,12 +188,17 @@ document.addEventListener('DOMContentLoaded', () => {
             firstName: String(payload.firstName || '').trim(),
             lastName: String(payload.lastName || '').trim(),
             phone: String(payload.phone || '').trim(),
+            gender: String(payload.gender || '').trim(),
             role: 'tenant',
             status: 'pending',
             termsCondition: payload.termsCondition !== false,
             createdAt: now,
             updatedAt: now
         };
+
+        if (!pendingPayload.gender) {
+            delete pendingPayload.gender;
+        }
 
         const refs = [
             window.db.collection('pendingApproval').doc(user.uid)
@@ -133,6 +210,9 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const ref of refs) {
             for (let attempt = 1; attempt <= PENDING_SUBMIT_MAX_RETRIES; attempt += 1) {
                 try {
+                    const terminalResult = await getTerminalPendingSubmissionResult(user);
+                    if (terminalResult) return terminalResult;
+
                     await user.reload();
                     await user.getIdToken(true);
                     await ref.set(pendingPayload, { merge: true });
@@ -153,6 +233,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!hasWriteSuccess) {
             throw lastError || new Error('Pending fallback write failed.');
         }
+
+        return buildPendingSubmissionResult({
+            pendingId: user.uid,
+            tenantUid: user.uid,
+            status: 'pending',
+            skipped: false,
+            reason: 'pending-application-created-via-fallback'
+        });
     }
 
     async function getPendingSnapshotByUid(uid) {
@@ -169,15 +257,34 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function submitPendingApplicationIfNeeded(user, tenantProfile = {}) {
-        if (!user?.emailVerified) return;
+        if (!user?.emailVerified) {
+            return buildPendingSubmissionResult({
+                ok: false,
+                status: 'pending',
+                skipped: true,
+                reason: 'email-not-verified'
+            });
+        }
 
         await user.reload();
         await user.getIdToken(true);
 
+        const terminalResult = await getTerminalPendingSubmissionResult(user, tenantProfile);
+        if (terminalResult) {
+            clearSignupDraftForUser(user);
+            return terminalResult;
+        }
+
         const pendingSnap = await getPendingSnapshotByUid(user.uid);
         if (pendingSnap.exists) {
             clearSignupDraftForUser(user);
-            return;
+            return buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                skipped: true,
+                reason: 'pending-application-exists'
+            });
         }
 
         const localProfile = getLocalPendingProfile(user.uid, user.email);
@@ -207,36 +314,91 @@ document.addEventListener('DOMContentLoaded', () => {
             ''
         ).trim();
 
+        const gender = String(
+            tenantProfile?.gender ||
+            signupDraft.gender ||
+            localProfile.gender ||
+            ''
+        ).trim();
+
         const payload = {
             firstName,
             lastName,
             phone,
+            gender,
             termsCondition: signupDraft.termsCondition !== false
         };
 
         if (!window.functions || typeof window.functions.httpsCallable !== 'function') {
-            await submitPendingApplicationDirectFallback(user, payload);
+            const fallbackResult = await submitPendingApplicationDirectFallback(user, payload);
             clearSignupDraftForUser(user);
-            return;
+            return fallbackResult;
         }
 
         const callable = window.functions.httpsCallable('submitPendingApplication');
 
         try {
-            await callable(payload);
+            const callableResult = await callable(payload);
+            const result = buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                ...(callableResult?.data || {})
+            });
+            clearSignupDraftForUser(user);
+            return result;
         } catch (firstError) {
             // Retry once after forcing token refresh in case email_verified claim is stale.
             try {
                 await user.reload();
                 await user.getIdToken(true);
-                await callable(payload);
+                const callableResult = await callable(payload);
+                const result = buildPendingSubmissionResult({
+                    pendingId: user.uid,
+                    tenantUid: user.uid,
+                    status: 'pending',
+                    ...(callableResult?.data || {})
+                });
+                clearSignupDraftForUser(user);
+                return result;
             } catch (secondError) {
                 console.warn('Callable pending submission failed. Attempting Firestore fallback write.', secondError || firstError);
-                await submitPendingApplicationDirectFallback(user, payload);
+                const fallbackResult = await submitPendingApplicationDirectFallback(user, payload);
+                clearSignupDraftForUser(user);
+                return fallbackResult;
             }
         }
+    }
 
-        clearSignupDraftForUser(user);
+    function setApprovedSession(user, primaryProfile = {}, fallbackProfile = {}) {
+        const firstName = String(primaryProfile?.firstName || fallbackProfile?.firstName || '').trim();
+        const lastName = String(primaryProfile?.lastName || fallbackProfile?.lastName || '').trim();
+
+        if (state) {
+            state.setApprovalState(user.uid, 'approved', user.email);
+            state.setActiveSession({
+                uid: user.uid,
+                email: user.email,
+                role: 'tenant',
+                firstName,
+                lastName
+            });
+        }
+    }
+
+    async function redirectApprovedTenant(user, fallbackProfile = {}) {
+        const tenantSnap = await getTenantSnapshotByUid(user.uid);
+        const tenantData = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+        setApprovedSession(user, tenantData, fallbackProfile);
+        window.location.href = '../tenant/tenant-dashboard.html';
+    }
+
+    async function redirectRejectedTenant(user, message = 'Your registration request was rejected by the administrator.') {
+        if (state) state.setApprovalState(user.uid, 'rejected', user.email);
+        if (state) state.clearActiveSession();
+        await auth.signOut();
+        notifyUser(message, 'error');
+        window.location.href = 'sign-in.html';
     }
 
     // Check if user is logged in
@@ -314,45 +476,47 @@ document.addEventListener('DOMContentLoaded', () => {
             // Check existing tenant doc
             const tenantDoc = await window.db.collection('tenants').doc(user.uid).get();
             const tenantData = tenantDoc.exists ? (tenantDoc.data() || {}) : {};
-            const approvalStateFromDoc = String(tenantData.approvalState || '').trim().toLowerCase();
+            const approvalStateFromDoc = normalizeApprovalState(tenantData.approvalState);
 
             if (approvalStateFromDoc === 'approved') {
-                if (state) {
-                    const { firstName, lastName } = getNamePartsFromProfile(tenantData);
-                    state.setApprovalState(user.uid, 'approved', user.email);
-                    state.setActiveSession({
-                        uid: user.uid,
-                        email: user.email,
-                        role: 'tenant',
-                        firstName,
-                        lastName
-                    });
-                }
-                window.location.href = '../tenant/tenant-dashboard.html';
+                await redirectApprovedTenant(user, tenantData);
                 return;
             }
 
             if (approvalStateFromDoc === 'rejected') {
-                if (state) state.setApprovalState(user.uid, 'rejected', user.email);
-                if (state) state.clearActiveSession();
-                await auth.signOut();
-                notifyUser('Your registration request was rejected by the administrator.', 'error');
-                window.location.href = 'sign-in.html';
+                await redirectRejectedTenant(user);
                 return;
             }
 
             // Ensure pending application exists after email verification
             let pendingSubmitError = null;
+            let pendingSubmitResult = buildPendingSubmissionResult({
+                pendingId: user.uid,
+                tenantUid: user.uid,
+                status: 'pending',
+                skipped: true,
+                reason: 'pending-submit-not-started'
+            });
             try {
-                await submitPendingApplicationIfNeeded(user, tenantData);
+                pendingSubmitResult = await submitPendingApplicationIfNeeded(user, tenantData);
             } catch (error) {
                 pendingSubmitError = error;
                 console.error('Pending application submit failed:', error);
             }
 
+            if (pendingSubmitResult?.status === 'approved') {
+                await redirectApprovedTenant(user, tenantData);
+                return;
+            }
+
+            if (pendingSubmitResult?.status === 'rejected') {
+                await redirectRejectedTenant(user);
+                return;
+            }
+
             // Check pending application doc
             const pendingDoc = await getPendingSnapshotByUid(user.uid);
-            if (pendingDoc.exists || approvalStateFromDoc === 'pending') {
+            if (pendingDoc.exists || approvalStateFromDoc === 'pending' || pendingSubmitResult?.status === 'pending') {
                 const pendingData = pendingDoc.exists ? (pendingDoc.data() || {}) : {};
                 const firstName = String(pendingData.firstName || tenantData.firstName || '').trim();
                 const lastName = String(pendingData.lastName || tenantData.lastName || '').trim();

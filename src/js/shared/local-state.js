@@ -6,9 +6,13 @@
         TENANT_PROFILES: 'quarto_tenant_profiles',
         TENANTS: 'quarto_tenants',
         PAYMENTS: 'quarto_payments',
+        ADMIN_RECENT_ACTIVITY: 'quarto_admin_recent_activity',
         DISMISSED_DASHBOARD_ANNOUNCEMENTS: 'quarto_tenant_dismissed_dashboard_announcements',
         DISMISSED_DASHBOARD_PAYMENTS: 'quarto_tenant_dismissed_dashboard_payments'
     };
+    const ADMIN_RECENT_ACTIVITY_LIMIT = 20;
+    const ADMIN_RECENT_ACTIVITY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+    const ADMIN_RECENT_ACTIVITY_EVENT = 'quarto:admin-recent-activity-updated';
 
     function parseJSON(raw, fallback) {
         if (!raw) return fallback;
@@ -30,6 +34,7 @@
 
     function normalizeTenantStatus(value) {
         const normalized = String(value || '').trim().toLowerCase();
+        if (normalized === 'no status' || normalized === 'no_status' || normalized === 'no-status') return 'No Status';
         if (normalized === 'paid' || normalized === 'active') return 'Paid';
         if (normalized === 'partially paid' || normalized === 'partially_paid' || normalized === 'partially-paid') return 'Partially Paid';
         if (normalized === 'unpaid') return 'Unpaid';
@@ -262,6 +267,127 @@
         setObjectStorage(storageKey, map);
     }
 
+    function getAdminActivityActorKey(actor) {
+        const activeSession = isPlainObject(actor) ? actor : getActiveSession();
+        const authUser = window.auth?.currentUser || null;
+        const uid = String(activeSession?.uid || authUser?.uid || '').trim();
+        const email = normalizeEmail(activeSession?.email || authUser?.email);
+
+        if (uid) return `uid:${uid}`;
+        if (email) return `email:${email}`;
+        return '';
+    }
+
+    function getAdminRecentActivityMap() {
+        const rawMap = getObjectStorage(KEYS.ADMIN_RECENT_ACTIVITY);
+        const nextMap = {};
+        let changed = false;
+
+        Object.keys(rawMap).forEach((actorKey) => {
+            const originalEntries = Array.isArray(rawMap[actorKey]) ? rawMap[actorKey] : [];
+            const normalizedEntries = sanitizeAdminRecentActivityEntries(originalEntries);
+            if (normalizedEntries.length > 0) {
+                nextMap[actorKey] = normalizedEntries;
+            }
+
+            if (JSON.stringify(originalEntries) !== JSON.stringify(normalizedEntries)) {
+                changed = true;
+            }
+        });
+
+        if (changed) {
+            saveAdminRecentActivityMap(nextMap);
+        }
+
+        return nextMap;
+    }
+
+    function saveAdminRecentActivityMap(map) {
+        setObjectStorage(KEYS.ADMIN_RECENT_ACTIVITY, map);
+    }
+
+    function normalizeAdminRecentActivityEntry(entry) {
+        const createdAt = String(entry?.createdAt || new Date().toISOString()).trim() || new Date().toISOString();
+        return {
+            id: String(entry?.id || `activity_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`).trim(),
+            type: String(entry?.type || '').trim(),
+            icon: String(entry?.icon || '📝').trim() || '📝',
+            text: String(entry?.text || '').trim(),
+            createdAt
+        };
+    }
+
+    function sanitizeAdminRecentActivityEntries(entries) {
+        const cutoffMillis = Date.now() - ADMIN_RECENT_ACTIVITY_RETENTION_MS;
+
+        return sortAdminRecentActivityEntries(
+            (Array.isArray(entries) ? entries : [])
+                .map(normalizeAdminRecentActivityEntry)
+                .filter((entry) => entry.text)
+                .filter((entry) => {
+                    const createdAtMillis = Date.parse(String(entry?.createdAt || '')) || 0;
+                    return createdAtMillis >= cutoffMillis;
+                })
+        ).slice(0, ADMIN_RECENT_ACTIVITY_LIMIT);
+    }
+
+    function sortAdminRecentActivityEntries(entries) {
+        return [...entries].sort((left, right) => {
+            const leftMillis = Date.parse(String(left?.createdAt || '')) || 0;
+            const rightMillis = Date.parse(String(right?.createdAt || '')) || 0;
+            return rightMillis - leftMillis;
+        });
+    }
+
+    function emitAdminRecentActivityUpdate(actorKey, items) {
+        window.dispatchEvent(new CustomEvent(ADMIN_RECENT_ACTIVITY_EVENT, {
+            detail: {
+                storageKey: KEYS.ADMIN_RECENT_ACTIVITY,
+                actorKey,
+                count: Array.isArray(items) ? items.length : 0
+            }
+        }));
+    }
+
+    function getAdminRecentActivity(actor) {
+        const actorKey = getAdminActivityActorKey(actor);
+        if (!actorKey) return [];
+
+        const map = getAdminRecentActivityMap();
+        return Array.isArray(map[actorKey]) ? map[actorKey] : [];
+    }
+
+    function saveAdminRecentActivity(actor, entries) {
+        const actorKey = getAdminActivityActorKey(actor);
+        if (!actorKey) return [];
+
+        const normalized = sanitizeAdminRecentActivityEntries(entries);
+
+        const map = getAdminRecentActivityMap();
+        if (normalized.length > 0) {
+            map[actorKey] = normalized;
+        } else {
+            delete map[actorKey];
+        }
+        saveAdminRecentActivityMap(map);
+        emitAdminRecentActivityUpdate(actorKey, normalized);
+        return normalized;
+    }
+
+    function pushAdminRecentActivity(entry, actor) {
+        const current = getAdminRecentActivity(actor);
+        const normalizedEntry = normalizeAdminRecentActivityEntry(entry);
+        const next = [normalizedEntry, ...current.filter((item) => String(item?.id || '') !== normalizedEntry.id)];
+        return saveAdminRecentActivity(actor, next);
+    }
+
+    function dismissAdminRecentActivity(activityId, actor) {
+        const activityKey = String(activityId || '').trim();
+        if (!activityKey) return [];
+        const current = getAdminRecentActivity(actor);
+        return saveAdminRecentActivity(actor, current.filter((entry) => entry.id !== activityKey));
+    }
+
     function getTenantDisplayNameFromRegistration(record) {
         if (!record) return '';
 
@@ -300,6 +426,13 @@
         removeTenantProfile,
         getTenantDismissedSet,
         saveTenantDismissedSet,
+        ADMIN_RECENT_ACTIVITY_EVENT,
+        ADMIN_RECENT_ACTIVITY_LIMIT,
+        ADMIN_RECENT_ACTIVITY_RETENTION_MS,
+        getAdminRecentActivity,
+        saveAdminRecentActivity,
+        pushAdminRecentActivity,
+        dismissAdminRecentActivity,
         getTenantDisplayNameFromRegistration
     };
 })();

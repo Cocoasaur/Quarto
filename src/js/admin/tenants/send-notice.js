@@ -115,6 +115,12 @@ window.showSendNoticeModal = function (tenantData) {
 
         modal.close();
 
+        window.QuartoState?.pushAdminRecentActivity?.({
+            type: 'tenant_notice_sent',
+            icon: '📣',
+            text: `Sent ${noticeData.type || 'General'} notice to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}`,
+        });
+
         // Show success notification
         if (window.showNotification) {
             window.showNotification(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`, 'success');
