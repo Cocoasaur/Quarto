@@ -444,7 +444,7 @@
                 <td class="audit-details">${escapeHtml(normalizeText(row.details) || normalizeText(row.summaryText) || 'No details recorded.')}</td>
                 <td class="audit-target ${getTargetLabel(row) ? '' : 'audit-target-muted'}">${escapeHtml(getTargetLabel(row) || 'No target')}</td>
                 <td>
-                    <button type="button" class="audit-view-btn" data-action="view-audit-log" data-audit-log-id="${escapeHtml(row.id)}" aria-label="View audit log details">👁</button>
+                    <button type="button" class="audit-view-btn" title="View audit log details" data-action="view-audit-log" data-audit-log-id="${escapeHtml(row.id)}" aria-label="View audit log details">👁</button>
                 </td>
             </tr>
         `).join('');
