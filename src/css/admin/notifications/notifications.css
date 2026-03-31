@@ -258,6 +258,11 @@
     background: linear-gradient(180deg, #fffdfa 0%, #ffffff 100%);
 }
 
+.inbox-card.inbox-card-reminder-green,
+.inbox-card.inbox-card-reminder-green:hover {
+    border-left-color: #22c55e;
+}
+
 .inbox-card.inbox-card-reminder-yellow,
 .inbox-card.inbox-card-reminder-yellow:hover {
     border-left-color: #eab308;

@@ -149,47 +149,72 @@ function isPaymentReminderAnnouncement(announcement) {
             && Boolean(String(announcement?.paymentId || '').trim()));
 }
 
-function getPaymentReminderAccentClass(announcement) {
-    const dueDate = toYmd(announcement?.paymentDueDate || announcement?.dueDate);
+function getReminderPriorityFromDueDate(dueDateValue) {
+    const dueDate = toYmd(dueDateValue);
     const todayYmd = getCurrentYmd();
     const daysOffset = diffDaysBetweenYmd(todayYmd, dueDate);
 
     if (daysOffset !== null) {
-        if (daysOffset > 0) {
-            return 'inbox-card-reminder-overdue';
-        }
+        if (daysOffset > 0) return 'high';
 
         const daysUntilDue = Math.abs(daysOffset);
-        if (daysUntilDue > 3) {
-            return 'inbox-card-reminder-yellow';
-        }
-
-        if (daysUntilDue === 3 || daysUntilDue === 2) {
-            return 'inbox-card-reminder-orange';
-        }
-
-        if (daysUntilDue === 1 || daysOffset === 0) {
-            return 'inbox-card-reminder-red';
-        }
+        if (daysUntilDue > 3) return 'low';
+        if (daysUntilDue === 3 || daysUntilDue === 2) return 'medium';
+        return 'high';
     }
+
+    return '';
+}
+
+function getReminderPriorityFromStage(stageValue) {
+    const stage = String(stageValue || '').trim().toLowerCase();
+    if (stage === 'due_in_3_days') return 'medium';
+    if (stage === 'due_tomorrow' || stage === 'due_today' || stage === 'overdue_day_1' || stage === 'overdue_daily') {
+        return 'high';
+    }
+    return '';
+}
+
+function getEffectiveAnnouncementPriority(announcement) {
+    const storedPriority = normalizePriority(announcement?.priority);
+    if (!isPaymentReminderAnnouncement(announcement)) return storedPriority;
+
+    const dueDatePriority = getReminderPriorityFromDueDate(announcement?.paymentDueDate || announcement?.dueDate);
+    if (dueDatePriority) return dueDatePriority;
 
     const stage = String(announcement?.paymentReminderStage || '').trim().toLowerCase();
-    if (stage === 'due_in_3_days') {
-        return 'inbox-card-reminder-orange';
-    }
-
-    if (stage === 'due_tomorrow' || stage === 'due_today') {
-        return 'inbox-card-reminder-red';
-    }
-
-    if (stage === 'overdue_day_1' || stage === 'overdue_daily') {
-        return 'inbox-card-reminder-overdue';
-    }
+    const stagePriority = getReminderPriorityFromStage(stage);
+    if (stagePriority) return stagePriority;
 
     const paymentStatusAtSend = String(announcement?.paymentStatusAtSend || '').trim().toLowerCase();
-    if (paymentStatusAtSend === 'overdue') return 'inbox-card-reminder-overdue';
+    if (paymentStatusAtSend === 'overdue') return 'high';
 
-    const priority = normalizePriority(announcement?.priority);
+    return storedPriority;
+}
+
+function buildPriorityPillHtml(priority) {
+    const priorityKey = normalizePriority(priority);
+    return `<span class="inbox-pill inbox-pill-priority ${escapeHtml(priorityKey)}">${escapeHtml(formatPriority(priorityKey))}</span>`;
+}
+
+function buildAnnouncementSearchText(announcement) {
+    const effectivePriority = getEffectiveAnnouncementPriority(announcement);
+    return [
+        announcement?.subject,
+        announcement?.message,
+        announcement?.category,
+        announcement?.noticeType,
+        effectivePriority,
+        formatPriority(effectivePriority),
+        `${formatPriority(effectivePriority)} priority`,
+    ]
+        .map((value) => String(value || '').toLowerCase())
+        .join(' ');
+}
+
+function getPaymentReminderAccentClass(announcement) {
+    const priority = getEffectiveAnnouncementPriority(announcement);
+    if (priority === 'low') return 'inbox-card-reminder-green';
     if (priority === 'medium') return 'inbox-card-reminder-orange';
     if (priority === 'high') return 'inbox-card-reminder-red';
     return '';
@@ -263,10 +288,14 @@ function openTenantAnnouncementModal(id) {
     activeAnnouncementId = String(id);
 
     const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
+    const priority = getEffectiveAnnouncementPriority(announcement);
+    const priorityField = document.getElementById('tenantAnnouncementModalPriority');
 
     document.getElementById('tenantAnnouncementModalSubject').textContent = safeText(announcement.subject, 'Untitled');
     document.getElementById('tenantAnnouncementModalCategory').textContent = category;
-    document.getElementById('tenantAnnouncementModalPriority').textContent = safeText(announcement.priority, 'Low');
+    if (priorityField) {
+        priorityField.innerHTML = buildPriorityPillHtml(priority);
+    }
     document.getElementById('tenantAnnouncementModalPostedDate').textContent = formatDateTime(announcement.timestamp || announcement.id);
     document.getElementById('tenantAnnouncementModalSender').textContent = safeText(announcement.postedByName, 'Admin');
     document.getElementById('tenantAnnouncementModalRecipient').textContent = safeText(announcement.recipient, '@all');
@@ -346,7 +375,7 @@ async function confirmDelete(id) {
 function buildAnnouncementCard(announcement) {
     const id = String(announcement.id);
     const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
-    const priority = normalizePriority(announcement.priority);
+    const priority = getEffectiveAnnouncementPriority(announcement);
     const postedDate = formatDateTime(announcement.timestamp || announcement.id);
     const preview = truncateText(announcement.message, 170);
     const automated = isAutomatedPaymentReminder(announcement);
@@ -368,7 +397,7 @@ function buildAnnouncementCard(announcement) {
                 <div class="inbox-badges">
                     <span class="inbox-pill inbox-pill-category">${escapeHtml(category)}</span>
                     ${automated ? '<span class="inbox-pill inbox-pill-automated">Automated</span>' : ''}
-                    <span class="inbox-pill inbox-pill-priority ${escapeHtml(priority)}">${escapeHtml(formatPriority(priority))}</span>
+                    ${buildPriorityPillHtml(priority)}
                 </div>
             </div>
 
@@ -413,23 +442,11 @@ window.renderTenantAnnouncements = function () {
     filtered = filtered.filter((announcement) => getAnnouncementType(announcement) === currentTypeFilter);
 
     if (priorityFilter !== 'all') {
-        filtered = filtered.filter((announcement) => normalizePriority(announcement.priority) === priorityFilter);
+        filtered = filtered.filter((announcement) => getEffectiveAnnouncementPriority(announcement) === priorityFilter);
     }
 
     if (searchText) {
-        filtered = filtered.filter((announcement) => {
-            const haystack = [
-                announcement.subject,
-                announcement.message,
-                announcement.category,
-                announcement.priority,
-                announcement.noticeType,
-            ]
-                .map((value) => String(value || '').toLowerCase())
-                .join(' ');
-
-            return haystack.includes(searchText);
-        });
+        filtered = filtered.filter((announcement) => buildAnnouncementSearchText(announcement).includes(searchText));
     }
 
     filtered.sort((a, b) => toMillis(b.timestamp || b.createdAt || b.id) - toMillis(a.timestamp || a.createdAt || a.id));

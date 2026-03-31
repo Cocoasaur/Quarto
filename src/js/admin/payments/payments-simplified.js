@@ -133,6 +133,25 @@
         return d.toISOString().split('T')[0];
     }
 
+    function createUtcDateFromYmd(ymd) {
+        const safeYmd = toYmd(ymd);
+        const match = safeYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return null;
+
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    function diffDaysBetweenYmd(leftYmd, rightYmd) {
+        const leftDate = createUtcDateFromYmd(leftYmd);
+        const rightDate = createUtcDateFromYmd(rightYmd);
+        if (!leftDate || !rightDate) return null;
+        return Math.round((leftDate.getTime() - rightDate.getTime()) / 86400000);
+    }
+
     function formatDate(value) {
         const ymd = toYmd(value);
         if (!ymd) return '-';
@@ -357,7 +376,19 @@
         return normalized === 'pending' || normalized === 'overdue';
     }
 
-    function getReminderPriority(status) {
+    function getReminderPriority(payment = {}, status = 'Pending') {
+        const dueDate = toYmd(payment?.dueDate);
+        const daysOffset = diffDaysBetweenYmd(getCurrentYmd(), dueDate);
+
+        if (daysOffset !== null) {
+            if (daysOffset > 0) return 'High';
+
+            const daysUntilDue = Math.abs(daysOffset);
+            if (daysUntilDue > 3) return 'Low';
+            if (daysUntilDue === 3 || daysUntilDue === 2) return 'Medium';
+            return 'High';
+        }
+
         return normalizeText(status).toLowerCase() === 'overdue' ? 'High' : 'Medium';
     }
 
@@ -440,7 +471,7 @@
             recipient: buildPaymentReminderRecipient(tenantRecord, payment),
             category: 'Payment',
             noticeType: 'Payment',
-            priority: getReminderPriority(paymentStatus),
+            priority: getReminderPriority(payment, paymentStatus),
             postedByName: normalizeText(actor?.name) || 'Admin',
             timestamp: getServerTimestamp(),
             createdAt: getServerTimestamp(),
