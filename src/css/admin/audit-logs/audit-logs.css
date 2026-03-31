@@ -201,8 +201,16 @@
     letter-spacing: 0.04em;
     border-radius: 999px;
     padding: 4px 8px;
+}
+
+.audit-actor-role--admin {
     background: #e0f2fe;
     color: #075985;
+}
+
+.audit-actor-role--tenant {
+    background: #dcfce7;
+    color: #166534;
 }
 
 .audit-details,
@@ -293,6 +301,11 @@
     font-size: 14px;
     line-height: 1.45;
     word-break: break-word;
+}
+
+.audit-modal-value-badge {
+    display: inline-flex;
+    width: fit-content;
 }
 
 .audit-modal-section {

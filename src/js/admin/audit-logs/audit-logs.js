@@ -73,6 +73,16 @@
         return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : 'System';
     }
 
+    function getRoleBadgeClass(role) {
+        const normalized = normalizeText(role).toLowerCase();
+        if (normalized === 'tenant') return 'audit-actor-role--tenant';
+        return 'audit-actor-role--admin';
+    }
+
+    function buildRoleBadgeHtml(role) {
+        return `<span class="audit-actor-role ${getRoleBadgeClass(role)}">${escapeHtml(getRoleLabel(role))}</span>`;
+    }
+
     function getTargetLabel(row) {
         const label = normalizeText(row?.targetLabel);
         if (label) return label;
@@ -428,7 +438,7 @@
                 <td>
                     <div class="audit-actor">
                         <span class="audit-actor-name">${escapeHtml(normalizeText(row.actorName) || 'Unknown User')}</span>
-                        <span class="audit-actor-role">${escapeHtml(getRoleLabel(row.actorRole))}</span>
+                        ${buildRoleBadgeHtml(row.actorRole)}
                     </div>
                 </td>
                 <td class="audit-details">${escapeHtml(normalizeText(row.details) || normalizeText(row.summaryText) || 'No details recorded.')}</td>
@@ -485,7 +495,7 @@
                     </div>
                     <div class="audit-modal-field">
                         <span class="audit-modal-label">Actor Role</span>
-                        <span class="audit-modal-value">${escapeHtml(getRoleLabel(row.actorRole))}</span>
+                        <span class="audit-modal-value audit-modal-value-badge">${buildRoleBadgeHtml(row.actorRole)}</span>
                     </div>
                     <div class="audit-modal-field">
                         <span class="audit-modal-label">Target</span>
