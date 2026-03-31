@@ -11,6 +11,10 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function logRecentActivity(entry) {
+    if (typeof window.QuartoState?.recordAuditLog === 'function') {
+        window.QuartoState.recordAuditLog(entry);
+        return;
+    }
     window.QuartoState?.pushAdminRecentActivity?.(entry);
 }
 
@@ -298,9 +302,15 @@ async function handleSendAnnouncement(form, modal) {
         }
 
         logRecentActivity({
-            type: 'announcement_scheduled',
+            action: 'announcement_scheduled',
             icon: '📣',
-            text: `Scheduled announcement "${String(announcement.subject || 'Untitled').trim() || 'Untitled'}"`,
+            summaryText: `Scheduled announcement "${String(announcement.subject || 'Untitled').trim() || 'Untitled'}"`,
+            details: `Created a ${announcement.category || announcement.noticeType || 'General'} announcement.`,
+            targetType: 'announcement',
+            targetId: String(announcement.id || ''),
+            targetLabel: String(announcement.subject || 'Untitled').trim() || 'Untitled',
+            before: null,
+            after: announcement,
         });
 
         if (window.showNotification) {

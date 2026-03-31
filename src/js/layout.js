@@ -40,7 +40,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     // Constants
-    const LAYOUT_VERSION = '1.4'; // Increment to force cache clear
+    const LAYOUT_VERSION = '1.5'; // Increment to force cache clear
     const SB_CACHE_KEY = 'quarto_sidebar_html';
     const TB_CACHE_KEY = 'quarto_topbar_html';
     const VER_CACHE_KEY = 'quarto_layout_version';
@@ -62,6 +62,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 { name: 'Rooms', icon: '🏠', link: 'rooms.html' },
                 { name: 'Payments', icon: '💰', link: 'payments.html' },
                 { name: 'Inbox', icon: '📥', link: 'inbox.html' },
+                { name: 'Audit Logs', icon: '📜', link: 'audit-logs.html' },
                 { name: 'Reports', icon: '📄', link: 'reports.html' }
             ]
         },

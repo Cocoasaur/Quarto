@@ -649,11 +649,25 @@
         }
 
         const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
-        state?.pushAdminRecentActivity?.({
-            type: 'tenant_application_approved',
+        const approvedEntry = {
+            action: 'tenant_application_approved',
             icon: '✅',
-            text: `Approved application for ${displayName}`,
-        });
+            summaryText: `Approved application for ${displayName}`,
+            details: `Approved a pending tenant application for ${displayName}.`,
+            targetType: 'tenant',
+            targetId: String(record.uid || ''),
+            targetLabel: displayName,
+            before: record,
+            after: {
+                ...record,
+                approvalState: 'approved',
+            },
+        };
+        if (typeof state?.recordAuditLog === 'function') {
+            state.recordAuditLog(approvedEntry);
+        } else {
+            state?.pushAdminRecentActivity?.(approvedEntry);
+        }
         notify(`${displayName} approved.`, 'success');
     }
 
@@ -738,11 +752,25 @@
         removePendingRecordLocally(record);
 
         const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
-        state?.pushAdminRecentActivity?.({
-            type: 'tenant_application_rejected',
+        const rejectedEntry = {
+            action: 'tenant_application_rejected',
             icon: '❌',
-            text: `Rejected application for ${displayName}`,
-        });
+            summaryText: `Rejected application for ${displayName}`,
+            details: `Rejected a pending tenant application for ${displayName}.`,
+            targetType: 'tenant',
+            targetId: String(record.uid || ''),
+            targetLabel: displayName,
+            before: record,
+            after: {
+                ...record,
+                approvalState: 'rejected',
+            },
+        };
+        if (typeof state?.recordAuditLog === 'function') {
+            state.recordAuditLog(rejectedEntry);
+        } else {
+            state?.pushAdminRecentActivity?.(rejectedEntry);
+        }
         notify('Application Rejected', 'error');
     }
 

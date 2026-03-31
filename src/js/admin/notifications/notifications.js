@@ -43,6 +43,10 @@
     };
 
     function logRecentActivity(entry) {
+        if (typeof window.QuartoState?.recordAuditLog === 'function') {
+            window.QuartoState.recordAuditLog(entry);
+            return;
+        }
         window.QuartoState?.pushAdminRecentActivity?.(entry);
     }
 
@@ -216,6 +220,20 @@
     function formatPriority(priority) {
         const key = normalizePriority(priority);
         return `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+    }
+
+    function normalizeBoolean(value, fallback = false) {
+        if (typeof value === 'boolean') return value;
+
+        const normalized = String(value ?? '').trim().toLowerCase();
+        if (!normalized) return fallback;
+        if (['true', '1', 'yes'].includes(normalized)) return true;
+        if (['false', '0', 'no'].includes(normalized)) return false;
+        return fallback;
+    }
+
+    function shouldShowAnnouncementInAdminInbox(item) {
+        return normalizeBoolean(item?.showInAdminInbox, true);
     }
 
     function buildTenantName(tenantDoc, fallbackName) {
@@ -606,6 +624,7 @@
         const searchText = getSearchText();
 
         return announcements
+            .filter((item) => shouldShowAnnouncementInAdminInbox(item))
             .filter((item) => {
                 if (!searchText) return true;
 
@@ -967,9 +986,15 @@
         removeAnnouncementFromLocal(announcementId, { source: 'admin-delete' });
         renderAnnouncementsTab();
         logRecentActivity({
-            type: 'announcement_deleted',
+            action: 'announcement_deleted',
             icon: '📢',
-            text: `Deleted announcement "${safeText(announcement?.subject, 'Untitled')}"`,
+            summaryText: `Deleted announcement "${safeText(announcement?.subject, 'Untitled')}"`,
+            details: 'Deleted an announcement from the admin inbox.',
+            targetType: 'announcement',
+            targetId: String(announcementId),
+            targetLabel: safeText(announcement?.subject, 'Untitled'),
+            before: announcement || null,
+            after: null,
         });
     }
 
@@ -1060,9 +1085,15 @@
         localStorage.removeItem(getTicketReadKey(ticketId));
         localStorage.removeItem(getTicketCancelledKey(ticketId));
         logRecentActivity({
-            type: 'support_ticket_deleted',
+            action: 'support_ticket_deleted',
             icon: '🗑️',
-            text: `Deleted support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+            summaryText: `Deleted support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+            details: 'Deleted a support ticket from the inbox.',
+            targetType: 'support_ticket',
+            targetId: String(ticketId),
+            targetLabel: safeText(ticket?.subject, 'Untitled'),
+            before: ticket || null,
+            after: null,
         });
     }
 
@@ -1090,9 +1121,18 @@
 
         localStorage.setItem(getTicketReadKey(ticketId), 'true');
         logRecentActivity({
-            type: `support_ticket_${normalizeStatus(nextStatus)}`,
+            action: `support_ticket_${normalizeStatus(nextStatus)}`,
             icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
-            text: `${formatStatusLabel(normalizeStatus(nextStatus))} support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+            summaryText: `${formatStatusLabel(normalizeStatus(nextStatus))} support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+            details: `Changed support ticket status to ${formatStatusLabel(normalizeStatus(nextStatus))}.`,
+            targetType: 'support_ticket',
+            targetId: String(ticketId),
+            targetLabel: safeText(ticket?.subject, 'Untitled'),
+            before: ticket || null,
+            after: {
+                ...(ticket || {}),
+                status: normalizeStatus(nextStatus),
+            },
         });
     }
 
@@ -1120,9 +1160,18 @@
 
         localStorage.setItem(getPromissoryReadKey(requestId), 'true');
         logRecentActivity({
-            type: `promissory_${normalizeStatus(nextStatus)}`,
+            action: `promissory_${normalizeStatus(nextStatus)}`,
             icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
-            text: `${formatStatusLabel(normalizeStatus(nextStatus))} promissory request for ${getInboxTenantLabel(request)}`,
+            summaryText: `${formatStatusLabel(normalizeStatus(nextStatus))} promissory request for ${getInboxTenantLabel(request)}`,
+            details: `Changed promissory request status to ${formatStatusLabel(normalizeStatus(nextStatus))}.`,
+            targetType: 'promissory_request',
+            targetId: String(requestId),
+            targetLabel: getInboxTenantLabel(request),
+            before: request || null,
+            after: {
+                ...(request || {}),
+                status: normalizeStatus(nextStatus),
+            },
         });
     }
 
@@ -1139,9 +1188,15 @@
         localStorage.removeItem(getPromissoryReadKey(requestId));
         localStorage.removeItem(getPromissoryCancelledKey(requestId));
         logRecentActivity({
-            type: 'promissory_deleted',
+            action: 'promissory_deleted',
             icon: '🗑️',
-            text: `Deleted promissory request for ${getInboxTenantLabel(request)}`,
+            summaryText: `Deleted promissory request for ${getInboxTenantLabel(request)}`,
+            details: 'Deleted a promissory request from the inbox.',
+            targetType: 'promissory_request',
+            targetId: String(requestId),
+            targetLabel: getInboxTenantLabel(request),
+            before: request || null,
+            after: null,
         });
     }
 

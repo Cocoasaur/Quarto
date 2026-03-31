@@ -182,6 +182,87 @@ service cloud.firestore {
         && hasOnlyAdminNotificationCreateFields();
     }
 
+    function hasOnlyAuditLogFields() {
+      return request.resource.data.keys().hasOnly([
+        "id",
+        "createdAt",
+        "action",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "targetType",
+        "targetId",
+        "targetLabel",
+        "details",
+        "before",
+        "after",
+        "summaryText",
+        "icon"
+      ]);
+    }
+
+    function isValidAuditLogCommonPayload(logId) {
+      return request.resource.data.id is string
+        && request.resource.data.id == logId
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.action is string
+        && request.resource.data.action.size() > 0
+        && request.resource.data.actorUid is string
+        && request.resource.data.actorUid.size() > 0
+        && request.resource.data.actorName is string
+        && request.resource.data.actorName.size() > 0
+        && request.resource.data.actorRole is string
+        && request.resource.data.targetType is string
+        && request.resource.data.targetType.size() > 0
+        && request.resource.data.targetId is string
+        && request.resource.data.targetLabel is string
+        && request.resource.data.details is string
+        && request.resource.data.summaryText is string
+        && request.resource.data.summaryText.size() > 0
+        && request.resource.data.icon is string
+        && (!request.resource.data.keys().hasAny(["before"])
+          || request.resource.data.before == null
+          || request.resource.data.before is map)
+        && (!request.resource.data.keys().hasAny(["after"])
+          || request.resource.data.after == null
+          || request.resource.data.after is map)
+        && hasOnlyAuditLogFields();
+    }
+
+    function isAllowedTenantAuditAction(action) {
+      return action == "tenant_profile_updated"
+        || action == "support_ticket_submitted"
+        || action == "support_ticket_cancelled"
+        || action == "promissory_submitted"
+        || action == "promissory_cancelled";
+    }
+
+    function isValidAdminAuditLogPayload(logId) {
+      return isAdmin()
+        && request.resource.data.actorRole == "admin"
+        && request.resource.data.actorUid == request.auth.uid
+        && isValidAuditLogCommonPayload(logId);
+    }
+
+    function isValidTenantAuditLogPayload(logId) {
+      return isApprovedTenant()
+        && request.resource.data.actorRole == "tenant"
+        && request.resource.data.actorUid == request.auth.uid
+        && isAllowedTenantAuditAction(request.resource.data.action)
+        && (
+          (request.resource.data.action == "tenant_profile_updated"
+            && request.resource.data.targetType == "tenant"
+            && request.resource.data.targetId == request.auth.uid)
+          || ((request.resource.data.action == "support_ticket_submitted"
+              || request.resource.data.action == "support_ticket_cancelled")
+            && request.resource.data.targetType == "support_ticket")
+          || ((request.resource.data.action == "promissory_submitted"
+              || request.resource.data.action == "promissory_cancelled")
+            && request.resource.data.targetType == "promissory_request")
+        )
+        && isValidAuditLogCommonPayload(logId);
+    }
+
     // ADMINS
     match /admins/{adminId} {
       allow read: if isOwner(adminId) || isAdmin();
@@ -227,6 +308,13 @@ service cloud.firestore {
     match /admin_notifications/{docId} {
       allow create: if isValidTenantProfileUpdateNotification();
       allow read, update, delete: if isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isValidAdminAuditLogPayload(logId)
+        || isValidTenantAuditLogPayload(logId);
+      allow update, delete: if false;
     }
 
     // PAYMENT LOGGING (simplified flat model)

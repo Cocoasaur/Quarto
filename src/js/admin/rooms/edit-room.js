@@ -5,6 +5,10 @@
 
 window.editRoom = function (roomId) {
     function logRecentActivity(entry) {
+        if (typeof window.QuartoState?.recordAuditLog === 'function') {
+            window.QuartoState.recordAuditLog(entry);
+            return;
+        }
         window.QuartoState?.pushAdminRecentActivity?.(entry);
     }
 
@@ -234,9 +238,21 @@ window.editRoom = function (roomId) {
                     ? `Room ${previousRoomNumber} to Room ${nextRoomNumber}`
                     : `Room ${nextRoomNumber}`;
                 logRecentActivity({
-                    type: 'room_updated',
+                    action: 'room_updated',
                     icon: '🛠️',
-                    text: `Updated ${roomLabel} (${updatedRoom.availability})`,
+                    summaryText: `Updated ${roomLabel} (${updatedRoom.availability})`,
+                    details: `Updated ${roomLabel} and set status to ${updatedRoom.availability}.`,
+                    targetType: 'room',
+                    targetId: String(roomId),
+                    targetLabel: `Room ${nextRoomNumber}`,
+                    before: {
+                        roomNumber: room.roomNumber,
+                        roomType: room.roomType,
+                        floor: room.floor,
+                        amenities: room.amenities,
+                        availability: room.availability,
+                    },
+                    after: updatedRoom,
                 });
 
 	            modal.close();

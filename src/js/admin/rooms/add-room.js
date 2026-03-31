@@ -5,6 +5,10 @@
 
 window.showAddRoomModal = function () {
     function logRecentActivity(entry) {
+        if (typeof window.QuartoState?.recordAuditLog === 'function') {
+            window.QuartoState.recordAuditLog(entry);
+            return;
+        }
         window.QuartoState?.pushAdminRecentActivity?.(entry);
     }
 
@@ -225,9 +229,15 @@ window.showAddRoomModal = function () {
 	            }
 
                 logRecentActivity({
-                    type: 'room_added',
+                    action: 'room_added',
                     icon: '🚪',
-                    text: `Added Room ${roomPayload.roomNumber} (${roomPayload.availability})`,
+                    summaryText: `Added Room ${roomPayload.roomNumber} (${roomPayload.availability})`,
+                    details: `Added Room ${roomPayload.roomNumber} on ${roomPayload.floor || 'unspecified floor'} with ${roomPayload.availability} status.`,
+                    targetType: 'room',
+                    targetId: String(roomPayload.roomNumber),
+                    targetLabel: `Room ${roomPayload.roomNumber}`,
+                    before: null,
+                    after: roomPayload,
                 });
 
 	            modal.close();

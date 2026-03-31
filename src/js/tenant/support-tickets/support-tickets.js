@@ -31,6 +31,20 @@ function notifyUser(message, type = "info") {
   console.log(String(message || ""));
 }
 
+function getTenantAuditActor(user) {
+  const session = window.QuartoState?.getActiveSession?.() || {};
+  const tenantName = [session.firstName, session.lastName].filter(Boolean).join(" ").trim()
+    || user?.displayName
+    || user?.email
+    || "Tenant";
+
+  return {
+    uid: String(user?.uid || session.uid || "").trim(),
+    actorName: tenantName,
+    role: "tenant",
+  };
+}
+
 async function requestConfirmation(message, options = {}) {
   if (typeof window.showGlobalConfirmationAsync === "function") {
     return window.showGlobalConfirmationAsync(
@@ -403,6 +417,21 @@ async function cancelTenantTicket(ticketId) {
 
   try {
     await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(ticketId).delete();
+    const actor = getTenantAuditActor(window.auth?.currentUser || null);
+    window.QuartoState?.recordAuditLog?.({
+      action: "support_ticket_cancelled",
+      icon: "🧾",
+      summaryText: `Cancelled support ticket "${safeText(ticket.subject, "Untitled Ticket")}"`,
+      details: "Cancelled a pending support ticket.",
+      targetType: "support_ticket",
+      targetId: String(ticketId),
+      targetLabel: safeText(ticket.subject, "Untitled Ticket"),
+      actorRole: "tenant",
+      actorUid: actor.uid,
+      actorName: actor.actorName,
+      before: ticket,
+      after: null,
+    }, actor);
     notifyUser("Ticket cancelled.", "success");
     if (activeTicketId === ticketId) closeTicketDetailsModal();
   } catch (err) {
@@ -514,7 +543,7 @@ async function handleTicketSubmit(event) {
   }
 
   try {
-    await window.db.collection(SUPPORT_TICKETS_COLLECTION).add({
+    const ticketPayload = {
       tenantID: user.uid,
       subject,
       category,
@@ -525,7 +554,27 @@ async function handleTicketSubmit(event) {
       detailedDescription,
       status: "pending",
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-    });
+    };
+
+    const docRef = await window.db.collection(SUPPORT_TICKETS_COLLECTION).add(ticketPayload);
+    const actor = getTenantAuditActor(user);
+    window.QuartoState?.recordAuditLog?.({
+      action: "support_ticket_submitted",
+      icon: "🎫",
+      summaryText: `Submitted support ticket "${subject}"`,
+      details: `Submitted a ${priority} priority ${category} ticket.`,
+      targetType: "support_ticket",
+      targetId: docRef.id,
+      targetLabel: subject,
+      actorRole: "tenant",
+      actorUid: actor.uid,
+      actorName: actor.actorName,
+      before: null,
+      after: {
+        ...ticketPayload,
+        createdAt: new Date().toISOString(),
+      },
+    }, actor);
 
     await clearTicketForm();
     openTicketSubmitSuccessModal();

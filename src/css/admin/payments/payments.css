@@ -556,6 +556,12 @@
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
+.actions button:disabled {
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
 .actions button.btn-info {
     /* View */
     background-color: #3b82f6;
@@ -568,6 +574,17 @@
     background-color: #6b7280;
     /* Gray */
     color: white;
+}
+
+.actions button.btn-remind {
+    background-color: #f59e0b;
+    color: white;
+}
+
+.actions button.btn-remind-cooldown {
+    background-color: #fcd34d;
+    color: #78350f;
+    opacity: 0.85;
 }
 
 .actions button.btn-success {

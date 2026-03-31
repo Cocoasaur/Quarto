@@ -270,28 +270,52 @@ function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
     const tenantName = buildTenantDisplayName(tenant);
 
     if (!previous && next) {
-        tenantState.pushAdminRecentActivity({
-            type: 'tenant_room_assigned',
+        const entry = {
+            action: 'tenant_room_assigned',
             icon: '🏠',
-            text: `Assigned ${tenantName} to Room ${next}`,
-        });
+            summaryText: `Assigned ${tenantName} to Room ${next}`,
+            details: `Assigned ${tenantName} to Room ${next}.`,
+            targetType: 'tenant',
+            targetId: String(tenant?.uid || tenant?.id || ''),
+            targetLabel: tenantName,
+            before: { room: previous },
+            after: { room: next },
+        };
+        if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
+        else tenantState.pushAdminRecentActivity(entry);
         return true;
     }
 
     if (previous && !next) {
-        tenantState.pushAdminRecentActivity({
-            type: 'tenant_room_unassigned',
+        const entry = {
+            action: 'tenant_room_unassigned',
             icon: '🚪',
-            text: `Unassigned ${tenantName} from Room ${previous}`,
-        });
+            summaryText: `Unassigned ${tenantName} from Room ${previous}`,
+            details: `Unassigned ${tenantName} from Room ${previous}.`,
+            targetType: 'tenant',
+            targetId: String(tenant?.uid || tenant?.id || ''),
+            targetLabel: tenantName,
+            before: { room: previous },
+            after: { room: next },
+        };
+        if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
+        else tenantState.pushAdminRecentActivity(entry);
         return true;
     }
 
-    tenantState.pushAdminRecentActivity({
-        type: 'tenant_room_moved',
+    const entry = {
+        action: 'tenant_room_moved',
         icon: '🔁',
-        text: `Moved ${tenantName} from Room ${previous} to Room ${next}`,
-    });
+        summaryText: `Moved ${tenantName} from Room ${previous} to Room ${next}`,
+        details: `Moved ${tenantName} from Room ${previous} to Room ${next}.`,
+        targetType: 'tenant',
+        targetId: String(tenant?.uid || tenant?.id || ''),
+        targetLabel: tenantName,
+        before: { room: previous },
+        after: { room: next },
+    };
+    if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
+    else tenantState.pushAdminRecentActivity(entry);
     return true;
 }
 
@@ -437,11 +461,19 @@ async function saveEditedTenant(updatedTenant) {
     });
 
     if (!roomActivityLogged && tenantState?.pushAdminRecentActivity) {
-        tenantState.pushAdminRecentActivity({
-            type: 'tenant_updated',
+        const auditEntry = {
+            action: 'tenant_updated',
             icon: '✏️',
-            text: `Updated tenant ${buildTenantDisplayName(nextTenant)}`,
-        });
+            summaryText: `Updated tenant ${buildTenantDisplayName(nextTenant)}`,
+            details: `Updated tenant lease, room, or rent details for ${buildTenantDisplayName(nextTenant)}.`,
+            targetType: 'tenant',
+            targetId: String(nextTenant.uid || nextTenant.id || ''),
+            targetLabel: buildTenantDisplayName(nextTenant),
+            before: originalTenant,
+            after: nextTenant,
+        };
+        if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(auditEntry);
+        else tenantState.pushAdminRecentActivity(auditEntry);
     }
 
     if (typeof window.showNotification === 'function') {

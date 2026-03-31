@@ -115,17 +115,34 @@ window.showSendNoticeModal = function (tenantData) {
 
         modal.close();
 
-        window.QuartoState?.pushAdminRecentActivity?.({
-            type: 'tenant_notice_sent',
+        const tenantLabel = [tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant';
+        const auditEntry = {
+            action: 'tenant_notice_sent',
             icon: '📣',
-            text: `Sent ${noticeData.type || 'General'} notice to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}`,
-        });
+            summaryText: `Sent ${noticeData.type || 'General'} notice to ${tenantLabel} via ${noticeData.method}`,
+            details: `Sent a ${noticeData.type || 'General'} notice through ${noticeData.method}.`,
+            targetType: 'tenant',
+            targetId: String(tenantData.uid || tenantData.id || ''),
+            targetLabel: tenantLabel,
+            before: null,
+            after: {
+                subject: noticeData.subject,
+                type: noticeData.type,
+                method: noticeData.method,
+                scheduleDate: noticeData.scheduleDate,
+            },
+        };
+        if (typeof window.QuartoState?.recordAuditLog === 'function') {
+            window.QuartoState.recordAuditLog(auditEntry);
+        } else {
+            window.QuartoState?.pushAdminRecentActivity?.(auditEntry);
+        }
 
         // Show success notification
         if (window.showNotification) {
-            window.showNotification(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`, 'success');
+            window.showNotification(`Notice sent to ${tenantLabel} via ${noticeData.method}!`, 'success');
         } else {
-            console.log(`Notice sent to ${[tenantData.firstName, tenantData.lastName].filter(Boolean).join(' ') || tenantData.fullName || 'Tenant'} via ${noticeData.method}!`);
+            console.log(`Notice sent to ${tenantLabel} via ${noticeData.method}!`);
         }
     });
 };

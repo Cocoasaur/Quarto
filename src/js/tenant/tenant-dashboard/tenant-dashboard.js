@@ -3,7 +3,7 @@
  * Active data flow:
  * 1) Auth user + approval check
  * 2) tenants/{uid} -> tenant profile
- * 3) managed_payments (tenantUid) -> derived payment status + next due
+ * 3) managed_payments (tenantUid) -> derived payment status + admin-set next due
  * 4) managed_payments (tenantUid, Paid) -> recent payments
  * 5) announcements cache -> dashboard feed
  */
@@ -206,7 +206,7 @@ function clearBillingSubscriptions() {
 }
 
 function renderBillingView(tenantData) {
-    const summary = summarizeFlatPayments(tenantData, cachedFlatPayments);
+    const summary = summarizeFlatPayments(cachedFlatPayments);
     populateRoomNumber(tenantData);
     populatePaymentStatus(summary);
     populateNextDue(summary);
@@ -251,7 +251,27 @@ function populateRoomNumber(tenantData) {
     el.textContent = roomValue || 'Not Assigned';
 }
 
-function summarizeFlatPayments(tenantData, flatPayments) {
+function applyPaymentStatusCardTone(status) {
+    const card = document.getElementById('tenantPaymentStatusCard');
+    if (!card) return;
+
+    const normalizedStatus = String(status || '').trim().toLowerCase();
+    card.classList.remove('green', 'yellow', 'red');
+
+    if (normalizedStatus === 'pending') {
+        card.classList.add('yellow');
+        return;
+    }
+
+    if (normalizedStatus === 'overdue') {
+        card.classList.add('red');
+        return;
+    }
+
+    card.classList.add('green');
+}
+
+function summarizeFlatPayments(flatPayments) {
     const rows = Array.isArray(flatPayments) ? flatPayments : [];
     if (rows.length === 0) {
         return {
@@ -265,21 +285,6 @@ function summarizeFlatPayments(tenantData, flatPayments) {
     const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
         ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
         : '';
-
-    if (paymentStatusEngine?.summarizeTenantPayments) {
-        const summary = paymentStatusEngine.summarizeTenantPayments(
-            rows,
-            tenantData?.checkin || tenantData?.moveInDate || '',
-            todayYmd,
-            TENANT_TIME_ZONE
-        );
-        return {
-            status: summary?.paymentStatus || summary?.status || 'Pending',
-            nextDue: summary?.nextDueDate || summary?.nearestOpenDueDate || '',
-            lastPaidOn: summary?.lastPaidOn || '',
-            openCount: Number(summary?.openCount || 0),
-        };
-    }
 
     const unpaid = rows.filter((row) => String(row?.status || '').toLowerCase() !== 'paid');
     const paid = rows.filter((row) => String(row?.status || '').toLowerCase() === 'paid');
@@ -305,10 +310,13 @@ function summarizeFlatPayments(tenantData, flatPayments) {
 
 function populatePaymentStatus(summary) {
     const statusEl = document.getElementById('tenantPaymentStatus');
+    const statusText = summary?.status || 'No Status';
 
     if (statusEl) {
-        statusEl.textContent = summary?.status || 'No Status';
+        statusEl.textContent = statusText;
     }
+
+    applyPaymentStatusCardTone(statusText);
 }
 
 function populateNextDue(summary) {
@@ -319,7 +327,7 @@ function populateNextDue(summary) {
     if (summary?.nextDue) {
         dueEl.textContent = formatDateLikeMyPayments(summary.nextDue);
     } else {
-        dueEl.textContent = 'No Due Date';
+        dueEl.textContent = 'No due date set';
     }
 
     const lastPaidOn = summary?.lastPaidOn || '';
@@ -557,6 +565,7 @@ function showLoadingStates() {
     if (roomEl) roomEl.textContent = '...';
     if (statusEl) statusEl.textContent = '...';
     if (dueEl) dueEl.textContent = '...';
+    applyPaymentStatusCardTone('Paid');
 
     const loadingHtml = `
         <div class="loading-state">
@@ -577,8 +586,9 @@ function showEmptyStates() {
 
     if (roomEl) roomEl.textContent = 'No Active Lease';
     if (statusEl) statusEl.textContent = 'No Active Lease';
-    if (dueEl) dueEl.textContent = 'No Due Date';
+    if (dueEl) dueEl.textContent = 'No due date set';
     if (lastPaymentDueEl) lastPaymentDueEl.textContent = 'Last Payment: N/A';
+    applyPaymentStatusCardTone('No Active Lease');
 
     const paymentsContainer = document.getElementById('recentPayments');
     const announcementsContainer = document.getElementById('announcements');

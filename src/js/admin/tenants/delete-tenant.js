@@ -413,11 +413,25 @@ window.deleteTenant = function (row) {
                     window.renderTenantsTable();
                 }
 
-                tenantDeleteState?.pushAdminRecentActivity?.({
-                    type: 'tenant_deleted',
+                const deletedTenantName = buildDeletedTenantDisplayName(tenantData, tenantName);
+                const auditEntry = {
+                    action: 'tenant_deleted',
                     icon: '🗑️',
-                    text: `Deleted tenant ${buildDeletedTenantDisplayName(tenantData, tenantName)}`
-                });
+                    summaryText: `Deleted tenant ${deletedTenantName}`,
+                    details: roomSync?.assignedRoom
+                        ? `Deleted tenant ${deletedTenantName} and released Room ${roomSync.assignedRoom}.`
+                        : `Deleted tenant ${deletedTenantName}.`,
+                    targetType: 'tenant',
+                    targetId: String(tenantData.uid || tenantData.id || ''),
+                    targetLabel: deletedTenantName,
+                    before: tenantData,
+                    after: null,
+                };
+                if (typeof tenantDeleteState?.recordAuditLog === 'function') {
+                    tenantDeleteState.recordAuditLog(auditEntry);
+                } else {
+                    tenantDeleteState?.pushAdminRecentActivity?.(auditEntry);
+                }
 
                 if (typeof window.showNotification === 'function') {
                     const roomMessage = roomSync?.roomVacated && roomSync?.assignedRoom

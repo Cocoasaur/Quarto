@@ -26,6 +26,10 @@ function getServerTimestampValue() {
 }
 
 function logRoomRecentActivity(entry) {
+    if (typeof window.QuartoState?.recordAuditLog === 'function') {
+        window.QuartoState.recordAuditLog(entry);
+        return;
+    }
     window.QuartoState?.pushAdminRecentActivity?.(entry);
 }
 
@@ -225,9 +229,20 @@ async function performRoomDelete(id) {
         const roomLabel = activityRoomNumber || String(id);
         const unassignedPart = activityUnassignedCount > 0 ? ` and unassigned ${activityUnassignedCount} tenant record(s)` : '';
         logRoomRecentActivity({
-            type: 'room_deleted',
+            action: 'room_deleted',
             icon: '🗑️',
-            text: `Deleted Room ${roomLabel}${unassignedPart}`,
+            summaryText: `Deleted Room ${roomLabel}${unassignedPart}`,
+            details: activityUnassignedCount > 0
+                ? `Deleted Room ${roomLabel} and cleared ${activityUnassignedCount} tenant assignment(s).`
+                : `Deleted Room ${roomLabel}.`,
+            targetType: 'room',
+            targetId: String(id),
+            targetLabel: `Room ${roomLabel}`,
+            before: {
+                roomNumber: activityRoomNumber || String(id),
+                unassignedCount: activityUnassignedCount,
+            },
+            after: null,
         });
 
         if (window.showNotification) {

@@ -37,6 +37,22 @@ function notifyUser(message, type = "info") {
   console.log(String(message || ""));
 }
 
+function getTenantAuditActor(user) {
+  const state = window.QuartoState || null;
+  const session = state?.getActiveSession ? state.getActiveSession() : {};
+  const tenantName = [session?.firstName, session?.lastName].filter(Boolean).join(" ").trim()
+    || String(cachedTenantProfile?.fullName || cachedTenantProfile?.tenantName || "").trim()
+    || user?.displayName
+    || user?.email
+    || "Tenant";
+
+  return {
+    uid: String(user?.uid || session?.uid || "").trim(),
+    actorName: tenantName,
+    role: "tenant",
+  };
+}
+
 async function requestConfirmation(message, options = {}) {
   if (typeof window.showGlobalConfirmationAsync === "function") {
     return window.showGlobalConfirmationAsync(
@@ -572,6 +588,21 @@ async function cancelTenantRequest(requestId) {
 
   try {
     await window.db.collection("promissory_request").doc(requestId).delete();
+    const actor = getTenantAuditActor(window.auth?.currentUser || null);
+    window.QuartoState?.recordAuditLog?.({
+      action: "promissory_cancelled",
+      icon: "🧾",
+      summaryText: `Cancelled promissory request for ${safeText(r.dueAmount, "N/A")}`,
+      details: "Cancelled a pending promissory request.",
+      targetType: "promissory_request",
+      targetId: String(requestId),
+      targetLabel: safeText(r.tenantName || actor.actorName, actor.actorName),
+      actorRole: "tenant",
+      actorUid: actor.uid,
+      actorName: actor.actorName,
+      before: r,
+      after: null,
+    }, actor);
     notifyUser("Request cancelled.", "success");
     if (activeRequestId === requestId) closeTenantDetailsModal();
   } catch (err) {
@@ -643,8 +674,7 @@ async function handleSubmit(e) {
   try {
     const tName = cachedTenantProfile ? (cachedTenantProfile.fullName || cachedTenantProfile.tenantName || [cachedTenantProfile.firstName, cachedTenantProfile.lastName].filter(Boolean).join(" ")) : "Unknown Tenant";
     const tEmail = cachedTenantProfile ? (cachedTenantProfile.email || cachedTenantProfile.emailAddress) : user.email;
-
-    await window.db.collection("promissory_request").add({
+    const requestPayload = {
       tenantID: user.uid, // ✅ Approach A: string UID
       tenantName: tName || "Unknown Tenant",
       tenantEmail: tEmail || "N/A",
@@ -661,7 +691,29 @@ async function handleSubmit(e) {
 
       status: "pending",
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-    });
+    };
+
+    const docRef = await window.db.collection("promissory_request").add(requestPayload);
+    const actor = getTenantAuditActor(user);
+    window.QuartoState?.recordAuditLog?.({
+      action: "promissory_submitted",
+      icon: "✉️",
+      summaryText: `Submitted promissory request for ${safeText(tName || actor.actorName, actor.actorName)}`,
+      details: `Submitted a promissory request with proposed date ${proposedDateRaw}.`,
+      targetType: "promissory_request",
+      targetId: docRef.id,
+      targetLabel: safeText(tName || actor.actorName, actor.actorName),
+      actorRole: "tenant",
+      actorUid: actor.uid,
+      actorName: actor.actorName,
+      before: null,
+      after: {
+        ...requestPayload,
+        originalDueDate: originalDueDateRaw,
+        proposedDate: proposedDateRaw,
+        createdAt: new Date().toISOString(),
+      },
+    }, actor);
 
     resetForm();
     openSubmitSuccessModal();

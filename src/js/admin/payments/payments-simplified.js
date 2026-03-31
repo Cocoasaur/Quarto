@@ -6,11 +6,19 @@
 
 (function () {
     const TIME_ZONE = 'Asia/Manila';
+    const MANUAL_PAYMENT_REMINDER_PREFIX = 'manual_payment_reminder';
+    const MANUAL_PAYMENT_REMINDER_NOTE = 'This is a system-generated payment reminder sent through Quarto after a reminder action by management. If this payment has already been settled, please disregard this message.';
+    const MANUAL_PAYMENT_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
+    const REMINDER_COOLDOWN_TICK_MS = 30000;
 
     const pageState = {
         payments: [],
         tenants: [],
+        tenantProfiles: [],
+        adminActor: null,
     };
+
+    let reminderCooldownTicker = null;
 
     /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -133,6 +141,27 @@
         return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
     }
 
+    function toMillis(value) {
+        if (!value) return 0;
+
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            return value;
+        }
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const date = value.toDate();
+            return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+        }
+
+        if (typeof value === 'object' && typeof value.seconds === 'number') {
+            const millis = (value.seconds * 1000) + Math.floor(Number(value.nanoseconds || 0) / 1000000);
+            return Number.isFinite(millis) ? millis : 0;
+        }
+
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+    }
+
     function getServerTimestamp() {
         if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
             return firebase.firestore.FieldValue.serverTimestamp();
@@ -156,6 +185,362 @@
         return parts || normalizeText(tenant?.fullName) || normalizeText(tenant?.name) || '';
     }
 
+    function normalizeTenantRecord(raw, docId = '') {
+        const monthlyRent = roundMoney(raw?.monthlyRent ?? raw?.rent);
+        return {
+            ...(raw || {}),
+            _docId: normalizeText(docId || raw?._docId),
+            uid: normalizeText(raw?.uid || docId),
+            email: normalizeEmail(raw?.email || raw?.tenantEmail),
+            room: normalizeText(raw?.room || raw?.roomNumber || raw?.roomNo),
+            roomNumber: normalizeText(raw?.roomNumber || raw?.room || raw?.roomNo),
+            firstName: normalizeText(raw?.firstName),
+            lastName: normalizeText(raw?.lastName),
+            fullName: normalizeText(raw?.fullName),
+            phone: normalizeText(raw?.phone || raw?.contactNumber),
+            checkInDate: toYmd(raw?.checkInDate || raw?.checkin || raw?.moveInDate),
+            monthlyRent: monthlyRent > 0 ? monthlyRent : 0,
+            status: normalizeText(raw?.status || raw?.paymentStatus),
+            paymentStatus: normalizeText(raw?.paymentStatus || raw?.status),
+            name: composeTenantName(raw),
+        };
+    }
+
+    function getTenantLookupKeys(tenant) {
+        const keys = [];
+        const uid = normalizeText(tenant?.uid || tenant?._docId);
+        const email = normalizeEmail(tenant?.email || tenant?.tenantEmail);
+
+        if (uid) keys.push(`uid:${uid}`);
+        if (email) keys.push(`email:${email}`);
+        return keys;
+    }
+
+    function mergeManagedTenantsWithProfiles(managedTenants, tenantProfiles) {
+        const profileByKey = new Map();
+        const managedList = Array.isArray(managedTenants) ? managedTenants : [];
+        const profileList = Array.isArray(tenantProfiles) ? tenantProfiles : [];
+
+        profileList.forEach((profile) => {
+            const normalizedProfile = normalizeTenantRecord(profile, profile?._docId || '');
+            getTenantLookupKeys(normalizedProfile).forEach((key) => {
+                if (!key || profileByKey.has(key)) return;
+                profileByKey.set(key, normalizedProfile);
+            });
+        });
+
+        return managedList.map((managedTenant) => {
+            const normalizedManagedTenant = normalizeTenantRecord(managedTenant, managedTenant?._docId || '');
+            const matchingProfile = getTenantLookupKeys(normalizedManagedTenant)
+                .map((key) => profileByKey.get(key))
+                .find(Boolean);
+
+            if (!matchingProfile) {
+                return {
+                    ...normalizedManagedTenant,
+                    name: composeTenantName(normalizedManagedTenant) || normalizeText(normalizedManagedTenant.name) || normalizeText(normalizedManagedTenant.uid),
+                };
+            }
+
+            const merged = {
+                ...normalizedManagedTenant,
+                firstName: normalizeText(matchingProfile.firstName || normalizedManagedTenant.firstName),
+                lastName: normalizeText(matchingProfile.lastName || normalizedManagedTenant.lastName),
+                fullName: normalizeText(matchingProfile.fullName || normalizedManagedTenant.fullName),
+                email: normalizeEmail(matchingProfile.email || normalizedManagedTenant.email),
+                phone: normalizeText(matchingProfile.phone || normalizedManagedTenant.phone),
+                checkInDate: toYmd(matchingProfile.checkInDate || normalizedManagedTenant.checkInDate),
+            };
+
+            return {
+                ...merged,
+                name: composeTenantName(merged) || normalizeText(merged.name) || normalizeText(merged.uid),
+            };
+        });
+    }
+
+    function toSafeDocPart(value) {
+        return String(value || '')
+            .trim()
+            .replace(/[^\w-]/g, '_')
+            .slice(0, 120);
+    }
+
+    function buildReminderTenantLookups() {
+        const byUid = new Map();
+        const byEmail = new Map();
+
+        [...pageState.tenantProfiles, ...pageState.tenants].forEach((tenant) => {
+            const tenantRecord = tenant && typeof tenant === 'object' ? tenant : {};
+            const tenantUid = normalizeText(tenantRecord?.uid || tenantRecord?._docId);
+            const tenantEmail = normalizeEmail(tenantRecord?.email || tenantRecord?.tenantEmail);
+
+            if (tenantUid) {
+                byUid.set(tenantUid, {
+                    ...(byUid.get(tenantUid) || {}),
+                    ...tenantRecord,
+                });
+            }
+
+            if (tenantEmail) {
+                byEmail.set(tenantEmail, {
+                    ...(byEmail.get(tenantEmail) || {}),
+                    ...tenantRecord,
+                });
+            }
+        });
+
+        return { byUid, byEmail };
+    }
+
+    function getReminderTenantRecord(payment = {}, lookups = {}) {
+        const tenantUid = normalizeText(payment?.tenantUid);
+        const tenantEmail = normalizeEmail(payment?.tenantEmail);
+        const byUid = tenantUid ? lookups?.byUid?.get(tenantUid) || null : null;
+        const byEmail = tenantEmail ? lookups?.byEmail?.get(tenantEmail) || null : null;
+
+        return {
+            ...(byEmail || {}),
+            ...(byUid || {}),
+        };
+    }
+
+    function applyResolvedPaymentIdentity(payment = {}, lookups = {}) {
+        const tenantRecord = getReminderTenantRecord(payment, lookups);
+        const displayTenantName = composeTenantName(tenantRecord) || normalizeText(payment?.tenantName) || 'Unknown Tenant';
+        const displayTenantEmail = normalizeEmail(payment?.tenantEmail || tenantRecord?.email || tenantRecord?.tenantEmail);
+        const displayRoom = normalizeText(payment?.room || tenantRecord?.room || tenantRecord?.roomNumber);
+        const displayPhone = normalizeText(tenantRecord?.phone || tenantRecord?.contactNumber);
+        const displayCheckInDate = toYmd(tenantRecord?.checkInDate || tenantRecord?.checkin || tenantRecord?.moveInDate);
+        const displayMonthlyRent = roundMoney(tenantRecord?.monthlyRent ?? tenantRecord?.rent);
+
+        return {
+            ...payment,
+            displayTenantName,
+            displayTenantEmail,
+            displayRoom,
+            displayPhone,
+            displayCheckInDate,
+            displayMonthlyRent,
+        };
+    }
+
+    function buildPaymentReminderRecipient(tenantRecord = {}, payment = {}) {
+        const displayName = composeTenantName(tenantRecord) || normalizeText(payment?.tenantName) || 'tenant';
+        return `@${displayName.replace(/\s+/g, '_')}`;
+    }
+
+    function buildManualPaymentReminderMessage({ payment = {}, tenantRecord = {}, paymentStatus = 'Pending' } = {}) {
+        const paymentType = normalizeText(payment?.type) || 'Payment';
+        const amountText = formatCurrency(payment?.amount);
+        const dueDate = toYmd(payment?.dueDate);
+        const dueDateText = dueDate ? formatDate(dueDate) : 'No due date set';
+        const room = normalizeText(payment?.room || tenantRecord?.room || tenantRecord?.roomNumber);
+        const roomText = room ? ` for Room ${room}` : '';
+        const normalizedStatus = normalizeText(paymentStatus).toLowerCase();
+
+        let lead = `This is a reminder that your ${paymentType} payment of ${amountText}${roomText} is still pending.`;
+
+        if (normalizedStatus === 'overdue') {
+            lead = dueDate
+                ? `This is a reminder that your ${paymentType} payment of ${amountText}${roomText} is overdue. The due date was ${dueDateText}.`
+                : `This is a reminder that your ${paymentType} payment of ${amountText}${roomText} is overdue.`;
+        } else if (dueDate) {
+            lead = `This is a reminder that your ${paymentType} payment of ${amountText}${roomText} is pending and due on ${dueDateText}.`;
+        }
+
+        return `${lead}\n\n${MANUAL_PAYMENT_REMINDER_NOTE}`;
+    }
+
+    function isReminderEligibleStatus(status) {
+        const normalized = normalizeText(status).toLowerCase();
+        return normalized === 'pending' || normalized === 'overdue';
+    }
+
+    function getReminderPriority(status) {
+        return normalizeText(status).toLowerCase() === 'overdue' ? 'High' : 'Medium';
+    }
+
+    function buildManualReminderSubject(payment = {}, paymentStatus = 'Pending') {
+        const paymentType = normalizeText(payment?.type) || 'Payment';
+        return normalizeText(paymentStatus).toLowerCase() === 'overdue'
+            ? `Payment Reminder: Overdue ${paymentType}`
+            : `Payment Reminder: Pending ${paymentType}`;
+    }
+
+    function getManualReminderCooldownRemainingMs(payment = {}, nowMs = Date.now()) {
+        const lastSentAtMs = toNumber(payment?.manualReminderLastSentAtMs, 0);
+        if (!lastSentAtMs) return 0;
+        return Math.max(0, lastSentAtMs + MANUAL_PAYMENT_REMINDER_COOLDOWN_MS - nowMs);
+    }
+
+    function formatCooldownLabel(remainingMs) {
+        const minutes = Math.max(1, Math.ceil(Number(remainingMs || 0) / 60000));
+        return `${minutes}m`;
+    }
+
+    function buildManualReminderId(paymentId, actorUid, sentAtMs) {
+        const randomSuffix = Math.random().toString(36).slice(2, 8);
+        return `${MANUAL_PAYMENT_REMINDER_PREFIX}__${toSafeDocPart(paymentId)}__${toSafeDocPart(actorUid)}__${String(sentAtMs)}_${randomSuffix}`;
+    }
+
+    async function getAdminActorInfo() {
+        if (!window.auth || !window.db) {
+            throw new Error('Firebase is not initialized.');
+        }
+
+        const currentUser = window.auth.currentUser;
+        const actorUid = normalizeText(window.auth.currentUser?.uid);
+        if (!actorUid) {
+            throw new Error('You must be signed in as admin.');
+        }
+
+        if (pageState.adminActor?.uid === actorUid && pageState.adminActor?.name) {
+            return pageState.adminActor;
+        }
+
+        const adminSnap = await window.db.collection('admins').doc(actorUid).get();
+        if (!adminSnap.exists) {
+            throw new Error('Admin access required.');
+        }
+
+        const adminData = adminSnap.data() || {};
+        const displayName = [
+            normalizeText(adminData?.firstName),
+            normalizeText(adminData?.lastName),
+        ]
+            .filter(Boolean)
+            .join(' ')
+            || normalizeText(currentUser?.email)
+            || 'Admin';
+
+        const actor = {
+            uid: actorUid,
+            name: displayName,
+        };
+
+        pageState.adminActor = actor;
+        return actor;
+    }
+
+    function buildManualReminderPayload({
+        payment = {},
+        tenantRecord = {},
+        actor = {},
+        paymentStatus = 'Pending',
+        reminderId = '',
+        nowMs = 0,
+    } = {}) {
+        const dueDate = toYmd(payment?.dueDate);
+        const recipientTenantEmail = normalizeEmail(payment?.tenantEmail || tenantRecord?.email || tenantRecord?.tenantEmail);
+        const payload = {
+            id: reminderId,
+            visibility: 'private',
+            recipientTenantUid: normalizeText(payment?.tenantUid),
+            recipient: buildPaymentReminderRecipient(tenantRecord, payment),
+            category: 'Payment',
+            noticeType: 'Payment',
+            priority: getReminderPriority(paymentStatus),
+            postedByName: normalizeText(actor?.name) || 'Admin',
+            timestamp: getServerTimestamp(),
+            createdAt: getServerTimestamp(),
+            scheduleDate: getCurrentYmd(),
+            status: 'Sent',
+            showInAdminInbox: false,
+            isManualPaymentReminder: true,
+            paymentId: normalizeText(payment?.id),
+            paymentType: normalizeText(payment?.type) || 'Payment',
+            paymentAmount: roundMoney(payment?.amount),
+            paymentDueDate: dueDate,
+            paymentStatusAtSend: normalizeText(paymentStatus) || 'Pending',
+            manualReminderSentAtMs: nowMs,
+            manualReminderCooldownMinutes: 30,
+            triggeredByAdminUid: normalizeText(actor?.uid),
+            triggeredByAdminName: normalizeText(actor?.name) || 'Admin',
+            subject: buildManualReminderSubject(payment, paymentStatus),
+            message: buildManualPaymentReminderMessage({
+                payment: {
+                    ...payment,
+                    dueDate,
+                },
+                tenantRecord,
+                paymentStatus,
+            }),
+        };
+
+        if (recipientTenantEmail) {
+            payload.recipientTenantEmail = recipientTenantEmail;
+        }
+
+        return payload;
+    }
+
+    async function sendManualReminderForPaymentId(paymentId) {
+        if (!window.db?.collection) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const safePaymentId = normalizeText(paymentId);
+        if (!safePaymentId) {
+            throw new Error('Payment record not found.');
+        }
+
+        const actor = await getAdminActorInfo();
+        const lookups = buildReminderTenantLookups();
+        const paymentRef = window.db.collection('managed_payments').doc(safePaymentId);
+        const nowMs = Date.now();
+        const reminderId = buildManualReminderId(safePaymentId, actor.uid, nowMs);
+        const announcementRef = window.db.collection('managed_announcements').doc(reminderId);
+        let resultPayload = null;
+
+        await window.db.runTransaction(async (tx) => {
+            const paymentSnap = await tx.get(paymentRef);
+            if (!paymentSnap.exists) {
+                throw new Error('Payment record not found.');
+            }
+
+            const payment = hydratePaymentDoc(paymentSnap.data(), paymentSnap.id);
+            const paymentStatus = normalizeText(payment?.status);
+            if (!isReminderEligibleStatus(paymentStatus)) {
+                throw new Error('Reminders can only be sent for pending or overdue payments.');
+            }
+
+            const remainingMs = getManualReminderCooldownRemainingMs(payment, nowMs);
+            if (remainingMs > 0) {
+                throw new Error(`Reminder is on cooldown for ${formatCooldownLabel(remainingMs)}.`);
+            }
+
+            const tenantRecord = getReminderTenantRecord(payment, lookups);
+            const payload = buildManualReminderPayload({
+                payment,
+                tenantRecord,
+                actor,
+                paymentStatus,
+                reminderId,
+                nowMs,
+            });
+
+            tx.set(announcementRef, payload);
+            tx.set(paymentRef, {
+                manualReminderLastSentAtMs: nowMs,
+                manualReminderLastSentAt: getServerTimestamp(),
+                manualReminderLastSentByUid: actor.uid,
+                manualReminderLastSentByName: actor.name,
+                manualReminderLastAnnouncementId: reminderId,
+                updatedAt: getServerTimestamp(),
+            }, { merge: true });
+
+            resultPayload = {
+                reminderId,
+                paymentId: safePaymentId,
+                paymentStatus,
+                actorName: actor.name,
+            };
+        });
+
+        return resultPayload;
+    }
+
     /* ── Payment Status Derivation ───────────────────────────────── */
 
     function derivePaymentStatus(payment) {
@@ -171,6 +556,42 @@
     function getStatusClass(status) {
         const s = normalizeText(status).toLowerCase().replace(/\s+/g, '-');
         return s ? `status-${s}` : '';
+    }
+
+    function getPaymentSortBucket(status) {
+        const normalized = normalizeText(status).toLowerCase();
+        if (normalized === 'overdue') return 0;
+        if (normalized === 'pending') return 1;
+        if (normalized === 'paid') return 2;
+        return 3;
+    }
+
+    function comparePaymentRows(a, b) {
+        const bucketDiff = getPaymentSortBucket(a?.status) - getPaymentSortBucket(b?.status);
+        if (bucketDiff !== 0) return bucketDiff;
+
+        const sharedBucket = getPaymentSortBucket(a?.status);
+        const aDueDate = String(a?.dueDate || '').trim();
+        const bDueDate = String(b?.dueDate || '').trim();
+
+        if (sharedBucket === 0 || sharedBucket === 1) {
+            const byDueAsc = String(aDueDate || '9999-12-31').localeCompare(String(bDueDate || '9999-12-31'));
+            if (byDueAsc !== 0) return byDueAsc;
+        } else if (sharedBucket === 2) {
+            const byDueDesc = String(bDueDate || '').localeCompare(String(aDueDate || ''));
+            if (byDueDesc !== 0) return byDueDesc;
+        }
+
+        const byPaidOnDesc = String(b?.paidOn || '').localeCompare(String(a?.paidOn || ''));
+        if (byPaidOnDesc !== 0) return byPaidOnDesc;
+
+        const byCreatedDesc = (toMillis(b?.createdAt) || toMillis(b?.updatedAt)) - (toMillis(a?.createdAt) || toMillis(a?.updatedAt));
+        if (byCreatedDesc !== 0) return byCreatedDesc;
+
+        const idSort = String(b?.id || '').localeCompare(String(a?.id || ''));
+        if (idSort !== 0) return idSort;
+
+        return String(a?.displayTenantName || a?.tenantName || '').localeCompare(String(b?.displayTenantName || b?.tenantName || ''));
     }
 
     /* ── Normalize Document ──────────────────────────────────────── */
@@ -193,7 +614,18 @@
             notes: normalizeText(raw?.notes),
             createdAt: raw?.createdAt || null,
             updatedAt: raw?.updatedAt || null,
+            manualReminderLastSentAtMs: toNumber(raw?.manualReminderLastSentAtMs, 0),
+            manualReminderLastSentAt: raw?.manualReminderLastSentAt || null,
+            manualReminderLastSentByUid: normalizeText(raw?.manualReminderLastSentByUid),
+            manualReminderLastSentByName: normalizeText(raw?.manualReminderLastSentByName),
+            manualReminderLastAnnouncementId: normalizeText(raw?.manualReminderLastAnnouncementId),
         };
+    }
+
+    function hydratePaymentDoc(raw, docId = '') {
+        const payment = normalizePaymentDoc(raw, docId);
+        payment.status = derivePaymentStatus(payment);
+        return payment;
     }
 
     /* ── Data Loading ────────────────────────────────────────────── */
@@ -201,27 +633,27 @@
     async function loadTenants() {
         if (!window.db) return [];
         const snap = await window.db.collection('managed_tenants').get();
-        return snap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+        return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
+    }
+
+    async function loadTenantProfiles() {
+        if (!window.db) return [];
+        try {
+            const snap = await window.db.collection('tenants').get();
+            return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
+        } catch (error) {
+            console.warn('Could not load tenant profiles for payment name resolution:', error);
+            return [];
+        }
     }
 
     async function loadPayments() {
         if (!window.db) return [];
         const snap = await window.db.collection('managed_payments').get();
-        const today = getCurrentYmd();
 
         return snap.docs.map((doc) => {
-            const payment = normalizePaymentDoc(doc.data(), doc.id);
-            // Re-derive status for non-paid items
-            if (payment.status !== 'Paid') {
-                payment.status = derivePaymentStatus(payment);
-            }
-            return payment;
-        }).sort((a, b) => {
-            // Show by due date ascending, then by name
-            const byDate = String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31'));
-            if (byDate !== 0) return byDate;
-            return String(a.tenantName || '').localeCompare(String(b.tenantName || ''));
-        });
+            return hydratePaymentDoc(doc.data(), doc.id);
+        }).sort(comparePaymentRows);
     }
 
     /* ── Rendering ───────────────────────────────────────────────── */
@@ -252,6 +684,32 @@
         setText('badgeTotalTransactions', `${payments.length} records`);
     }
 
+    function buildManualReminderButtonHtml(payment) {
+        if (!isReminderEligibleStatus(payment?.status)) {
+            return '';
+        }
+
+        const hasTenantTarget = Boolean(normalizeText(payment?.tenantUid));
+        const remainingMs = getManualReminderCooldownRemainingMs(payment);
+        const isCoolingDown = remainingMs > 0;
+        const isDisabled = !hasTenantTarget || isCoolingDown;
+        const buttonLabel = isCoolingDown ? `Remind (${formatCooldownLabel(remainingMs)})` : 'Remind';
+        const title = !hasTenantTarget
+            ? 'Cannot send reminder without a tenant link.'
+            : (isCoolingDown
+                ? `Reminder available in ${formatCooldownLabel(remainingMs)}.`
+                : `Send ${String(payment.status || 'payment').toLowerCase()} reminder`);
+        const className = isCoolingDown || !hasTenantTarget
+            ? 'btn btn-sm btn-remind-cooldown'
+            : 'btn btn-sm btn-remind';
+
+        if (isDisabled) {
+            return `<button class="${className}" disabled title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
+        }
+
+        return `<button class="${className}" onclick="window.sendManualPaymentReminder('${escapeHtml(payment.id)}')" title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
+    }
+
     function renderPaymentsTable() {
         const tbody = document.getElementById('paymentsTableBody');
         if (!tbody) return;
@@ -269,8 +727,11 @@
             const isPaid = payment.status === 'Paid';
 
             row.dataset.searchText = [
+                payment.displayTenantName,
                 payment.tenantName,
+                payment.displayTenantEmail,
                 payment.tenantEmail,
+                payment.displayRoom,
                 payment.room,
                 payment.type,
                 payment.status,
@@ -282,8 +743,8 @@
             row.dataset.tenantUid = payment.tenantUid;
 
             row.innerHTML = `
-                <td>${escapeHtml(payment.tenantName || '-')}</td>
-                <td>${escapeHtml(payment.room || '-')}</td>
+                <td>${escapeHtml(payment.displayTenantName || payment.tenantName || '-')}</td>
+                <td>${escapeHtml(payment.displayRoom || payment.room || '-')}</td>
                 <td>${escapeHtml(payment.type || '-')}</td>
                 <td>${formatCurrency(payment.amount)}</td>
                 <td>${payment.dueDate || '-'}</td>
@@ -292,6 +753,7 @@
                 <td class="actions">
                     <button class="btn btn-sm btn-info" onclick="window.viewPaymentDetails('${payment.id}')" title="View">View</button>
                     <button class="btn btn-sm btn-secondary" onclick="window.printPaymentReceipt('${payment.id}')" title="Print">Print</button>
+                    ${buildManualReminderButtonHtml(payment)}
                     ${isPaid
                     ? '<button class="btn btn-sm btn-success" disabled title="Already Paid">✓</button>'
                     : `<button class="btn btn-sm btn-success" onclick="window.markPaymentAsPaid('${payment.id}')" title="Mark as Paid">✓</button>`
@@ -316,12 +778,17 @@
 
     async function refresh() {
         try {
-            const [payments, tenants] = await Promise.all([
+            const [payments, tenants, tenantProfiles] = await Promise.all([
                 loadPayments(),
                 loadTenants(),
+                loadTenantProfiles(),
             ]);
-            pageState.payments = payments;
-            pageState.tenants = tenants;
+            pageState.tenants = mergeManagedTenantsWithProfiles(tenants, tenantProfiles);
+            pageState.tenantProfiles = tenantProfiles;
+            const lookups = buildReminderTenantLookups();
+            pageState.payments = payments
+                .map((payment) => applyResolvedPaymentIdentity(payment, lookups))
+                .sort(comparePaymentRows);
         } catch (error) {
             console.error('Failed to load payment data:', error);
             notify('Failed to load payment data.', 'error');
@@ -333,6 +800,45 @@
     window.refreshPayments = refresh;
     window.refreshPaymentsV2 = refresh; // backward compat
 
+    window.sendManualPaymentReminder = async function (paymentId) {
+        try {
+            const result = await sendManualReminderForPaymentId(paymentId);
+            const payment = pageState.payments.find((item) => String(item?.id) === String(paymentId));
+            await refresh();
+            if (payment) {
+                logRecentActivity({
+                    type: 'payment_reminder_sent',
+                    icon: '🔔',
+                    text: `Sent payment reminder to ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                });
+            }
+            notify('Payment reminder sent to the tenant.', 'success');
+            console.info('Manual payment reminder sent:', result);
+            return result;
+        } catch (error) {
+            console.error('Manual payment reminder failed:', error);
+            const message = error?.message || 'Unknown error';
+            const type = message.toLowerCase().includes('cooldown') ? 'info' : 'error';
+            notify(`Failed to send reminder: ${message}`, type);
+            return null;
+        }
+    };
+
+    function startReminderCooldownTicker() {
+        if (reminderCooldownTicker) return;
+
+        reminderCooldownTicker = window.setInterval(() => {
+            if (document.hidden) return;
+            renderAll();
+        }, REMINDER_COOLDOWN_TICK_MS);
+    }
+
+    function stopReminderCooldownTicker() {
+        if (!reminderCooldownTicker) return;
+        window.clearInterval(reminderCooldownTicker);
+        reminderCooldownTicker = null;
+    }
+
     /* ── Update Tenant Status ────────────────────────────────────── */
 
     async function updateTenantPaymentStatus(tenantUid) {
@@ -341,11 +847,11 @@
         try {
             const paymentsSnap = await window.db.collection('managed_payments')
                 .where('tenantUid', '==', tenantUid).get();
-            const payments = paymentsSnap.docs.map((doc) => normalizePaymentDoc(doc.data(), doc.id));
+            const payments = paymentsSnap.docs.map((doc) => hydratePaymentDoc(doc.data(), doc.id));
 
             let status = 'Paid';
             const unpaid = payments.filter((p) => p.status !== 'Paid');
-            if (unpaid.some((p) => derivePaymentStatus(p) === 'Overdue')) {
+            if (unpaid.some((p) => p.status === 'Overdue')) {
                 status = 'Overdue';
             } else if (unpaid.length > 0) {
                 status = 'Pending';
@@ -521,20 +1027,20 @@
 
         const sc = getStatusClass(payment.status);
 
-	        const modal = new Modal({
-	            title: 'Payment Details',
-	            width: 'medium',
-	            showFooter: true,
-	            cancelText: 'Close',
-	            content: `
-	                <div class="payment-view-modal">
-	                    <div class="pvm-header-row">
-                        <div class="pvm-name">${escapeHtml(payment.tenantName || 'Unknown Tenant')}</div>
+        const modal = new Modal({
+            title: 'Payment Details',
+            width: 'medium',
+            showFooter: true,
+            cancelText: 'Close',
+            content: `
+                <div class="payment-view-modal">
+                    <div class="pvm-header-row">
+                        <div class="pvm-name">${escapeHtml(payment.displayTenantName || payment.tenantName || 'Unknown Tenant')}</div>
                         <span class="pvm-status-badge payment-status ${sc}">${escapeHtml(payment.status)}</span>
                     </div>
                     <div class="pvm-divider"></div>
                     <div class="pvm-grid">
-                        <div class="pvm-info-block"><span class="pvm-label">Room</span><span class="pvm-value">${escapeHtml(payment.room || 'N/A')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Room</span><span class="pvm-value">${escapeHtml(payment.displayRoom || payment.room || 'N/A')}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Type</span><span class="pvm-value">${escapeHtml(payment.type || 'N/A')}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Amount</span><span class="pvm-amount">${formatCurrency(payment.amount)}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Due Date</span><span class="pvm-value">${formatDate(payment.dueDate)}</span></div>
@@ -562,7 +1068,11 @@
         const payment = pageState.payments.find((p) => p.id === paymentId);
         if (!payment) { notify('Payment record not found.', 'error'); return; }
 
-        const tenant = pageState.tenants.find((t) => t.uid === payment.tenantUid) || {};
+        const tenantLookups = buildReminderTenantLookups();
+        const tenant = getReminderTenantRecord(payment, tenantLookups);
+        const tenantName = payment.displayTenantName || payment.tenantName || 'Unknown Tenant';
+        const tenantEmail = payment.displayTenantEmail || payment.tenantEmail || tenant.email || 'N/A';
+        const tenantRoom = payment.displayRoom || payment.room || 'N/A';
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
         const propertyInfo = await getPropertyInfoForReceipt();
         const propertyName = normalizeText(propertyInfo?.propertyName) || 'Boarding House';
@@ -591,7 +1101,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Payment Record — ${escapeHtml(payment.tenantName)}</title>
+<title>Payment Record — ${escapeHtml(tenantName)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-width: 850px; margin: 0 auto; line-height: 1.5; }
@@ -664,27 +1174,27 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
 <div class="info-box">
     <div class="info-group">
         <span class="info-label">FULL NAME</span>
-        <span class="info-value">${escapeHtml(payment.tenantName)}</span>
+        <span class="info-value">${escapeHtml(tenantName)}</span>
     </div>
     <div class="info-group">
         <span class="info-label">ROOM</span>
-        <span class="info-value">${escapeHtml(payment.room || 'N/A')}</span>
+        <span class="info-value">${escapeHtml(tenantRoom)}</span>
     </div>
     <div class="info-group">
         <span class="info-label">EMAIL</span>
-        <span class="info-value">${escapeHtml(payment.tenantEmail || tenant.email || 'N/A')}</span>
+        <span class="info-value">${escapeHtml(tenantEmail)}</span>
     </div>
     <div class="info-group">
         <span class="info-label">PHONE</span>
-        <span class="info-value">${escapeHtml(tenant.phone || tenant.contactNumber || 'N/A')}</span>
+        <span class="info-value">${escapeHtml(payment.displayPhone || tenant.phone || tenant.contactNumber || 'N/A')}</span>
     </div>
     <div class="info-group">
         <span class="info-label">CHECK-IN DATE</span>
-        <span class="info-value">${escapeHtml(tenant.checkInDate ? formatDate(tenant.checkInDate) : 'N/A')}</span>
+        <span class="info-value">${escapeHtml(payment.displayCheckInDate ? formatDate(payment.displayCheckInDate) : 'N/A')}</span>
     </div>
     <div class="info-group">
         <span class="info-label">MONTHLY RENT</span>
-        <span class="info-value">${tenant.monthlyRent ? formatCurrency(tenant.monthlyRent) : 'N/A'}</span>
+        <span class="info-value">${payment.displayMonthlyRent ? formatCurrency(payment.displayMonthlyRent) : 'N/A'}</span>
     </div>
 </div>
 
@@ -745,7 +1255,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             width: 'small',
             content: `
                 <div style="display:grid; gap:12px;">
-                    <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
+                    <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.displayTenantName || payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
                         <input type="date" id="markPaidDate" value="${getCurrentYmd()}" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
@@ -782,7 +1292,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                     logRecentActivity({
                         type: 'payment_marked_paid',
                         icon: '✅',
-                        text: `Marked payment as paid for ${normalizeText(payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                        text: `Marked payment as paid for ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
                     });
                     modal.close();
                     notify('Payment marked as paid.', 'success');
@@ -809,7 +1319,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             title: 'Delete Payment',
             width: 'small',
             content: `
-                <p style="margin:0; color:#374151;">Are you sure you want to delete <strong>${escapeHtml(payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
+                <p style="margin:0; color:#374151;">Are you sure you want to delete <strong>${escapeHtml(payment.displayTenantName || payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong>?</p>
                 <p style="margin:8px 0 0; font-size:13px; color:#dc2626;">This action cannot be undone.</p>
             `,
             confirmText: 'Delete',
@@ -824,7 +1334,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                     logRecentActivity({
                         type: 'payment_deleted',
                         icon: '🗑️',
-                        text: `Deleted payment for ${normalizeText(payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                        text: `Deleted payment for ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
                     });
                     modal.close();
                     notify('Payment deleted.', 'success');
@@ -844,6 +1354,11 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
     /* ── Init ────────────────────────────────────────────────────── */
 
     document.addEventListener('DOMContentLoaded', async () => {
+        const hasPaymentsSurface = Boolean(document.getElementById('paymentsTableBody'));
+        if (!hasPaymentsSurface) return;
+        startReminderCooldownTicker();
         await refresh();
     });
+
+    window.addEventListener('beforeunload', stopReminderCooldownTicker);
 })();

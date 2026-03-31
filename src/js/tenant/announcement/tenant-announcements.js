@@ -65,6 +65,136 @@ function formatPriority(priority) {
     return `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
 }
 
+function parseBooleanFlag(value, fallback = false) {
+    if (typeof value === 'boolean') return value;
+
+    const normalized = String(value ?? '').trim().toLowerCase();
+    if (!normalized) return fallback;
+    if (['true', '1', 'yes'].includes(normalized)) return true;
+    if (['false', '0', 'no'].includes(normalized)) return false;
+    return fallback;
+}
+
+function getCurrentYmd() {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Manila',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    });
+    const parts = formatter.formatToParts(new Date());
+    const year = parts.find((item) => item.type === 'year')?.value || '1970';
+    const month = parts.find((item) => item.type === 'month')?.value || '01';
+    const day = parts.find((item) => item.type === 'day')?.value || '01';
+    return `${year}-${month}-${day}`;
+}
+
+function toYmd(value) {
+    if (!value) return '';
+
+    if (typeof value === 'object' && typeof value.toDate === 'function') {
+        const date = value.toDate();
+        if (!Number.isNaN(date.getTime())) return date.toISOString().split('T')[0];
+    }
+
+    if (typeof value === 'object' && typeof value.seconds === 'number') {
+        const date = new Date(value.seconds * 1000);
+        if (!Number.isNaN(date.getTime())) return date.toISOString().split('T')[0];
+    }
+
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+
+    const directYmd = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (directYmd) {
+        return `${directYmd[1]}-${directYmd[2]}-${directYmd[3]}`;
+    }
+
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return parsed.toISOString().split('T')[0];
+}
+
+function createUtcDateFromYmd(ymd) {
+    const safeYmd = toYmd(ymd);
+    const match = safeYmd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return null;
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function diffDaysBetweenYmd(leftYmd, rightYmd) {
+    const leftDate = createUtcDateFromYmd(leftYmd);
+    const rightDate = createUtcDateFromYmd(rightYmd);
+    if (!leftDate || !rightDate) return null;
+    return Math.round((leftDate.getTime() - rightDate.getTime()) / 86400000);
+}
+
+function isAutomatedPaymentReminder(announcement) {
+    return parseBooleanFlag(announcement?.isAutomatedPaymentReminder, false);
+}
+
+function isManualPaymentReminder(announcement) {
+    return parseBooleanFlag(announcement?.isManualPaymentReminder, false);
+}
+
+function isPaymentReminderAnnouncement(announcement) {
+    return isAutomatedPaymentReminder(announcement)
+        || isManualPaymentReminder(announcement)
+        || (String(announcement?.noticeType || announcement?.category || '').trim().toLowerCase().includes('payment')
+            && Boolean(String(announcement?.paymentId || '').trim()));
+}
+
+function getPaymentReminderAccentClass(announcement) {
+    const dueDate = toYmd(announcement?.paymentDueDate || announcement?.dueDate);
+    const todayYmd = getCurrentYmd();
+    const daysOffset = diffDaysBetweenYmd(todayYmd, dueDate);
+
+    if (daysOffset !== null) {
+        if (daysOffset > 0) {
+            return 'inbox-card-reminder-overdue';
+        }
+
+        const daysUntilDue = Math.abs(daysOffset);
+        if (daysUntilDue > 3) {
+            return 'inbox-card-reminder-yellow';
+        }
+
+        if (daysUntilDue === 3 || daysUntilDue === 2) {
+            return 'inbox-card-reminder-orange';
+        }
+
+        if (daysUntilDue === 1 || daysOffset === 0) {
+            return 'inbox-card-reminder-red';
+        }
+    }
+
+    const stage = String(announcement?.paymentReminderStage || '').trim().toLowerCase();
+    if (stage === 'due_in_3_days') {
+        return 'inbox-card-reminder-orange';
+    }
+
+    if (stage === 'due_tomorrow' || stage === 'due_today') {
+        return 'inbox-card-reminder-red';
+    }
+
+    if (stage === 'overdue_day_1' || stage === 'overdue_daily') {
+        return 'inbox-card-reminder-overdue';
+    }
+
+    const paymentStatusAtSend = String(announcement?.paymentStatusAtSend || '').trim().toLowerCase();
+    if (paymentStatusAtSend === 'overdue') return 'inbox-card-reminder-overdue';
+
+    const priority = normalizePriority(announcement?.priority);
+    if (priority === 'medium') return 'inbox-card-reminder-orange';
+    if (priority === 'high') return 'inbox-card-reminder-red';
+    return '';
+}
+
 function getAnnouncementType(announcement) {
     const rawType = String(announcement.noticeType || announcement.category || 'general').trim().toLowerCase();
     if (rawType.includes('payment') || rawType.includes('lease')) return 'payment';
@@ -219,13 +349,25 @@ function buildAnnouncementCard(announcement) {
     const priority = normalizePriority(announcement.priority);
     const postedDate = formatDateTime(announcement.timestamp || announcement.id);
     const preview = truncateText(announcement.message, 170);
+    const automated = isAutomatedPaymentReminder(announcement);
+    const isPaymentReminder = isPaymentReminderAnnouncement(announcement);
+    const reminderAccentClass = isPaymentReminder ? getPaymentReminderAccentClass(announcement) : '';
+    const cardClasses = [
+        'inbox-card',
+        'inbox-card-announcement',
+        isPaymentReminder ? 'inbox-card-payment-reminder' : '',
+        reminderAccentClass,
+    ]
+        .filter(Boolean)
+        .join(' ');
 
     return `
-        <article class="inbox-card inbox-card-announcement" data-id="${escapeHtml(id)}">
+        <article class="${escapeHtml(cardClasses)}" data-id="${escapeHtml(id)}">
             <div class="inbox-card-header">
                 <h3 class="inbox-card-title">${escapeHtml(safeText(announcement.subject, 'Untitled'))}</h3>
                 <div class="inbox-badges">
                     <span class="inbox-pill inbox-pill-category">${escapeHtml(category)}</span>
+                    ${automated ? '<span class="inbox-pill inbox-pill-automated">Automated</span>' : ''}
                     <span class="inbox-pill inbox-pill-priority ${escapeHtml(priority)}">${escapeHtml(formatPriority(priority))}</span>
                 </div>
             </div>

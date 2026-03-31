@@ -231,6 +231,26 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             await batch.commit();
 
+            const tenantName = [nextProfile.firstName, nextProfile.lastName].filter(Boolean).join(' ').trim() || nextProfile.email || 'Tenant';
+            state?.recordAuditLog?.({
+                action: 'tenant_profile_updated',
+                icon: '👤',
+                summaryText: `${tenantName} updated profile information`,
+                details: `Updated tenant profile fields: ${changedFields.join(', ')}.`,
+                targetType: 'tenant',
+                targetId: tenantUid,
+                targetLabel: tenantName,
+                actorRole: 'tenant',
+                actorUid: tenantUid,
+                actorName: tenantName,
+                before: currentProfile,
+                after: nextProfile,
+            }, {
+                role: 'tenant',
+                uid: tenantUid,
+                actorName: tenantName,
+            });
+
             currentProfile = { ...nextProfile };
             state?.upsertTenantProfile?.(session.uid, currentProfile);
             state?.setActiveSession?.({

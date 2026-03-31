@@ -67,6 +67,16 @@
         return normalized || fallback;
     }
 
+    function parseBooleanFlag(value, fallback = false) {
+        if (typeof value === 'boolean') return value;
+
+        const normalized = String(value ?? '').trim().toLowerCase();
+        if (!normalized) return fallback;
+        if (['true', '1', 'yes'].includes(normalized)) return true;
+        if (['false', '0', 'no'].includes(normalized)) return false;
+        return fallback;
+    }
+
     function escapeHtml(value) {
         return String(value ?? '')
             .replace(/&/g, '&amp;')
@@ -462,10 +472,16 @@
                     targetTab = 'maintenance';
                 }
 
+                const reminderSubtitle = parseBooleanFlag(announcement.isAutomatedPaymentReminder, false)
+                    ? `${category} · Automated payment reminder`
+                    : (parseBooleanFlag(announcement.isManualPaymentReminder, false)
+                        ? `${category} · Payment reminder`
+                        : `${category} · New announcement from Admin`);
+
                 return {
                     key: `announcement:${announcement.id}`,
                     title: safeText(announcement.subject, 'Announcement'),
-                    subtitle: `${category} · New announcement from Admin`,
+                    subtitle: reminderSubtitle,
                     timestampValue: announcement.timestamp || announcement.createdAt || announcement.id,
                     timestampLabel: formatTimestamp(announcement.timestamp || announcement.createdAt || announcement.id),
                     link: `../tenant/inbox.html#${targetTab}`,

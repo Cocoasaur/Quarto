@@ -6,13 +6,18 @@
         TENANT_PROFILES: 'quarto_tenant_profiles',
         TENANTS: 'quarto_tenants',
         PAYMENTS: 'quarto_payments',
-        ADMIN_RECENT_ACTIVITY: 'quarto_admin_recent_activity',
+        ADMIN_RECENT_ACTIVITY: 'quarto_admin_audit_feed',
+        ADMIN_RECENT_ACTIVITY_MIGRATED: 'quarto_admin_recent_activity_migrated',
+        ADMIN_HIDDEN_AUDIT_LOGS: 'quarto_admin_hidden_audit_logs',
         DISMISSED_DASHBOARD_ANNOUNCEMENTS: 'quarto_tenant_dismissed_dashboard_announcements',
         DISMISSED_DASHBOARD_PAYMENTS: 'quarto_tenant_dismissed_dashboard_payments'
     };
     const ADMIN_RECENT_ACTIVITY_LIMIT = 20;
     const ADMIN_RECENT_ACTIVITY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const ADMIN_RECENT_ACTIVITY_EVENT = 'quarto:admin-recent-activity-updated';
+    const AUDIT_LOGS_PAGE_SIZE = 20;
+    const FIRESTORE_CONTEXT_POLL_MS = 100;
+    const FIRESTORE_CONTEXT_TIMEOUT_MS = 7000;
 
     function parseJSON(raw, fallback) {
         if (!raw) return fallback;
@@ -267,71 +272,310 @@
         setObjectStorage(storageKey, map);
     }
 
-    function getAdminActivityActorKey(actor) {
-        const activeSession = isPlainObject(actor) ? actor : getActiveSession();
-        const authUser = window.auth?.currentUser || null;
-        const uid = String(activeSession?.uid || authUser?.uid || '').trim();
-        const email = normalizeEmail(activeSession?.email || authUser?.email);
+    function wait(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, Number(ms) || 0));
+    }
 
-        if (uid) return `uid:${uid}`;
-        if (email) return `email:${email}`;
+    function buildDisplayName(record) {
+        const firstName = String(record?.firstName || '').trim();
+        const lastName = String(record?.lastName || '').trim();
+        const fromParts = [firstName, lastName].filter(Boolean).join(' ').trim();
+        return fromParts
+            || String(record?.actorName || record?.fullName || record?.name || '').trim()
+            || '';
+    }
+
+    function getServerTimestampValue() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+        return new Date();
+    }
+
+    function normalizeAuditAction(value) {
+        return String(value || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[^\w\s-]/g, '')
+            .replace(/[\s-]+/g, '_');
+    }
+
+    function formatAuditActionLabel(value) {
+        const action = normalizeAuditAction(value);
+        if (!action) return 'Activity Logged';
+        return action
+            .split('_')
+            .filter(Boolean)
+            .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+            .join(' ');
+    }
+
+    function inferAuditTargetType(entry, action) {
+        const explicit = String(entry?.targetType || '').trim().toLowerCase();
+        if (explicit) return explicit;
+
+        const normalizedAction = normalizeAuditAction(action);
+        if (normalizedAction.startsWith('room_')) return 'room';
+        if (normalizedAction.startsWith('tenant_')) return 'tenant';
+        if (normalizedAction.startsWith('payment_') || normalizedAction.includes('charge')) return 'payment';
+        if (normalizedAction.startsWith('support_ticket')) return 'support_ticket';
+        if (normalizedAction.startsWith('promissory')) return 'promissory_request';
+        if (normalizedAction.startsWith('announcement')) return 'announcement';
+        if (normalizedAction.startsWith('settings_')) return 'settings';
+        return 'system';
+    }
+
+    function readAuditSnapshotValue(source, path) {
+        if (!isPlainObject(source)) return '';
+
+        const parts = String(path || '').split('.').filter(Boolean);
+        let current = source;
+
+        for (const part of parts) {
+            if (!isPlainObject(current) && !Array.isArray(current)) return '';
+            current = current?.[part];
+            if (current === undefined || current === null) return '';
+        }
+
+        if (typeof current === 'string') return current.trim();
+        if (typeof current === 'number' || typeof current === 'boolean') return String(current);
         return '';
     }
 
-    function getAdminRecentActivityMap() {
-        const rawMap = getObjectStorage(KEYS.ADMIN_RECENT_ACTIVITY);
-        const nextMap = {};
-        let changed = false;
-
-        Object.keys(rawMap).forEach((actorKey) => {
-            const originalEntries = Array.isArray(rawMap[actorKey]) ? rawMap[actorKey] : [];
-            const normalizedEntries = sanitizeAdminRecentActivityEntries(originalEntries);
-            if (normalizedEntries.length > 0) {
-                nextMap[actorKey] = normalizedEntries;
+    function getAuditSnapshotCandidateValue(entry, candidatePaths) {
+        const sources = [entry?.after, entry?.before, entry];
+        for (const source of sources) {
+            for (const path of candidatePaths) {
+                const value = readAuditSnapshotValue(source, path);
+                if (value) return value;
             }
+        }
+        return '';
+    }
 
-            if (JSON.stringify(originalEntries) !== JSON.stringify(normalizedEntries)) {
-                changed = true;
-            }
-        });
+    function formatRoomTargetLabel(entry) {
+        const explicit = String(entry?.targetLabel || '').trim();
+        if (/^room\s+/i.test(explicit)) return explicit;
 
-        if (changed) {
-            saveAdminRecentActivityMap(nextMap);
+        const roomNumber = getAuditSnapshotCandidateValue(entry, [
+            'roomNumber',
+            'number',
+            'room',
+        ]) || String(entry?.targetId || '').trim();
+
+        return roomNumber ? `Room ${roomNumber}` : 'Room';
+    }
+
+    function resolveAuditTargetLabel(entry, action, targetType) {
+        const explicit = String(entry?.targetLabel || '').trim();
+        const normalizedAction = normalizeAuditAction(action);
+        const normalizedTargetType = String(targetType || '').trim().toLowerCase();
+        const supportTicketSubject = getAuditSnapshotCandidateValue(entry, ['subject']);
+        const announcementSubject = getAuditSnapshotCandidateValue(entry, ['subject']);
+
+        if (normalizedAction.startsWith('support_ticket') || normalizedTargetType === 'support_ticket') {
+            return supportTicketSubject || explicit || 'Support Ticket';
         }
 
-        return nextMap;
+        if (normalizedAction.startsWith('promissory') || normalizedTargetType === 'promissory_request') {
+            return 'Promissory Note';
+        }
+
+        if (normalizedAction === 'tenant_profile_updated') return 'Tenant Profile';
+        if (normalizedAction.startsWith('tenant_room_')) return 'Room Assignment';
+        if (normalizedAction.startsWith('tenant_application_')) return 'Tenant Application';
+        if (normalizedAction === 'tenant_notice_sent') return 'Tenant Notice';
+        if (normalizedAction.startsWith('tenant_') || normalizedTargetType === 'tenant') return 'Tenant Record';
+
+        if (normalizedAction.startsWith('payment_')
+            || normalizedAction.includes('charge')
+            || normalizedTargetType === 'payment') {
+            return 'Payment';
+        }
+
+        if (normalizedAction.startsWith('room_') || normalizedTargetType === 'room') {
+            return formatRoomTargetLabel(entry);
+        }
+
+        if (normalizedAction.startsWith('announcement') || normalizedTargetType === 'announcement') {
+            return announcementSubject || explicit || 'Announcement';
+        }
+
+        if (normalizedAction.startsWith('settings_') || normalizedTargetType === 'settings') {
+            if (normalizedAction.includes('property')) return 'Property Information';
+            if (normalizedAction.includes('payment')) return 'Payment Settings';
+            return explicit || 'Settings';
+        }
+
+        if (explicit) return explicit;
+        if (normalizedTargetType) return formatAuditActionLabel(normalizedTargetType);
+        return 'System Record';
     }
 
-    function saveAdminRecentActivityMap(map) {
-        setObjectStorage(KEYS.ADMIN_RECENT_ACTIVITY, map);
+    function normalizeDateToIso(value) {
+        if (!value) return new Date().toISOString();
+
+        if (value instanceof Date) {
+            return Number.isNaN(value.getTime()) ? new Date().toISOString() : value.toISOString();
+        }
+
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj?.getTime?.()) ? new Date().toISOString() : dateObj.toISOString();
+        }
+
+        if (typeof value === 'object' && typeof value.seconds === 'number') {
+            const dateObj = new Date((value.seconds * 1000) + Math.floor(Number(value.nanoseconds || 0) / 1000000));
+            return Number.isNaN(dateObj.getTime()) ? new Date().toISOString() : dateObj.toISOString();
+        }
+
+        const parsed = new Date(String(value || '').trim());
+        return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
     }
 
-    function normalizeAdminRecentActivityEntry(entry) {
-        const createdAt = String(entry?.createdAt || new Date().toISOString()).trim() || new Date().toISOString();
+    function normalizeAuditSnapshotValue(value) {
+        if (value === null || value === undefined) return null;
+
+        if (value instanceof Date
+            || (typeof value === 'object' && typeof value.toDate === 'function')
+            || (typeof value === 'object' && typeof value.seconds === 'number')) {
+            return normalizeDateToIso(value);
+        }
+
+        if (Array.isArray(value)) {
+            return value.map((item) => normalizeAuditSnapshotValue(item));
+        }
+
+        if (isPlainObject(value)) {
+            const next = {};
+            Object.keys(value).forEach((key) => {
+                next[key] = normalizeAuditSnapshotValue(value[key]);
+            });
+            return next;
+        }
+
+        return value;
+    }
+
+    function getAuditActorKey(actor) {
+        const actorInfo = resolveAuditActor(actor);
+        if (actorInfo.uid) return `uid:${actorInfo.uid}`;
+        if (actorInfo.email) return `email:${actorInfo.email}`;
+        return '';
+    }
+
+    function getHiddenAuditLogMap() {
+        return getObjectStorage(KEYS.ADMIN_HIDDEN_AUDIT_LOGS);
+    }
+
+    function saveHiddenAuditLogMap(map) {
+        setObjectStorage(KEYS.ADMIN_HIDDEN_AUDIT_LOGS, map);
+    }
+
+    function resolveAuditActor(actor) {
+        const actorData = isPlainObject(actor) ? actor : {};
+        const activeSession = getActiveSession();
+        const authUser = window.auth?.currentUser || null;
+        const uid = String(
+            actorData?.actorUid
+            || actorData?.uid
+            || authUser?.uid
+            || activeSession?.uid
+            || ''
+        ).trim();
+        const email = normalizeEmail(
+            actorData?.email
+            || actorData?.actorEmail
+            || authUser?.email
+            || activeSession?.email
+        );
+        const role = String(
+            actorData?.actorRole
+            || actorData?.role
+            || activeSession?.role
+            || ''
+        ).trim().toLowerCase();
+        const actorName = String(
+            actorData?.actorName
+            || actorData?.name
+            || buildDisplayName(actorData)
+            || buildDisplayName(activeSession)
+            || ''
+        ).trim() || email || 'Unknown User';
+
         return {
-            id: String(entry?.id || `activity_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`).trim(),
-            type: String(entry?.type || '').trim(),
-            icon: String(entry?.icon || '📝').trim() || '📝',
-            text: String(entry?.text || '').trim(),
-            createdAt
+            uid,
+            email,
+            role,
+            actorName
         };
     }
 
-    function sanitizeAdminRecentActivityEntries(entries) {
-        const cutoffMillis = Date.now() - ADMIN_RECENT_ACTIVITY_RETENTION_MS;
-
-        return sortAdminRecentActivityEntries(
-            (Array.isArray(entries) ? entries : [])
-                .map(normalizeAdminRecentActivityEntry)
-                .filter((entry) => entry.text)
-                .filter((entry) => {
-                    const createdAtMillis = Date.parse(String(entry?.createdAt || '')) || 0;
-                    return createdAtMillis >= cutoffMillis;
-                })
-        ).slice(0, ADMIN_RECENT_ACTIVITY_LIMIT);
+    function getHiddenAuditLogSet(actor) {
+        const actorKey = getAuditActorKey(actor);
+        if (!actorKey) return new Set();
+        const map = getHiddenAuditLogMap();
+        const list = Array.isArray(map[actorKey]) ? map[actorKey] : [];
+        return new Set(list.map((item) => String(item)));
     }
 
-    function sortAdminRecentActivityEntries(entries) {
+    function saveHiddenAuditLogSet(actor, values) {
+        const actorKey = getAuditActorKey(actor);
+        if (!actorKey) return;
+        const map = getHiddenAuditLogMap();
+        map[actorKey] = [...new Set((values || []).map((item) => String(item)))];
+        saveHiddenAuditLogMap(map);
+    }
+
+    function buildAuditSummary(entry, action, actorInfo, targetLabelOverride = '') {
+        const explicit = String(entry?.summaryText || entry?.text || '').trim();
+        if (explicit) return explicit;
+
+        const targetLabel = String(targetLabelOverride || entry?.targetLabel || '').trim();
+        const details = String(entry?.details || '').trim();
+        const actionLabel = formatAuditActionLabel(action);
+        const actorLabel = String(actorInfo?.actorName || '').trim();
+
+        if (targetLabel && actorLabel) return `${actionLabel} by ${actorLabel} on ${targetLabel}`;
+        if (targetLabel) return `${actionLabel} on ${targetLabel}`;
+        if (details) return `${actionLabel}: ${details}`;
+        return actionLabel;
+    }
+
+    function normalizeAuditLogEntry(entry, actor) {
+        const entryData = isPlainObject(entry) ? entry : {};
+        const actorInfo = resolveAuditActor({
+            ...actor,
+            actorUid: entryData.actorUid,
+            actorName: entryData.actorName,
+            actorRole: entryData.actorRole
+        });
+        const action = normalizeAuditAction(entryData.action || entryData.type || 'activity_logged');
+        const createdAt = normalizeDateToIso(entryData.createdAt);
+        const targetType = inferAuditTargetType(entryData, action);
+        const details = String(entryData.details || entryData.text || '').trim();
+        const targetLabel = resolveAuditTargetLabel(entryData, action, targetType);
+        const summaryText = buildAuditSummary(entryData, action, actorInfo, targetLabel);
+
+        return {
+            id: String(entryData.id || `audit_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`).trim(),
+            createdAt,
+            action,
+            actorUid: String(entryData.actorUid || actorInfo.uid || '').trim(),
+            actorName: String(entryData.actorName || actorInfo.actorName || '').trim() || 'Unknown User',
+            actorRole: String(entryData.actorRole || actorInfo.role || 'admin').trim().toLowerCase(),
+            targetType,
+            targetId: String(entryData.targetId || '').trim(),
+            targetLabel,
+            details,
+            before: normalizeAuditSnapshotValue(entryData.before),
+            after: normalizeAuditSnapshotValue(entryData.after),
+            summaryText,
+            icon: String(entryData.icon || '📝').trim() || '📝'
+        };
+    }
+
+    function sortAuditLogEntries(entries) {
         return [...entries].sort((left, right) => {
             const leftMillis = Date.parse(String(left?.createdAt || '')) || 0;
             const rightMillis = Date.parse(String(right?.createdAt || '')) || 0;
@@ -339,53 +583,239 @@
         });
     }
 
-    function emitAdminRecentActivityUpdate(actorKey, items) {
+    function sanitizeAuditLogEntries(entries, limit = null) {
+        const seenIds = new Set();
+        const normalized = sortAuditLogEntries(
+            (Array.isArray(entries) ? entries : [])
+                .map((entry) => normalizeAuditLogEntry(entry))
+                .filter((entry) => entry.id && entry.summaryText)
+                .filter((entry) => {
+                    if (seenIds.has(entry.id)) return false;
+                    seenIds.add(entry.id);
+                    return true;
+                })
+        );
+
+        return Number.isFinite(limit) && limit > 0 ? normalized.slice(0, limit) : normalized;
+    }
+
+    function getAuditFeedCache() {
+        const rows = getArrayStorage(KEYS.ADMIN_RECENT_ACTIVITY);
+        const normalized = sanitizeAuditLogEntries(rows, ADMIN_RECENT_ACTIVITY_LIMIT);
+
+        if (JSON.stringify(rows) !== JSON.stringify(normalized)) {
+            setArrayStorage(KEYS.ADMIN_RECENT_ACTIVITY, normalized);
+        }
+
+        return normalized;
+    }
+
+    function emitAdminRecentActivityUpdate(items = []) {
         window.dispatchEvent(new CustomEvent(ADMIN_RECENT_ACTIVITY_EVENT, {
             detail: {
                 storageKey: KEYS.ADMIN_RECENT_ACTIVITY,
-                actorKey,
                 count: Array.isArray(items) ? items.length : 0
             }
         }));
     }
 
-    function getAdminRecentActivity(actor) {
-        const actorKey = getAdminActivityActorKey(actor);
-        if (!actorKey) return [];
+    function toDashboardActivityRow(entry) {
+        const normalized = normalizeAuditLogEntry(entry);
+        return {
+            id: normalized.id,
+            type: normalized.action,
+            icon: normalized.icon,
+            text: normalized.summaryText,
+            summaryText: normalized.summaryText,
+            createdAt: normalized.createdAt,
+            actorName: normalized.actorName,
+            actorRole: normalized.actorRole,
+            action: normalized.action,
+            details: normalized.details,
+            targetType: normalized.targetType,
+            targetId: normalized.targetId,
+            targetLabel: normalized.targetLabel,
+            before: normalized.before,
+            after: normalized.after
+        };
+    }
 
-        const map = getAdminRecentActivityMap();
-        return Array.isArray(map[actorKey]) ? map[actorKey] : [];
+    function getAdminRecentActivity(actor) {
+        const hiddenIds = getHiddenAuditLogSet(actor);
+        return getAuditFeedCache()
+            .filter((entry) => !hiddenIds.has(String(entry.id)))
+            .map(toDashboardActivityRow);
     }
 
     function saveAdminRecentActivity(actor, entries) {
-        const actorKey = getAdminActivityActorKey(actor);
-        if (!actorKey) return [];
+        const normalized = sanitizeAuditLogEntries(entries, ADMIN_RECENT_ACTIVITY_LIMIT);
+        setArrayStorage(KEYS.ADMIN_RECENT_ACTIVITY, normalized);
+        emitAdminRecentActivityUpdate(getAdminRecentActivity(actor));
+        return getAdminRecentActivity(actor);
+    }
 
-        const normalized = sanitizeAdminRecentActivityEntries(entries);
+    function buildFirestoreAuditPayload(entry) {
+        return {
+            id: entry.id,
+            createdAt: getServerTimestampValue(),
+            action: entry.action,
+            actorUid: entry.actorUid,
+            actorName: entry.actorName,
+            actorRole: entry.actorRole,
+            targetType: entry.targetType,
+            targetId: entry.targetId,
+            targetLabel: entry.targetLabel,
+            details: entry.details,
+            before: entry.before,
+            after: entry.after,
+            summaryText: entry.summaryText,
+            icon: entry.icon
+        };
+    }
 
-        const map = getAdminRecentActivityMap();
-        if (normalized.length > 0) {
-            map[actorKey] = normalized;
-        } else {
-            delete map[actorKey];
+    async function waitForAuditLogFirestoreContext(actor, { requireAdmin = false } = {}, timeoutMs = FIRESTORE_CONTEXT_TIMEOUT_MS) {
+        const startedAt = Date.now();
+
+        while (Date.now() - startedAt < timeoutMs) {
+            const actorInfo = resolveAuditActor(actor);
+            if (requireAdmin && actorInfo.role && actorInfo.role !== 'admin') return null;
+
+            const auth = window.auth || null;
+            const hasAuth = Boolean(auth);
+            const authUser = auth?.currentUser || null;
+
+            if (window.db?.collection && (authUser || (!hasAuth && (actorInfo.uid || actorInfo.email)))) {
+                return {
+                    actor: actorInfo,
+                    collectionRef: window.db.collection('audit_logs')
+                };
+            }
+
+            await wait(FIRESTORE_CONTEXT_POLL_MS);
         }
-        saveAdminRecentActivityMap(map);
-        emitAdminRecentActivityUpdate(actorKey, normalized);
+
+        return null;
+    }
+
+    async function writeAuditLogToFirestore(entry, actor) {
+        const normalized = normalizeAuditLogEntry(entry, actor);
+        const context = await waitForAuditLogFirestoreContext(actor, {
+            requireAdmin: normalized.actorRole === 'admin'
+        });
+
+        if (!context?.collectionRef) return normalized;
+
+        await context.collectionRef.doc(normalized.id).set(buildFirestoreAuditPayload(normalized));
+        return normalized;
+    }
+
+    function upsertRecentAuditFeedRow(entry) {
+        const current = getAuditFeedCache();
+        const normalizedEntry = normalizeAuditLogEntry(entry);
+        const next = [
+            normalizedEntry,
+            ...current.filter((item) => String(item?.id || '') !== normalizedEntry.id)
+        ];
+        setArrayStorage(KEYS.ADMIN_RECENT_ACTIVITY, sanitizeAuditLogEntries(next, ADMIN_RECENT_ACTIVITY_LIMIT));
+    }
+
+    function recordAuditLog(entry, actor) {
+        const normalized = normalizeAuditLogEntry(entry, actor);
+
+        if (normalized.actorRole === 'admin') {
+            upsertRecentAuditFeedRow(normalized);
+            emitAdminRecentActivityUpdate(getAdminRecentActivity(actor));
+        }
+
+        void writeAuditLogToFirestore(normalized, actor).catch((error) => {
+            console.warn('Could not write audit log to Firestore:', error);
+        });
+
         return normalized;
     }
 
     function pushAdminRecentActivity(entry, actor) {
-        const current = getAdminRecentActivity(actor);
-        const normalizedEntry = normalizeAdminRecentActivityEntry(entry);
-        const next = [normalizedEntry, ...current.filter((item) => String(item?.id || '') !== normalizedEntry.id)];
-        return saveAdminRecentActivity(actor, next);
+        recordAuditLog({
+            ...entry,
+            action: entry?.action || entry?.type || 'activity_logged',
+            details: entry?.details || entry?.text || '',
+            summaryText: entry?.summaryText || entry?.text || entry?.details || ''
+        }, actor);
+        return getAdminRecentActivity(actor);
     }
 
     function dismissAdminRecentActivity(activityId, actor) {
         const activityKey = String(activityId || '').trim();
-        if (!activityKey) return [];
-        const current = getAdminRecentActivity(actor);
-        return saveAdminRecentActivity(actor, current.filter((entry) => entry.id !== activityKey));
+        if (!activityKey) return getAdminRecentActivity(actor);
+
+        const hiddenSet = getHiddenAuditLogSet(actor);
+        hiddenSet.add(activityKey);
+        saveHiddenAuditLogSet(actor, [...hiddenSet]);
+        emitAdminRecentActivityUpdate(getAdminRecentActivity(actor));
+        return getAdminRecentActivity(actor);
+    }
+
+    function subscribeAdminRecentActivity(actor) {
+        let cancelled = false;
+        let unsubscribe = null;
+
+        (async () => {
+            const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
+            if (cancelled || !context?.collectionRef) return;
+
+            unsubscribe = context.collectionRef
+                .orderBy('createdAt', 'desc')
+                .limit(ADMIN_RECENT_ACTIVITY_LIMIT)
+                .onSnapshot((snapshot) => {
+                    if (cancelled) return;
+                    const rows = snapshot.docs.map((doc) => normalizeAuditLogEntry({
+                        id: doc.id,
+                        ...(doc.data() || {})
+                    }));
+                    saveAdminRecentActivity(actor, rows);
+                }, (error) => {
+                    console.warn('Could not subscribe to audit logs:', error);
+                });
+        })().catch((error) => {
+            console.warn('Could not initialize audit-log subscription:', error);
+        });
+
+        return () => {
+            cancelled = true;
+            if (typeof unsubscribe === 'function') unsubscribe();
+        };
+    }
+
+    async function fetchAuditLogPage(options = {}) {
+        const actor = options?.actor || null;
+        const limit = Math.min(Math.max(Number(options?.limit) || AUDIT_LOGS_PAGE_SIZE, 1), 100);
+        const startAfterDoc = options?.startAfterDoc || null;
+        const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
+
+        if (!context?.collectionRef) {
+            return { rows: [], lastVisible: null, hasMore: false };
+        }
+
+        let query = context.collectionRef
+            .orderBy('createdAt', 'desc')
+            .limit(limit + 1);
+
+        if (startAfterDoc) {
+            query = query.startAfter(startAfterDoc);
+        }
+
+        const snapshot = await query.get();
+        const hasMore = snapshot.docs.length > limit;
+        const visibleDocs = hasMore ? snapshot.docs.slice(0, limit) : snapshot.docs;
+
+        return {
+            rows: visibleDocs.map((doc) => normalizeAuditLogEntry({
+                id: doc.id,
+                ...(doc.data() || {})
+            })),
+            lastVisible: visibleDocs[visibleDocs.length - 1] || null,
+            hasMore
+        };
     }
 
     function getTenantDisplayNameFromRegistration(record) {
@@ -397,6 +827,23 @@
         if (fromParts) return fromParts;
 
         return String(record.fullName || '').trim();
+    }
+
+    function getTenantDisplayName(record, fallback = '') {
+        if (!record) return String(fallback || '').trim();
+
+        const firstName = String(record.firstName || '').trim();
+        const lastName = String(record.lastName || '').trim();
+        const fromParts = [firstName, lastName].filter(Boolean).join(' ').trim();
+        if (fromParts) return fromParts;
+
+        const fullName = String(record.fullName || record.tenantName || record.name || record.actorName || '').trim();
+        if (fullName) return fullName;
+
+        const email = String(record.email || record.tenantEmail || '').trim();
+        if (email) return email;
+
+        return String(fallback || '').trim();
     }
 
     window.QuartoState = {
@@ -429,10 +876,16 @@
         ADMIN_RECENT_ACTIVITY_EVENT,
         ADMIN_RECENT_ACTIVITY_LIMIT,
         ADMIN_RECENT_ACTIVITY_RETENTION_MS,
+        AUDIT_LOGS_PAGE_SIZE,
         getAdminRecentActivity,
         saveAdminRecentActivity,
         pushAdminRecentActivity,
         dismissAdminRecentActivity,
-        getTenantDisplayNameFromRegistration
+        subscribeAdminRecentActivity,
+        recordAuditLog,
+        fetchAuditLogPage,
+        formatAuditActionLabel,
+        getTenantDisplayNameFromRegistration,
+        getTenantDisplayName
     };
 })();

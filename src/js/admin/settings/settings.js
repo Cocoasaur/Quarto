@@ -28,6 +28,10 @@ function notify(message, type = 'info') {
 }
 
 function logRecentActivity(entry) {
+    if (typeof window.QuartoState?.recordAuditLog === 'function') {
+        window.QuartoState.recordAuditLog(entry);
+        return;
+    }
     window.QuartoState?.pushAdminRecentActivity?.(entry);
 }
 
@@ -163,6 +167,13 @@ async function loadSettings() {
 
 function handlePropertySave(e) {
     e.preventDefault();
+    const previousPropertyInfo = (() => {
+        try {
+            return JSON.parse(localStorage.getItem('quarto_property_info') || '{}') || {};
+        } catch {
+            return {};
+        }
+    })();
     const propertyInfo = {
         propertyName: document.getElementById('propertyName').value.trim(),
         address: document.getElementById('address').value.trim()
@@ -178,15 +189,28 @@ function handlePropertySave(e) {
         });
     }
     logRecentActivity({
-        type: 'settings_property_saved',
+        action: 'settings_property_saved',
         icon: '🏢',
-        text: `Updated property information${propertyInfo.propertyName ? ` for ${propertyInfo.propertyName}` : ''}`,
+        summaryText: `Updated property information${propertyInfo.propertyName ? ` for ${propertyInfo.propertyName}` : ''}`,
+        details: `Saved property information${propertyInfo.propertyName ? ` for ${propertyInfo.propertyName}` : ''}.`,
+        targetType: 'settings',
+        targetId: 'property',
+        targetLabel: propertyInfo.propertyName || 'Property Information',
+        before: previousPropertyInfo,
+        after: propertyInfo,
     });
     notify('Property information saved successfully!', 'success');
 }
 
 function handlePaymentSettingsSave(e) {
     e.preventDefault();
+    const previousPaymentSettings = (() => {
+        try {
+            return JSON.parse(localStorage.getItem('quarto_payment_settings') || '{}') || {};
+        } catch {
+            return {};
+        }
+    })();
     const paymentSettings = {
         dueDate: document.getElementById('dueDate').value
     };
@@ -203,9 +227,15 @@ function handlePaymentSettingsSave(e) {
     }
 
     logRecentActivity({
-        type: 'settings_payment_saved',
+        action: 'settings_payment_saved',
         icon: '⚙️',
-        text: `Updated payment settings (due day: ${paymentSettings.dueDate})`,
+        summaryText: `Updated payment settings (due day: ${paymentSettings.dueDate})`,
+        details: `Updated payment due day to ${paymentSettings.dueDate}.`,
+        targetType: 'settings',
+        targetId: 'payment',
+        targetLabel: 'Payment Settings',
+        before: previousPaymentSettings,
+        after: paymentSettings,
     });
     notify('Payment settings saved successfully!', 'success');
 }

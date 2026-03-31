@@ -147,11 +147,29 @@
                     });
 
                     modal.close();
-                    window.QuartoState?.pushAdminRecentActivity?.({
-                        type: 'payment_recorded',
+                    const auditEntry = {
+                        action: 'payment_recorded',
                         icon: '💵',
-                        text: `Recorded payment for ${normalizeText(tenantName)} (${formatCurrency(roundMoney(amount))})`,
-                    });
+                        summaryText: `Recorded payment for ${normalizeText(tenantName)} (${formatCurrency(roundMoney(amount))})`,
+                        details: `Recorded a ${type} payment via ${method}.`,
+                        targetType: 'payment',
+                        targetId: docRef.id,
+                        targetLabel: normalizeText(tenantName) || 'Tenant Payment',
+                        before: null,
+                        after: {
+                            amount: roundMoney(amount),
+                            dueDate: dueDate || today,
+                            method,
+                            type,
+                            notes,
+                            tenantUid,
+                        },
+                    };
+                    if (typeof window.QuartoState?.recordAuditLog === 'function') {
+                        window.QuartoState.recordAuditLog(auditEntry);
+                    } else {
+                        window.QuartoState?.pushAdminRecentActivity?.(auditEntry);
+                    }
                     notify('Payment posted successfully.', 'success');
 
                     // Update tenant status

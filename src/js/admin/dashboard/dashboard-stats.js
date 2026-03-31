@@ -17,8 +17,10 @@
     const REFRESH_INTERVAL_MS = 60000;
     const recentActivityState = window.QuartoState || null;
     const ADMIN_RECENT_ACTIVITY_KEY = recentActivityState?.KEYS?.ADMIN_RECENT_ACTIVITY || 'quarto_admin_recent_activity';
+    const HIDDEN_AUDIT_LOGS_KEY = recentActivityState?.KEYS?.ADMIN_HIDDEN_AUDIT_LOGS || 'quarto_admin_hidden_audit_logs';
 
     let refreshPromise = null;
+    let unsubscribeRecentActivity = null;
 
     function normalizeText(value) {
         return String(value || '').trim();
@@ -816,6 +818,10 @@
     window.updateDashboardStats = refreshDashboard;
 
     document.addEventListener('DOMContentLoaded', () => {
+        if (recentActivityState?.subscribeAdminRecentActivity) {
+            unsubscribeRecentActivity = recentActivityState.subscribeAdminRecentActivity();
+        }
+
         document.getElementById('recentActivityList')?.addEventListener('click', (event) => {
             const dismissBtn = event.target.closest('.activity-dismiss');
             if (!dismissBtn) return;
@@ -834,7 +840,7 @@
         });
 
         window.addEventListener('storage', (event) => {
-            if (event.key === ADMIN_RECENT_ACTIVITY_KEY) {
+            if (event.key === ADMIN_RECENT_ACTIVITY_KEY || event.key === HIDDEN_AUDIT_LOGS_KEY) {
                 renderRecentActivity();
                 return;
             }
@@ -847,6 +853,13 @@
         if (recentActivityState?.ADMIN_RECENT_ACTIVITY_EVENT) {
             window.addEventListener(recentActivityState.ADMIN_RECENT_ACTIVITY_EVENT, renderRecentActivity);
         }
+
+        window.addEventListener('beforeunload', () => {
+            if (typeof unsubscribeRecentActivity === 'function') {
+                unsubscribeRecentActivity();
+                unsubscribeRecentActivity = null;
+            }
+        });
 
         window.setInterval(() => {
             refreshDashboard();

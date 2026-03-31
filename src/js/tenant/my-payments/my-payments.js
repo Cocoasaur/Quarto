@@ -1,13 +1,14 @@
 /**
  * my-payments.js
  * Tenant payment page (simplified):
- *  - Due balance + next due date
+ *  - Due balance + admin-set next due date
  *  - Posted payment history from managed_payments
  *  - Printable receipt
  */
 
 (function () {
     const TENANT_TIME_ZONE = 'Asia/Manila';
+    const sharedState = window.QuartoState || null;
     const pageState = {
         payments: [],
         tenantData: null,
@@ -71,6 +72,41 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function getTenantDisplayName(record, fallback = '') {
+        if (typeof sharedState?.getTenantDisplayName === 'function') {
+            return sharedState.getTenantDisplayName(record, fallback);
+        }
+
+        const firstName = normalizeText(record?.firstName);
+        const lastName = normalizeText(record?.lastName);
+        const fromParts = [firstName, lastName].filter(Boolean).join(' ').trim();
+        if (fromParts) return fromParts;
+
+        return normalizeText(record?.fullName || record?.tenantName || record?.name || record?.email) || normalizeText(fallback);
+    }
+
+    function buildTenantPageIdentity(user, tenantDoc = {}) {
+        const session = sharedState?.getActiveSession?.() || {};
+        const cachedProfile = sharedState?.getTenantProfile?.(String(user?.uid || '').trim()) || {};
+        const merged = {
+            uid: String(user?.uid || tenantDoc?.uid || session?.uid || '').trim(),
+            email: normalizeText(tenantDoc?.email || user?.email || session?.email || cachedProfile?.email),
+            firstName: normalizeText(tenantDoc?.firstName || cachedProfile?.firstName || session?.firstName),
+            lastName: normalizeText(tenantDoc?.lastName || cachedProfile?.lastName || session?.lastName),
+            fullName: normalizeText(tenantDoc?.fullName || cachedProfile?.fullName),
+            checkinYmd: toYmd(tenantDoc?.moveInDate || tenantDoc?.checkin),
+        };
+
+        return {
+            ...merged,
+            displayName: getTenantDisplayName(merged, 'Tenant') || 'Tenant',
+        };
+    }
+
+    function getReceiptTenantName(payment) {
+        return getTenantDisplayName(pageState.tenantData, normalizeText(payment?.tenantName) || 'Tenant') || 'Tenant';
     }
 
     async function getPropertyInfoForReceipt() {
@@ -157,9 +193,42 @@
         return s ? `status-${s}` : '';
     }
 
+    function getPaymentSortBucket(status) {
+        const normalized = normalizeText(status).toLowerCase();
+        if (normalized === 'overdue') return 0;
+        if (normalized === 'pending') return 1;
+        if (normalized === 'paid') return 2;
+        return 3;
+    }
+
+    function comparePaymentRows(a, b) {
+        const bucketDiff = getPaymentSortBucket(a?.status) - getPaymentSortBucket(b?.status);
+        if (bucketDiff !== 0) return bucketDiff;
+
+        const sharedBucket = getPaymentSortBucket(a?.status);
+        const aDueDate = String(a?.dueDate || '').trim();
+        const bDueDate = String(b?.dueDate || '').trim();
+
+        if (sharedBucket === 0 || sharedBucket === 1) {
+            const byDueAsc = String(aDueDate || '9999-12-31').localeCompare(String(bDueDate || '9999-12-31'));
+            if (byDueAsc !== 0) return byDueAsc;
+        } else if (sharedBucket === 2) {
+            const byDueDesc = String(bDueDate || '').localeCompare(String(aDueDate || ''));
+            if (byDueDesc !== 0) return byDueDesc;
+        }
+
+        const byPaidOnDesc = String(b?.paidOn || '').localeCompare(String(a?.paidOn || ''));
+        if (byPaidOnDesc !== 0) return byPaidOnDesc;
+
+        const idSort = String(b?.id || '').localeCompare(String(a?.id || ''));
+        if (idSort !== 0) return idSort;
+
+        return String(a?.type || '').localeCompare(String(b?.type || ''));
+    }
+
     /* ── Summary ─────────────────────────────────────────────────── */
 
-    function summarizePayments(payments, checkinYmd = '') {
+    function summarizePayments(payments) {
         const unpaid = payments.filter((p) => p.status !== 'Paid');
         const dueBalance = unpaid.reduce((sum, p) => sum + p.amount, 0);
 
@@ -167,47 +236,10 @@
         const lastPaid = [...paid]
             .sort((a, b) => String(b.paidOn || '').localeCompare(String(a.paidOn || '')))[0];
 
-        let nextDue = '';
-
-        if (checkinYmd) {
-            const checkinParts = checkinYmd.split('-');
-            if (checkinParts.length === 3) {
-                const checkinDay = parseInt(checkinParts[2], 10);
-
-                if (paid.length > 0) {
-                    const latestPaid = [...paid].sort((a, b) => {
-                        const dateA = a.dueDate || a.paidOn;
-                        const dateB = b.dueDate || b.paidOn;
-                        return String(dateB).localeCompare(String(dateA));
-                    })[0];
-
-                    const lastCoveredDate = latestPaid.dueDate || latestPaid.paidOn || checkinYmd;
-                    const parts = lastCoveredDate.split('-');
-                    let year = parseInt(parts[0], 10);
-                    let month = parseInt(parts[1], 10);
-
-                    month += 1;
-                    if (month > 12) {
-                        month = 1;
-                        year += 1;
-                    }
-
-                    const maxDaysInNextMonth = new Date(year, month, 0).getDate();
-                    const targetDay = Math.min(checkinDay, maxDaysInNextMonth);
-
-                    nextDue = `${year}-${String(month).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`;
-                } else {
-                    nextDue = checkinYmd;
-                }
-            }
-        }
-
-        if (!nextDue) {
-            const nextDuePayment = [...unpaid]
-                .filter((p) => p.dueDate)
-                .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
-            nextDue = nextDuePayment?.dueDate || '';
-        }
+        const nextDuePayment = [...unpaid]
+            .filter((p) => p.dueDate)
+            .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))[0];
+        const nextDue = nextDuePayment?.dueDate || '';
 
         return {
             dueBalance,
@@ -222,7 +254,7 @@
         const badgeEl = document.getElementById('tenantLastPaymentBadge');
 
         if (dueBalanceEl) dueBalanceEl.textContent = formatCurrency(summary.dueBalance || 0);
-        if (nextDueEl) nextDueEl.textContent = summary.nextDue ? formatDate(summary.nextDue) : 'No Due Date';
+        if (nextDueEl) nextDueEl.textContent = summary.nextDue ? formatDate(summary.nextDue) : 'No due date set';
         if (badgeEl) {
             badgeEl.textContent = summary.lastPaidOn
                 ? `Last Payment: ${formatDate(summary.lastPaidOn)}`
@@ -245,14 +277,7 @@
             return;
         }
 
-        // Sort: unpaid first (by dueDate asc), then paid (by paidOn desc)
-        const sorted = [...allPayments].sort((a, b) => {
-            const aIsPaid = a.status === 'Paid' ? 1 : 0;
-            const bIsPaid = b.status === 'Paid' ? 1 : 0;
-            if (aIsPaid !== bIsPaid) return aIsPaid - bIsPaid; // unpaid first
-            if (aIsPaid) return String(b.paidOn || '').localeCompare(String(a.paidOn || '')); // paid: newest first
-            return String(a.dueDate || '').localeCompare(String(b.dueDate || '')); // unpaid: earliest due first
-        });
+        const sorted = [...allPayments].sort(comparePaymentRows);
 
         sorted.forEach((payment) => {
             const row = document.createElement('tr');
@@ -307,7 +332,7 @@
         const propertyInfoPromise = getPropertyInfoForReceipt();
 
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-        const tenantName = payment.tenantName || 'Tenant';
+        const tenantName = getReceiptTenantName(payment);
         const tenantRoom = payment.room || 'N/A';
         const tenantEmail = pageState.tenantData?.email || 'N/A';
         const checkinYmd = pageState.tenantData?.checkinYmd || '';
@@ -480,8 +505,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             }
         });
 
-        const checkinYmd = pageState.tenantData?.checkinYmd || '';
-        const summary = summarizePayments(pageState.payments, checkinYmd);
+        const summary = summarizePayments(pageState.payments);
         renderSummary(summary);
         renderHistoryRows();
     }
@@ -529,22 +553,22 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                 return;
             }
 
-            try {
-                // Fetch tenant profile to get checkin date (moveInDate)
-                const doc = await window.db.collection('tenants').doc(user.uid).get();
-                let checkinYmd = '';
-                if (doc.exists) {
-                    const data = doc.data();
-                    checkinYmd = toYmd(data.moveInDate || data.checkin);
-                }
+            pageState.tenantData = buildTenantPageIdentity(user);
 
-                pageState.tenantData = { uid: user.uid, email: user.email || '', checkinYmd };
+            try {
+                // Fetch tenant profile for receipt details such as check-in date.
+                const doc = await window.db.collection('tenants').doc(user.uid).get();
+                if (doc.exists) {
+                    pageState.tenantData = buildTenantPageIdentity(user, doc.data() || {});
+                }
                 clearRealtimeSubscription();
                 await subscribeRealtime(user);
             } catch (error) {
-                console.error('Failed to load tenant my-payments page:', error);
+                console.error('Failed to load tenant profile for my-payments page:', error);
+                clearRealtimeSubscription();
+                await subscribeRealtime(user);
                 if (window.showNotification) {
-                    window.showNotification('Could not load payment history.', 'error');
+                    window.showNotification('Loaded payment history with cached tenant profile details.', 'info');
                 }
             }
         });
