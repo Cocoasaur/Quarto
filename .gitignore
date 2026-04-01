@@ -72,3 +72,13 @@ node_modules/
 
 # Local Codex artifact
 .codex
+
+#Editor directories and files
+.idea/
+.vscode/*
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+!.vscode/extensions.json
