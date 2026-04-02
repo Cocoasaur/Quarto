@@ -12,6 +12,12 @@
         month: 'This Month',
         year: 'This Year',
     };
+    const REPORT_CACHE_KEYS = {
+        TENANTS: 'quarto_tenants',
+        ROOMS: 'quarto_rooms',
+        PAYMENTS: 'quarto_managed_payments',
+        TICKETS: 'quarto_tickets',
+    };
 
     let currentReportType = null;
     let cachedData = null;
@@ -40,6 +46,25 @@
 
     function normalizeText(value) {
         return String(value || '').trim();
+    }
+
+    function safeParseJSON(raw, fallback) {
+        if (!raw) return fallback;
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed ?? fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
+    function readCachedArray(key) {
+        const parsed = safeParseJSON(localStorage.getItem(key), []);
+        return Array.isArray(parsed) ? parsed : [];
+    }
+
+    function hasCachedArray(key) {
+        return localStorage.getItem(key) !== null;
     }
 
     function norm(value) {
@@ -639,26 +664,47 @@
     }
 
     /* ── Data Loader ──────────────────────────────────────────── */
+    async function fetchCollectionRows(collectionName) {
+        if (!window.db) return [];
+        const snap = await window.db.collection(collectionName).get();
+        return snap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
+    }
+
     async function loadData() {
         if (cachedData) return cachedData;
-        if (!window.db) return { tenants: [], rooms: [], payments: [], tickets: [] };
+        const cacheBackedData = {
+            tenants: hasCachedArray(REPORT_CACHE_KEYS.TENANTS) ? readCachedArray(REPORT_CACHE_KEYS.TENANTS) : null,
+            rooms: hasCachedArray(REPORT_CACHE_KEYS.ROOMS) ? readCachedArray(REPORT_CACHE_KEYS.ROOMS) : null,
+            payments: hasCachedArray(REPORT_CACHE_KEYS.PAYMENTS) ? readCachedArray(REPORT_CACHE_KEYS.PAYMENTS) : null,
+            tickets: hasCachedArray(REPORT_CACHE_KEYS.TICKETS) ? readCachedArray(REPORT_CACHE_KEYS.TICKETS) : null,
+        };
 
-        const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
-            window.db.collection('managed_tenants').get(),
-            window.db.collection('rooms').get(),
-            window.db.collection('managed_payments').get(),
+        const needTenants = cacheBackedData.tenants === null;
+        const needRooms = cacheBackedData.rooms === null;
+        const needPayments = cacheBackedData.payments === null;
+        const needTickets = cacheBackedData.tickets === null;
+
+        if (!window.db && (needTenants || needRooms || needPayments || needTickets)) {
+            cachedData = {
+                tenants: cacheBackedData.tenants || [],
+                rooms: cacheBackedData.rooms || [],
+                payments: cacheBackedData.payments || [],
+                tickets: cacheBackedData.tickets || [],
+            };
+            return cachedData;
+        }
+
+        const [tenants, rooms, payments, tickets] = await Promise.all([
+            needTenants ? fetchCollectionRows('managed_tenants').catch(() => []) : Promise.resolve(cacheBackedData.tenants || []),
+            needRooms ? fetchCollectionRows('rooms').catch(() => []) : Promise.resolve(cacheBackedData.rooms || []),
+            needPayments ? fetchCollectionRows('managed_payments').catch(() => []) : Promise.resolve(cacheBackedData.payments || []),
+            needTickets ? fetchCollectionRows('supportTickets').catch(() => []) : Promise.resolve(cacheBackedData.tickets || []),
         ]);
 
-        let tickets = [];
-        try {
-            const ticketSnap = await window.db.collection('support_tickets').get();
-            tickets = ticketSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
-        } catch (_) {}
-
         cachedData = {
-            tenants: tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
-            rooms: roomSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
-            payments: paymentSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
+            tenants,
+            rooms,
+            payments,
             tickets,
         };
         return cachedData;

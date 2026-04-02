@@ -7,6 +7,8 @@
 const tenantStateStore = window.QuartoState || null;
 const paymentStatusEngine = window.QuartoPaymentStatus || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
+const TENANTS_CACHE_META_KEY = 'quarto_tenants_meta';
+const CHARGES_CACHE_META_KEY = 'quarto_charges_v2_meta';
 
 window.tenants = [];
 
@@ -15,8 +17,6 @@ const tenantsRealtimeState = {
     rawTenantProfiles: [],
     charges: [],
     unsubTenants: null,
-    unsubTenantProfiles: null,
-    unsubCharges: null,
     usingFallback: false,
     waitIntervalId: null,
     waitTimeoutId: null,
@@ -343,14 +343,32 @@ function buildDisplayTenants(rawTenants, charges) {
 function persistTableCaches() {
     try {
         tenantStateStore?.saveTenants?.(window.tenants);
+        localStorage.setItem(TENANTS_CACHE_META_KEY, JSON.stringify({
+            fetchedAt: new Date().toISOString(),
+            count: Array.isArray(window.tenants) ? window.tenants.length : 0,
+        }));
     } catch (error) {
         console.warn('Failed to persist tenants cache:', error);
     }
 
     try {
         localStorage.setItem('quarto_charges_v2', JSON.stringify(tenantsRealtimeState.charges || []));
+        localStorage.setItem(CHARGES_CACHE_META_KEY, JSON.stringify({
+            fetchedAt: new Date().toISOString(),
+            count: Array.isArray(tenantsRealtimeState.charges) ? tenantsRealtimeState.charges.length : 0,
+        }));
     } catch (error) {
         console.warn('Failed to persist charges cache:', error);
+    }
+}
+
+function readCachedCharges() {
+    try {
+        const cachedCharges = JSON.parse(localStorage.getItem('quarto_charges_v2') || '[]');
+        return Array.isArray(cachedCharges) ? cachedCharges : [];
+    } catch (error) {
+        console.warn('Failed to read cached charges for tenants table:', error);
+        return [];
     }
 }
 
@@ -441,15 +459,7 @@ function detachRealtimeListeners() {
     if (typeof tenantsRealtimeState.unsubTenants === 'function') {
         tenantsRealtimeState.unsubTenants();
     }
-    if (typeof tenantsRealtimeState.unsubTenantProfiles === 'function') {
-        tenantsRealtimeState.unsubTenantProfiles();
-    }
-    if (typeof tenantsRealtimeState.unsubCharges === 'function') {
-        tenantsRealtimeState.unsubCharges();
-    }
     tenantsRealtimeState.unsubTenants = null;
-    tenantsRealtimeState.unsubTenantProfiles = null;
-    tenantsRealtimeState.unsubCharges = null;
 }
 
 function clearDbWaiters() {
@@ -467,11 +477,10 @@ function loadCacheFallback(reason = '') {
     const cachedTenants = tenantStateStore?.getTenants
         ? tenantStateStore.getTenants()
         : (JSON.parse(localStorage.getItem('quarto_tenants') || '[]'));
-    const cachedCharges = JSON.parse(localStorage.getItem('quarto_charges_v2') || '[]');
 
     tenantsRealtimeState.rawTenants = (Array.isArray(cachedTenants) ? cachedTenants : []).map((tenant) => normalizeTenantDoc(tenant));
     tenantsRealtimeState.rawTenantProfiles = [];
-    tenantsRealtimeState.charges = Array.isArray(cachedCharges) ? cachedCharges : [];
+    tenantsRealtimeState.charges = readCachedCharges();
 
     setFallbackIndicator(true, reason || 'Firestore unavailable');
     rerenderFromRealtimeState();
@@ -485,10 +494,11 @@ function subscribeRealtimeTenantsTable() {
 
     const tenantsRef = window.db.collection('managed_tenants');
     const tenantProfilesRef = window.db.collection('tenants');
-    const chargesRef = window.db.collection('managed_payments');
 
     detachRealtimeListeners();
     setFallbackIndicator(false);
+    tenantsRealtimeState.rawTenantProfiles = [];
+    tenantsRealtimeState.charges = readCachedCharges();
 
     tenantsRealtimeState.unsubTenants = tenantsRef.onSnapshot((snapshot) => {
         tenantsRealtimeState.rawTenants = snapshot.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
@@ -499,25 +509,14 @@ function subscribeRealtimeTenantsTable() {
         loadCacheFallback('Tenants listener failed');
     });
 
-    tenantsRealtimeState.unsubTenantProfiles = tenantProfilesRef.onSnapshot((snapshot) => {
+    tenantProfilesRef.get().then((snapshot) => {
         tenantsRealtimeState.rawTenantProfiles = snapshot.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
         setFallbackIndicator(false);
         rerenderFromRealtimeState();
-    }, (error) => {
-        console.warn('Realtime tenant profile listener failed. Rendering admin-managed data only.', error);
+    }).catch((error) => {
+        console.warn('Tenant profile snapshot load failed. Rendering managed tenant data only.', error);
         tenantsRealtimeState.rawTenantProfiles = [];
         rerenderFromRealtimeState();
-    });
-
-    tenantsRealtimeState.unsubCharges = chargesRef.onSnapshot((snapshot) => {
-        // normalizePaymentDoc should ideally be used, but since render-tenants accepts standard charges
-        // we'll pass them in. The engine `payment-status-engine.js` natively supports the flat payment model.
-        tenantsRealtimeState.charges = snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
-        setFallbackIndicator(false);
-        rerenderFromRealtimeState();
-    }, (error) => {
-        console.error('Realtime charges listener failed. Falling back to cache.', error);
-        loadCacheFallback('Charges listener failed');
     });
 }
 

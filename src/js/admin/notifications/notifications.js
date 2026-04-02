@@ -1,5 +1,6 @@
 (function () {
     const VALID_TABS = new Set(['announcements', 'profile-updates', 'tickets', 'promissory-notes']);
+    const ADMIN_CACHE_UPDATE_EVENT = 'quarto:admin-cache-updated';
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const PROFILE_UPDATES_STORAGE_KEY = 'quarto_admin_notifications';
@@ -21,18 +22,8 @@
         profileUpdates: [],
         tickets: [],
         promissory: [],
-        firestoreProfileUpdates: [],
-        firestoreTickets: [],
-        firestorePromissory: [],
         firestoreTenantMap: new Map(),
         firestoreTenantEmailMap: new Map(),
-        hasLoadedFirestoreProfileUpdates: false,
-        hasLoadedFirestoreTickets: false,
-        hasLoadedFirestorePromissory: false,
-        hasLoadedFirestoreTenants: false,
-        unsubscribeProfileUpdates: null,
-        unsubscribeSupportTickets: null,
-        unsubscribePromissory: null,
         unsubscribeTenants: null,
         activePromissoryId: null,
         activeAnnouncementId: null,
@@ -407,21 +398,6 @@
     }
 
     function stopFirestoreInboxListeners() {
-        if (typeof state.unsubscribeProfileUpdates === 'function') {
-            state.unsubscribeProfileUpdates();
-            state.unsubscribeProfileUpdates = null;
-        }
-
-        if (typeof state.unsubscribeSupportTickets === 'function') {
-            state.unsubscribeSupportTickets();
-            state.unsubscribeSupportTickets = null;
-        }
-
-        if (typeof state.unsubscribePromissory === 'function') {
-            state.unsubscribePromissory();
-            state.unsubscribePromissory = null;
-        }
-
         if (typeof state.unsubscribeTenants === 'function') {
             state.unsubscribeTenants();
             state.unsubscribeTenants = null;
@@ -433,56 +409,16 @@
 
         stopFirestoreInboxListeners();
 
-        state.unsubscribeProfileUpdates = window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
-            .where('type', '==', 'tenant_profile_updated')
-            .onSnapshot(
-                (snapshot) => {
-                    state.firestoreProfileUpdates = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                    state.hasLoadedFirestoreProfileUpdates = true;
-                    setAllProfileUpdatesToStorage(snapshot.docs.map((doc) => ({
-                        id: doc.id,
-                        ...normalizeFirestoreValue(doc.data() || {}),
-                    })));
-                    refreshInboxData();
-                },
-                (error) => {
-                    console.error('Failed to listen profile updates for inbox:', error);
-                }
-            );
-
         state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
             (snapshot) => {
                 const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
                 state.firestoreTenantMap = idMap;
                 state.firestoreTenantEmailMap = emailMap;
-                state.hasLoadedFirestoreTenants = true;
                 refreshInboxData();
                 void maybeBackfillAnnouncementAudience();
             },
             (error) => {
                 console.error('Failed to listen tenants for inbox enrichment:', error);
-            }
-        );
-
-        state.unsubscribeSupportTickets = window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
-            (snapshot) => {
-                state.firestoreTickets = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                state.hasLoadedFirestoreTickets = true;
-                refreshInboxData();
-            },
-            (error) => {
-                console.error('Failed to listen support tickets for inbox:', error);
-            }
-        );
-
-        state.unsubscribePromissory = window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
-            (snapshot) => {
-                state.firestorePromissory = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                state.hasLoadedFirestorePromissory = true;
-                refreshInboxData();
-            },
-            (error) => {
-                console.error('Failed to listen promissory requests for inbox:', error);
             }
         );
     }
@@ -499,7 +435,7 @@
 
     function loadTicketsIntoState() {
         const tenantMap = getMergedTenantMap();
-        const sourceTickets = state.hasLoadedFirestoreTickets ? state.firestoreTickets : getAllTicketsFromStorage();
+        const sourceTickets = getAllTicketsFromStorage();
 
         state.tickets = sourceTickets
             .map((ticket) => {
@@ -523,9 +459,7 @@
     }
 
     function loadProfileUpdatesIntoState() {
-        const sourceUpdates = state.hasLoadedFirestoreProfileUpdates
-            ? state.firestoreProfileUpdates
-            : getAllProfileUpdatesFromStorage();
+        const sourceUpdates = getAllProfileUpdatesFromStorage();
 
         state.profileUpdates = sourceUpdates
             .map((notification) => {
@@ -551,7 +485,7 @@
 
     function loadPromissoryIntoState() {
         const tenantMap = getMergedTenantMap();
-        const sourcePromissory = state.hasLoadedFirestorePromissory ? state.firestorePromissory : getAllPromissoryFromStorage();
+        const sourcePromissory = getAllPromissoryFromStorage();
 
         state.promissory = sourcePromissory
             .map((request) => {
@@ -1543,6 +1477,12 @@
             }
 
             if (shouldRefreshInboxForStorageKey(event.key)) {
+                refreshInboxData();
+            }
+        });
+
+        window.addEventListener(ADMIN_CACHE_UPDATE_EVENT, (event) => {
+            if (shouldRefreshInboxForStorageKey(event?.detail?.key)) {
                 refreshInboxData();
             }
         });

@@ -10,6 +10,10 @@
     const MANUAL_PAYMENT_REMINDER_NOTE = 'This is a system-generated payment reminder sent through Quarto after a reminder action by management. If this payment has already been settled, please disregard this message.';
     const MANUAL_PAYMENT_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
     const REMINDER_COOLDOWN_TICK_MS = 30000;
+    const TENANTS_CACHE_KEY = 'quarto_tenants';
+    const MANAGED_PAYMENTS_CACHE_KEY = 'quarto_managed_payments';
+    const MANAGED_PAYMENTS_CACHE_META_KEY = 'quarto_managed_payments_meta';
+    const MANAGED_PAYMENTS_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
 
     const pageState = {
         payments: [],
@@ -55,6 +59,97 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function safeParseJSON(raw, fallback) {
+        if (!raw) return fallback;
+        try {
+            const parsed = JSON.parse(raw);
+            return parsed ?? fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
+    function readArrayCache(key) {
+        const parsed = safeParseJSON(localStorage.getItem(key), []);
+        return Array.isArray(parsed) ? parsed : [];
+    }
+
+    function hasArrayCache(key) {
+        return localStorage.getItem(key) !== null;
+    }
+
+    function saveArrayCache(key, rows) {
+        localStorage.setItem(key, JSON.stringify(Array.isArray(rows) ? rows : []));
+    }
+
+    function readObjectCache(key) {
+        const parsed = safeParseJSON(localStorage.getItem(key), {});
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    }
+
+    function saveObjectCache(key, value) {
+        localStorage.setItem(key, JSON.stringify(value && typeof value === 'object' && !Array.isArray(value) ? value : {}));
+    }
+
+    function getCachedManagedPaymentsMeta() {
+        return readObjectCache(MANAGED_PAYMENTS_CACHE_META_KEY);
+    }
+
+    function isManagedPaymentsCacheFresh() {
+        if (!hasArrayCache(MANAGED_PAYMENTS_CACHE_KEY)) return false;
+        const fetchedAt = normalizeText(getCachedManagedPaymentsMeta()?.fetchedAt);
+        if (!fetchedAt) return false;
+
+        const ageMs = Date.now() - new Date(fetchedAt).getTime();
+        return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= MANAGED_PAYMENTS_CACHE_MAX_AGE_MS;
+    }
+
+    function readCachedManagedPayments() {
+        return readArrayCache(MANAGED_PAYMENTS_CACHE_KEY);
+    }
+
+    function serializeCacheDate(value) {
+        if (!value) return null;
+        if (typeof value === 'object' && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj?.getTime?.()) ? null : dateObj.toISOString();
+        }
+        if (typeof value === 'object' && typeof value.seconds === 'number') {
+            const dateObj = new Date((value.seconds * 1000) + Math.floor(Number(value.nanoseconds || 0) / 1000000));
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+        }
+        if (value instanceof Date) {
+            return Number.isNaN(value.getTime()) ? null : value.toISOString();
+        }
+
+        const parsed = new Date(value);
+        if (Number.isNaN(parsed.getTime())) return value;
+        return parsed.toISOString();
+    }
+
+    function saveManagedPaymentsCache(rows) {
+        const payload = (Array.isArray(rows) ? rows : []).map((row) => ({
+            ...row,
+            createdAt: serializeCacheDate(row?.createdAt),
+            updatedAt: serializeCacheDate(row?.updatedAt),
+            manualReminderLastSentAt: serializeCacheDate(row?.manualReminderLastSentAt),
+        }));
+
+        saveArrayCache(MANAGED_PAYMENTS_CACHE_KEY, payload);
+        saveObjectCache(MANAGED_PAYMENTS_CACHE_META_KEY, {
+            fetchedAt: new Date().toISOString(),
+            count: payload.length,
+        });
+    }
+
+    function readCachedTenantRows() {
+        if (window.QuartoState?.getTenants) {
+            const rows = window.QuartoState.getTenants();
+            if (Array.isArray(rows)) return rows;
+        }
+        return readArrayCache(TENANTS_CACHE_KEY);
     }
 
     function logRecentActivity(entry) {
@@ -662,12 +757,21 @@
     /* ── Data Loading ────────────────────────────────────────────── */
 
     async function loadTenants() {
+        const cachedRows = readCachedTenantRows();
+        if (hasArrayCache(TENANTS_CACHE_KEY)) {
+            return cachedRows.map((row) => normalizeTenantRecord(row, row?._docId || row?.id || ''));
+        }
+
         if (!window.db) return [];
         const snap = await window.db.collection('managed_tenants').get();
         return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
     }
 
     async function loadTenantProfiles() {
+        if (hasArrayCache(TENANTS_CACHE_KEY)) {
+            return [];
+        }
+
         if (!window.db) return [];
         try {
             const snap = await window.db.collection('tenants').get();
@@ -678,13 +782,39 @@
         }
     }
 
-    async function loadPayments() {
-        if (!window.db) return [];
-        const snap = await window.db.collection('managed_payments').get();
+    async function loadPayments(options = {}) {
+        const forceFresh = options?.forceFresh === true;
 
-        return snap.docs.map((doc) => {
-            return hydratePaymentDoc(doc.data(), doc.id);
-        }).sort(comparePaymentRows);
+        if (!forceFresh && isManagedPaymentsCacheFresh()) {
+            return readCachedManagedPayments()
+                .map((row) => hydratePaymentDoc(row, row?.id || row?._docId || ''))
+                .sort(comparePaymentRows);
+        }
+
+        if (!window.db) {
+            return readCachedManagedPayments()
+                .map((row) => hydratePaymentDoc(row, row?.id || row?._docId || ''))
+                .sort(comparePaymentRows);
+        }
+
+        try {
+            const snap = await window.db.collection('managed_payments').get();
+            const rows = snap.docs.map((doc) => {
+                return hydratePaymentDoc(doc.data(), doc.id);
+            }).sort(comparePaymentRows);
+
+            saveManagedPaymentsCache(rows);
+            return rows;
+        } catch (error) {
+            const cachedRows = readCachedManagedPayments();
+            if (cachedRows.length > 0) {
+                console.warn('Using cached managed payments after Firestore load failed:', error);
+                return cachedRows
+                    .map((row) => hydratePaymentDoc(row, row?.id || row?._docId || ''))
+                    .sort(comparePaymentRows);
+            }
+            throw error;
+        }
     }
 
     /* ── Rendering ───────────────────────────────────────────────── */
@@ -807,10 +937,11 @@
 
     /* ── Refresh ─────────────────────────────────────────────────── */
 
-    async function refresh() {
+    async function refresh(options = {}) {
+        const forceFresh = options?.forceFresh === true;
         try {
             const [payments, tenants, tenantProfiles] = await Promise.all([
-                loadPayments(),
+                loadPayments({ forceFresh }),
                 loadTenants(),
                 loadTenantProfiles(),
             ]);
@@ -835,7 +966,7 @@
         try {
             const result = await sendManualReminderForPaymentId(paymentId);
             const payment = pageState.payments.find((item) => String(item?.id) === String(paymentId));
-            await refresh();
+            await refresh({ forceFresh: true });
             if (payment) {
                 logRecentActivity({
                     type: 'payment_reminder_sent',
@@ -888,13 +1019,14 @@
                 status = 'Pending';
             }
 
-            const snap = await window.db.collection('managed_tenants')
-                .where('uid', '==', tenantUid).limit(5).get();
             const payload = {
                 status,
                 paymentStatus: status,
                 updatedAt: getServerTimestamp(),
             };
+
+            const snap = await window.db.collection('managed_tenants')
+                .where('uid', '==', tenantUid).limit(5).get();
 
             if (snap.empty) {
                 await window.db.collection('managed_tenants').doc(tenantUid).set(payload, { merge: true });
@@ -1025,7 +1157,7 @@
                     await updateTenantPaymentStatus(tenantUid);
                     modal.close();
                     notify('Payment added successfully.', 'success');
-                    await refresh();
+                    await refresh({ forceFresh: true });
                 } catch (error) {
                     console.error('Failed to add payment:', error);
                     notify('Failed to add payment: ' + (error.message || 'Unknown error'), 'error');
@@ -1327,7 +1459,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                     });
                     modal.close();
                     notify('Payment marked as paid.', 'success');
-                    await refresh();
+                    await refresh({ forceFresh: true });
                 } catch (error) {
                     console.error('Failed to mark as paid:', error);
                     notify('Failed to update: ' + (error.message || 'Unknown error'), 'error');
@@ -1369,7 +1501,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                     });
                     modal.close();
                     notify('Payment deleted.', 'success');
-                    await refresh();
+                    await refresh({ forceFresh: true });
                 } catch (error) {
                     console.error('Failed to delete payment:', error);
                     notify('Failed to delete: ' + (error.message || 'Unknown error'), 'error');
@@ -1389,6 +1521,13 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
         if (!hasPaymentsSurface) return;
         startReminderCooldownTicker();
         await refresh();
+    });
+
+    window.addEventListener('storage', (event) => {
+        if (!event?.key) return;
+        if (event.key === MANAGED_PAYMENTS_CACHE_KEY || event.key === TENANTS_CACHE_KEY) {
+            void refresh();
+        }
     });
 
     window.addEventListener('beforeunload', stopReminderCooldownTicker);

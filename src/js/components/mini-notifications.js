@@ -3,9 +3,9 @@
     let popupRefreshInterval = null;
     let authStateChangeUnsubscribe = null;
     const realtimeDataUnsubscribers = [];
-    const pendingSnapshotsByCollection = new Map();
 
     const POPUP_REFRESH_INTERVAL_MS = 3000;
+    const ADMIN_CACHE_UPDATE_EVENT = 'quarto:admin-cache-updated';
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const ANNOUNCEMENTS_STORAGE_KEY = 'quarto_announcements';
@@ -15,8 +15,6 @@
     const TENANT_DISMISSED_KEY = 'quarto_tenant_dismissed_notifications';
     const SUPPORT_TICKETS_COLLECTION = 'supportTickets';
     const PROMISSORY_COLLECTION = 'promissory_request';
-    const ADMIN_NOTIFICATIONS_COLLECTION = 'admin_notifications';
-    const PENDING_APPROVAL_COLLECTIONS = ['pendingApproval'];
     const announcementState = window.QuartoAnnouncements || null;
     const PROFILE_UPDATE_FIELD_LABELS = {
         firstName: 'First Name',
@@ -147,66 +145,6 @@
         }));
     }
 
-    function getPendingRecordKey(record) {
-        return String(record?.id || record?.uid || record?.email || '').trim().toLowerCase();
-    }
-
-    function normalizePendingRecord(record, sourceCollection = '') {
-        return {
-            id: String(record?.id || '').trim(),
-            uid: String(record?.uid || record?.id || '').trim(),
-            firstName: String(record?.firstName || '').trim(),
-            lastName: String(record?.lastName || '').trim(),
-            email: String(record?.email || '').trim(),
-            phone: String(record?.phone || '').trim(),
-            createdAt: record?.createdAt || record?.updatedAt || record?.registrationDate || null,
-            sourceCollection: String(sourceCollection || '').trim()
-        };
-    }
-
-    function mergePendingApprovalsFromSnapshots() {
-        const mergedByKey = new Map();
-
-        pendingSnapshotsByCollection.forEach((records, collectionName) => {
-            records.forEach((record) => {
-                const next = normalizePendingRecord(record, collectionName);
-                const key = getPendingRecordKey(next);
-                if (!key) return;
-
-                const current = mergedByKey.get(key);
-                if (!current) {
-                    mergedByKey.set(key, next);
-                    return;
-                }
-
-                const currentMillis = toMillis(current.createdAt);
-                const nextMillis = toMillis(next.createdAt);
-                if (nextMillis >= currentMillis) {
-                    mergedByKey.set(key, {
-                        ...current,
-                        ...next,
-                        createdAt: next.createdAt || current.createdAt
-                    });
-                    return;
-                }
-
-                mergedByKey.set(key, {
-                    ...next,
-                    ...current,
-                    createdAt: current.createdAt || next.createdAt
-                });
-            });
-        });
-
-        return Array.from(mergedByKey.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-    }
-
-    function syncPendingApprovalsStorageFromSnapshots() {
-        const merged = mergePendingApprovalsFromSnapshots();
-        setLocalArrayStorage(PENDING_APPROVALS_STORAGE_KEY, merged);
-        return merged;
-    }
-
     function pushRealtimeUnsubscriber(unsubscribe) {
         if (typeof unsubscribe === 'function') {
             realtimeDataUnsubscribers.push(unsubscribe);
@@ -223,8 +161,6 @@
                 console.warn('Failed to unsubscribe realtime notification listener:', error);
             }
         }
-
-        pendingSnapshotsByCollection.clear();
     }
 
     function startRealtimeDataSync({ isTenant, user, render }) {
@@ -286,61 +222,7 @@
             return;
         }
 
-        pushRealtimeUnsubscriber(
-            window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage(TICKETS_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                    render();
-                },
-                (error) => {
-                    console.warn('Failed to sync admin tickets for mini notifications:', error);
-                }
-            )
-        );
-
-        pushRealtimeUnsubscriber(
-            window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage(PROMISSORY_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                    render();
-                },
-                (error) => {
-                    console.warn('Failed to sync admin promissory requests for mini notifications:', error);
-                }
-            )
-        );
-
-        pushRealtimeUnsubscriber(
-            window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
-                .where('type', '==', 'tenant_profile_updated')
-                .onSnapshot(
-                    (snapshot) => {
-                        setLocalArrayStorage(PROFILE_UPDATES_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                        render();
-                    },
-                    (error) => {
-                        console.warn('Failed to sync admin profile updates for mini notifications:', error);
-                    }
-                )
-        );
-
-        PENDING_APPROVAL_COLLECTIONS.forEach((collectionName) => {
-            pushRealtimeUnsubscriber(
-                window.db.collection(collectionName).onSnapshot(
-                    (snapshot) => {
-                        pendingSnapshotsByCollection.set(collectionName, serializeSnapshotRows(snapshot));
-                        syncPendingApprovalsStorageFromSnapshots();
-                        render();
-                    },
-                    (error) => {
-                        console.warn(`Failed to sync ${collectionName} for mini notifications:`, error);
-                        pendingSnapshotsByCollection.delete(collectionName);
-                        syncPendingApprovalsStorageFromSnapshots();
-                        render();
-                    }
-                )
-            );
-        });
+        return;
     }
 
     function closePopup(popup) {
@@ -795,6 +677,12 @@
 
         window.addEventListener('storage', (event) => {
             if (shouldRefreshPopupForStorageKey(event.key, isTenant)) {
+                render();
+            }
+        });
+
+        window.addEventListener(ADMIN_CACHE_UPDATE_EVENT, (event) => {
+            if (shouldRefreshPopupForStorageKey(event?.detail?.key, isTenant)) {
                 render();
             }
         });
