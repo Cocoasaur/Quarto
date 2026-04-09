@@ -88,53 +88,41 @@ function formatTermsAcknowledgement(termsCondition) {
 }
 
 /* --------------------------
-   Tenant display helpers
+   Firestore: fetch tenants for display
 -------------------------- */
 
-function getCachedTenantLookup() {
-  const source = window.QuartoState?.getTenants?.()
-    || JSON.parse(localStorage.getItem("quarto_tenants") || "[]")
-    || [];
+async function attachTenantInfoToRequests(requests) {
+  // collect unique tenantIDs
+  const ids = [...new Set(requests.map(r => r.tenantID).filter(Boolean))];
+  if (ids.length === 0) return requests;
 
   const tenantMap = new Map();
 
-  (Array.isArray(source) ? source : []).forEach((tenant) => {
-    const uid = String(tenant?.uid || "").trim();
-    const email = String(tenant?.email || tenant?.tenantEmail || "").trim().toLowerCase();
-
-    if (uid && !tenantMap.has(uid)) {
-      tenantMap.set(uid, tenant);
+  // fetch in parallel (simple approach)
+  await Promise.all(ids.map(async (uid) => {
+    try {
+      const snap = await window.db.collection("tenants").doc(uid).get();
+      if (snap.exists) {
+        tenantMap.set(uid, snap.data());
+      }
+    } catch (e) {
+      console.warn("Tenant fetch failed for uid:", uid, e);
     }
+  }));
 
-    if (email && !tenantMap.has(email)) {
-      tenantMap.set(email, tenant);
-    }
-  });
-
-  return tenantMap;
-}
-
-function getTenantDisplayName(tenant = {}) {
-  return (
-    String(tenant?.fullName || "").trim()
-    || [tenant?.firstName, tenant?.lastName].filter(Boolean).join(" ").trim()
-    || String(tenant?.name || tenant?.tenantName || "").trim()
-  );
-}
-
-function attachTenantInfoToRequests(requests) {
-  const tenantMap = getCachedTenantLookup();
-
-  return (Array.isArray(requests) ? requests : []).map((request) => {
-    const tenantUid = String(request?.tenantID || "").trim();
-    const tenantEmail = String(request?.tenantEmail || "").trim().toLowerCase();
-    const cachedTenant = tenantMap.get(tenantUid) || tenantMap.get(tenantEmail) || {};
-    const fallbackName = getTenantDisplayName(cachedTenant);
+  return requests.map(r => {
+    const t = tenantMap.get(r.tenantID) || {};
+    // adapt to your tenant field names
+    const fullName =
+      t.fullName ||
+      [t.firstName, t.lastName].filter(Boolean).join(" ") ||
+      t.name ||
+      "";
 
     return {
-      ...request,
-      tenantName: fallbackName || request?.tenantName || tenantUid || "Unknown Tenant",
-      tenantEmail: String(cachedTenant?.email || request?.tenantEmail || "").trim() || "N/A",
+      ...r,
+      tenantName: fullName || r.tenantName || "Unknown Tenant",
+      tenantEmail: t.email || r.tenantEmail || "N/A",
     };
   });
 }
@@ -370,7 +358,7 @@ function startPromissoryListener() {
   // order by createdAt if present; fallback if some docs missing createdAt:
   const ref = window.db.collection("promissory_request").orderBy("createdAt", "desc");
 
-  unsubscribePromissory = ref.onSnapshot((snap) => {
+  unsubscribePromissory = ref.onSnapshot(async (snap) => {
     const base = snap.docs.map(d => {
       const data = d.data() || {};
       return {
@@ -381,7 +369,7 @@ function startPromissoryListener() {
     });
 
     // attach tenant names/emails
-    const withTenants = attachTenantInfoToRequests(base);
+    const withTenants = await attachTenantInfoToRequests(base);
 
     allRequests = withTenants;
     updateStats();

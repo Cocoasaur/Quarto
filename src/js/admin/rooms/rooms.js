@@ -8,7 +8,6 @@
 (function () {
     const ROOMS_COLLECTION = 'rooms';
     const ROOMS_CACHE_KEY = 'quarto_rooms';
-    const ROOMS_CACHE_META_KEY = 'quarto_rooms_meta';
 
     window.rooms = [];
 
@@ -94,10 +93,6 @@
                 status: room.availability
             }));
             localStorage.setItem(ROOMS_CACHE_KEY, JSON.stringify(payload));
-            localStorage.setItem(ROOMS_CACHE_META_KEY, JSON.stringify({
-                fetchedAt: new Date().toISOString(),
-                count: payload.length
-            }));
         } catch (error) {
             console.warn('Failed to cache rooms locally:', error);
         }

@@ -15,13 +15,6 @@
     const DUE_SOON_LIMIT = 12;
     const DUE_SOON_DAYS = 30;
     const REFRESH_INTERVAL_MS = 60000;
-    const SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
-    const TENANTS_CACHE_KEY = 'quarto_tenants';
-    const TENANTS_CACHE_META_KEY = 'quarto_tenants_meta';
-    const ROOMS_CACHE_KEY = 'quarto_rooms';
-    const ROOMS_CACHE_META_KEY = 'quarto_rooms_meta';
-    const MANAGED_PAYMENTS_CACHE_KEY = 'quarto_managed_payments';
-    const MANAGED_PAYMENTS_CACHE_META_KEY = 'quarto_managed_payments_meta';
     const recentActivityState = window.QuartoState || null;
     const ADMIN_RECENT_ACTIVITY_KEY = recentActivityState?.KEYS?.ADMIN_RECENT_ACTIVITY || 'quarto_admin_recent_activity';
     const HIDDEN_AUDIT_LOGS_KEY = recentActivityState?.KEYS?.ADMIN_HIDDEN_AUDIT_LOGS || 'quarto_admin_hidden_audit_logs';
@@ -395,71 +388,6 @@
         return normalizeSnapshot(raw);
     }
 
-    function readArrayCache(key) {
-        const raw = safeParseJSON(localStorage.getItem(key), []);
-        return Array.isArray(raw) ? raw : [];
-    }
-
-    function hasArrayCache(key) {
-        return localStorage.getItem(key) !== null;
-    }
-
-    function getCacheAgeMs(metaKey) {
-        const meta = safeParseJSON(localStorage.getItem(metaKey), {});
-        const fetchedAt = normalizeText(meta?.fetchedAt);
-        if (!fetchedAt) return Number.POSITIVE_INFINITY;
-        const ageMs = Date.now() - new Date(fetchedAt).getTime();
-        return Number.isFinite(ageMs) && ageMs >= 0 ? ageMs : Number.POSITIVE_INFINITY;
-    }
-
-    function sortManagedPayments(list) {
-        list.sort((a, b) => {
-            const left = normalizeText(a.dueDate || '9999-12-31');
-            const right = normalizeText(b.dueDate || '9999-12-31');
-            if (left !== right) return left.localeCompare(right);
-            return normalizeText(a.id).localeCompare(normalizeText(b.id));
-        });
-    }
-
-    function buildSnapshotFromArrayCaches(fetchedAt = '') {
-        if (!hasArrayCache(TENANTS_CACHE_KEY) || !hasArrayCache(ROOMS_CACHE_KEY) || !hasArrayCache(MANAGED_PAYMENTS_CACHE_KEY)) {
-            return null;
-        }
-
-        const snapshot = normalizeSnapshot({
-            tenants: readArrayCache(TENANTS_CACHE_KEY),
-            rooms: readArrayCache(ROOMS_CACHE_KEY),
-            managedPayments: readArrayCache(MANAGED_PAYMENTS_CACHE_KEY),
-            fetchedAt: normalizeText(fetchedAt) || new Date().toISOString(),
-        });
-        sortManagedPayments(snapshot.managedPayments);
-        return snapshot;
-    }
-
-    function getSnapshotAgeMs(snapshot) {
-        const fetchedAt = normalizeText(snapshot?.fetchedAt);
-        if (!fetchedAt) return Number.POSITIVE_INFINITY;
-        const ageMs = Date.now() - new Date(fetchedAt).getTime();
-        return Number.isFinite(ageMs) && ageMs >= 0 ? ageMs : Number.POSITIVE_INFINITY;
-    }
-
-    function isSnapshotFresh(snapshot) {
-        return getSnapshotAgeMs(snapshot) <= SNAPSHOT_MAX_AGE_MS;
-    }
-
-    function areSourceCachesFresh() {
-        return getCacheAgeMs(TENANTS_CACHE_META_KEY) <= SNAPSHOT_MAX_AGE_MS
-            && getCacheAgeMs(ROOMS_CACHE_META_KEY) <= SNAPSHOT_MAX_AGE_MS
-            && getCacheAgeMs(MANAGED_PAYMENTS_CACHE_META_KEY) <= SNAPSHOT_MAX_AGE_MS;
-    }
-
-    function syncSnapshotFromArrayCaches() {
-        const snapshot = buildSnapshotFromArrayCaches(new Date().toISOString());
-        if (!snapshot) return false;
-        saveSnapshotToCache(snapshot);
-        return true;
-    }
-
     async function fetchSnapshotFromFirestore() {
         if (!window.db) {
             throw new Error('Firestore is not initialized.');
@@ -479,37 +407,24 @@
             managedPayments: managedPaymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
             fetchedAt: new Date().toISOString(),
         });
-        sortManagedPayments(snapshot.managedPayments);
+        snapshot.managedPayments.sort((a, b) => {
+            const left = normalizeText(a.dueDate || '9999-12-31');
+            const right = normalizeText(b.dueDate || '9999-12-31');
+            if (left !== right) return left.localeCompare(right);
+            return normalizeText(a.id).localeCompare(normalizeText(b.id));
+        });
 
         return snapshot;
     }
 
     async function loadDashboardSnapshot() {
-        const cached = readSnapshotFromCache();
-
-        if (cached && isSnapshotFresh(cached)) {
-            return { snapshot: cached, source: 'cache', error: null };
-        }
-
-        if (!cached || areSourceCachesFresh()) {
-            const cacheOnlySnapshot = buildSnapshotFromArrayCaches(new Date().toISOString());
-            if (cacheOnlySnapshot) {
-                saveSnapshotToCache(cacheOnlySnapshot);
-                return { snapshot: cacheOnlySnapshot, source: 'cache', error: null };
-            }
-        }
-
         try {
             const snapshot = await fetchSnapshotFromFirestore();
             saveSnapshotToCache(snapshot);
             return { snapshot, source: 'firestore', error: null };
         } catch (error) {
             console.warn('Dashboard Firestore load failed. Using cache fallback if available.', error);
-            const cacheOnlySnapshot = buildSnapshotFromArrayCaches(new Date().toISOString());
-            if (cacheOnlySnapshot) {
-                saveSnapshotToCache(cacheOnlySnapshot);
-                return { snapshot: cacheOnlySnapshot, source: 'cache', error };
-            }
+            const cached = readSnapshotFromCache();
             if (cached) return { snapshot: cached, source: 'cache', error };
             return { snapshot: createEmptySnapshot(), source: 'empty', error };
         }
@@ -974,14 +889,7 @@
                 return;
             }
 
-            if (event.key === TENANTS_CACHE_KEY || event.key === ROOMS_CACHE_KEY || event.key === MANAGED_PAYMENTS_CACHE_KEY) {
-                if (syncSnapshotFromArrayCaches()) {
-                    refreshDashboard();
-                    return;
-                }
-            }
-
-            if (event.key === DASHBOARD_CACHE_KEY || event.key === MANAGED_PAYMENTS_CACHE_KEY || event.key === 'quarto_payments') {
+            if (event.key === DASHBOARD_CACHE_KEY || event.key === 'quarto_managed_payments' || event.key === 'quarto_payments') {
                 refreshDashboard();
             }
         });

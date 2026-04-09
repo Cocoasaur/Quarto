@@ -75,25 +75,6 @@
         return String(value || '').trim();
     }
 
-    function safeParseJSON(raw, fallback) {
-        if (!raw) return fallback;
-        try {
-            const parsed = JSON.parse(raw);
-            return parsed ?? fallback;
-        } catch {
-            return fallback;
-        }
-    }
-
-    function readCachedArray(key) {
-        const parsed = safeParseJSON(localStorage.getItem(key), []);
-        return Array.isArray(parsed) ? parsed : [];
-    }
-
-    function hasCachedArray(key) {
-        return localStorage.getItem(key) !== null;
-    }
-
     function norm(value) {
         return normalizeText(value).toLowerCase();
     }
@@ -1554,12 +1535,6 @@
     }
 
     /* ── Data Loader ──────────────────────────────────────────── */
-    async function fetchCollectionRows(collectionName) {
-        if (!window.db) return [];
-        const snap = await window.db.collection(collectionName).get();
-        return snap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
-    }
-
     async function loadData() {
         if (cachedData) return cachedData;
         if (!window.db) {
@@ -1583,9 +1558,9 @@
         } catch (_) { }
 
         cachedData = {
-            tenants,
-            rooms,
-            payments,
+            tenants: tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
+            rooms: roomSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
+            payments: paymentSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
             tickets,
         };
         return cachedData;
