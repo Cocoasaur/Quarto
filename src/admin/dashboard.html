@@ -22,7 +22,12 @@
             </div>
 
             <div class="header-actions">
-                <button class="btn-primary">⬇ Export Report</button>
+                <select id="dashboardReportPeriod" class="dashboard-report-period" aria-label="Dashboard report period">
+                    <option value="week">This Week</option>
+                    <option value="month" selected>This Month</option>
+                    <option value="year">This Year</option>
+                </select>
+                <button class="btn-primary" id="dashboardExportReportBtn" type="button">⬇ Export Report</button>
             </div>
         </div>
 
@@ -61,13 +66,18 @@
                         </div>
                         <div class="chart-toolbar">
                             <div class="chart-controls">
-                                <button class="chart-btn active" data-chart="revenue" data-period="week" type="button">Week</button>
-                                <button class="chart-btn" data-chart="revenue" data-period="month" type="button">Month</button>
-                                <button class="chart-btn" data-chart="revenue" data-period="year" type="button">Year</button>
+                                <button class="chart-btn active" data-chart="revenue" data-period="week"
+                                    type="button">Week</button>
+                                <button class="chart-btn" data-chart="revenue" data-period="month"
+                                    type="button">Month</button>
+                                <button class="chart-btn" data-chart="revenue" data-period="year"
+                                    type="button">Year</button>
                             </div>
                             <div class="chart-nav">
-                                <button class="chart-nav-btn" data-chart="revenue" data-direction="prev" type="button">Previous</button>
-                                <button class="chart-nav-btn" data-chart="revenue" data-direction="next" type="button" disabled>Next</button>
+                                <button class="chart-nav-btn" data-chart="revenue" data-direction="prev"
+                                    type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="revenue" data-direction="next" type="button"
+                                    disabled>Next</button>
                             </div>
                         </div>
                     </div>
@@ -84,13 +94,18 @@
                         </div>
                         <div class="chart-toolbar">
                             <div class="chart-controls">
-                                <button class="chart-btn active" data-chart="occupancy" data-period="week" type="button">Week</button>
-                                <button class="chart-btn" data-chart="occupancy" data-period="month" type="button">Month</button>
-                                <button class="chart-btn" data-chart="occupancy" data-period="year" type="button">Year</button>
+                                <button class="chart-btn active" data-chart="occupancy" data-period="week"
+                                    type="button">Week</button>
+                                <button class="chart-btn" data-chart="occupancy" data-period="month"
+                                    type="button">Month</button>
+                                <button class="chart-btn" data-chart="occupancy" data-period="year"
+                                    type="button">Year</button>
                             </div>
                             <div class="chart-nav">
-                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="prev" type="button">Previous</button>
-                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="next" type="button" disabled>Next</button>
+                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="prev"
+                                    type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="occupancy" data-direction="next" type="button"
+                                    disabled>Next</button>
                             </div>
                         </div>
                     </div>
@@ -107,13 +122,18 @@
                         </div>
                         <div class="chart-toolbar">
                             <div class="chart-controls">
-                                <button class="chart-btn active" data-chart="payment" data-period="week" type="button">Week</button>
-                                <button class="chart-btn" data-chart="payment" data-period="month" type="button">Month</button>
-                                <button class="chart-btn" data-chart="payment" data-period="year" type="button">Year</button>
+                                <button class="chart-btn active" data-chart="payment" data-period="week"
+                                    type="button">Week</button>
+                                <button class="chart-btn" data-chart="payment" data-period="month"
+                                    type="button">Month</button>
+                                <button class="chart-btn" data-chart="payment" data-period="year"
+                                    type="button">Year</button>
                             </div>
                             <div class="chart-nav">
-                                <button class="chart-nav-btn" data-chart="payment" data-direction="prev" type="button">Previous</button>
-                                <button class="chart-nav-btn" data-chart="payment" data-direction="next" type="button" disabled>Next</button>
+                                <button class="chart-nav-btn" data-chart="payment" data-direction="prev"
+                                    type="button">Previous</button>
+                                <button class="chart-nav-btn" data-chart="payment" data-direction="next" type="button"
+                                    disabled>Next</button>
                             </div>
                         </div>
                     </div>
@@ -153,6 +173,7 @@
     <script src="../js/admin/dashboard/dashboard-stats.js"></script>
     <script src="../js/admin/dashboard/chart/chart-data.js"></script>
     <script src="../js/admin/dashboard/chart/charts.js"></script>
+    <script src="../js/admin/reports/reports.js"></script>
     <!-- Firebase SDKs -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>

@@ -729,6 +729,48 @@
         }).join('');
     }
 
+    function notifyDashboardExport(message, type = 'warning') {
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(message, type);
+            return;
+        }
+
+        console.warn(message);
+    }
+
+    async function handleDashboardExportReport() {
+        const exportBtn = document.getElementById('dashboardExportReportBtn');
+        const periodSelect = document.getElementById('dashboardReportPeriod');
+        const periodKey = normalizeText(periodSelect?.value).toLowerCase() || 'month';
+
+        if (typeof window.previewCombinedReport !== 'function') {
+            notifyDashboardExport('Report preview is unavailable right now. Please refresh and try again.', 'error');
+            return;
+        }
+
+        const originalText = exportBtn?.textContent || '';
+
+        if (exportBtn) {
+            exportBtn.disabled = true;
+            exportBtn.textContent = 'Preparing...';
+        }
+
+        try {
+            const previewWindow = await window.previewCombinedReport({ periodKey });
+            if (!previewWindow) {
+                notifyDashboardExport('Preview window was blocked. Please allow pop-ups and try again.', 'warning');
+            }
+        } catch (error) {
+            console.error('Dashboard combined report preview failed:', error);
+            notifyDashboardExport('Failed to prepare the combined report preview. Please try again.', 'error');
+        } finally {
+            if (exportBtn) {
+                exportBtn.disabled = false;
+                exportBtn.textContent = originalText || '⬇ Export Report';
+            }
+        }
+    }
+
     function renderStatCards(currentStats, previousStats) {
         updateStatCard(
             'monthlyRevenue',
@@ -821,6 +863,8 @@
         if (recentActivityState?.subscribeAdminRecentActivity) {
             unsubscribeRecentActivity = recentActivityState.subscribeAdminRecentActivity();
         }
+
+        document.getElementById('dashboardExportReportBtn')?.addEventListener('click', handleDashboardExportReport);
 
         document.getElementById('recentActivityList')?.addEventListener('click', (event) => {
             const dismissBtn = event.target.closest('.activity-dismiss');

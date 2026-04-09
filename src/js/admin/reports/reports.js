@@ -12,9 +12,42 @@
         month: 'This Month',
         year: 'This Year',
     };
+    const REPORT_TYPE_LABELS = {
+        general: 'General',
+        financial: 'Financial',
+        occupancy: 'Occupancy',
+        tenant: 'Tenant',
+        maintenance: 'Maintenance',
+    };
+    const COMBINED_REPORT_TYPES = [
+        'general',
+        'financial',
+        'occupancy',
+        'tenant',
+        'maintenance',
+    ];
+    const REPORT_CACHE_KEYS = {
+        TENANTS: 'quarto_tenants',
+        ROOMS: 'quarto_rooms',
+        PAYMENTS: 'quarto_managed_payments',
+        TICKETS: 'quarto_tickets',
+    };
+    const TICKET_STATUS_META = [
+        { key: 'pending', label: 'Pending', badgeClass: 'pending', color: '#f59e0b' },
+        { key: 'approved', label: 'Approved', badgeClass: 'approved', color: '#22c55e' },
+        { key: 'rejected', label: 'Rejected', badgeClass: 'rejected', color: '#ef4444' },
+        { key: 'open', label: 'Open', badgeClass: 'open', color: '#3b82f6' },
+        { key: 'in_progress', label: 'In Progress', badgeClass: 'in-progress', color: '#2563eb' },
+        { key: 'resolved', label: 'Resolved', badgeClass: 'resolved', color: '#10b981' },
+        { key: 'closed', label: 'Closed', badgeClass: 'closed', color: '#16a34a' },
+        { key: 'cancelled', label: 'Cancelled', badgeClass: 'cancelled', color: '#f87171' },
+        { key: 'other', label: 'Other', badgeClass: 'other', color: '#94a3b8' },
+    ];
 
     let currentReportType = null;
     let cachedData = null;
+    let cachedAuditLogRows = null;
+    let cachedMaintenanceEntries = null;
 
     /* ── Helpers ──────────────────────────────────────────────── */
     function esc(value) {
@@ -44,6 +77,11 @@
 
     function norm(value) {
         return normalizeText(value).toLowerCase();
+    }
+
+    function getReportTypeLabel(type, fallback = '') {
+        const key = norm(type);
+        return REPORT_TYPE_LABELS[key] || fallback || normalizeText(type) || 'Report';
     }
 
     function pad2(value) {
@@ -621,8 +659,815 @@
         };
     }
 
-    function getTicketDate(ticket) {
-        return parseDate(ticket?.createdAt) || parseDate(ticket?.timestamp) || parseDate(ticket?.updatedAt);
+    function getTicketSubmittedDate(ticket) {
+        return parseDate(ticket?.createdAt)
+            || parseDate(ticket?.submittedAt)
+            || parseDate(ticket?.timestamp)
+            || parseDate(ticket?.updatedAt);
+    }
+
+    function getTicketUpdatedDate(ticket) {
+        return parseDate(ticket?.updatedAt)
+            || parseDate(ticket?.reviewedAt)
+            || parseDate(ticket?.modifiedAt)
+            || getTicketSubmittedDate(ticket);
+    }
+
+    function formatWords(value, fallback = '') {
+        const text = normalizeText(value).replace(/[_-]+/g, ' ');
+        if (!text) return fallback;
+
+        return text
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+            .join(' ');
+    }
+
+    function normalizeEmail(value) {
+        return normalizeText(value).toLowerCase();
+    }
+
+    function getTenantDisplayName(record, fallback = '') {
+        if (!record) return normalizeText(fallback);
+
+        const fullFromParts = [record?.firstName, record?.lastName].map(normalizeText).filter(Boolean).join(' ').trim();
+        if (fullFromParts) return fullFromParts;
+
+        return normalizeText(
+            record?.fullName ||
+            record?.tenantName ||
+            record?.name ||
+            record?.email ||
+            record?.tenantEmail ||
+            record?.emailAddress ||
+            fallback
+        );
+    }
+
+    function getTenantRoomValue(record) {
+        return normalizeText(record?.room || record?.roomNumber || record?.roomNo);
+    }
+
+    function getRoomDisplayNumber(room) {
+        return normalizeText(room?.roomNumber || room?.number || room?._id);
+    }
+
+    function formatRoomType(value) {
+        const raw = norm(value);
+        if (raw === 'bedspacer') return 'Bedspacer';
+        if (raw === 'single') return 'Single';
+        return formatWords(value, '—');
+    }
+
+    function formatRoomStatusLabel(value) {
+        const status = normalizeRoomStatus(value);
+        if (status === 'occupied') return 'Occupied';
+        if (status === 'maintenance') return 'Maintenance';
+        if (status === 'vacant') return 'Vacant';
+        return formatWords(value, 'Unavailable');
+    }
+
+    function getRoomStatusBadgeClass(value) {
+        const status = normalizeRoomStatus(value);
+        if (status === 'occupied' || status === 'maintenance' || status === 'vacant') return status;
+        return 'other';
+    }
+
+    function normalizeTicketStatus(value) {
+        const raw = norm(value);
+        if (!raw) return 'pending';
+        if (raw === 'in progress' || raw === 'in_progress') return 'in_progress';
+        if (raw === 'done') return 'closed';
+        if (TICKET_STATUS_META.some((item) => item.key === raw)) return raw;
+        return 'other';
+    }
+
+    function getTicketStatusMeta(statusKey) {
+        return TICKET_STATUS_META.find((item) => item.key === statusKey) || TICKET_STATUS_META[TICKET_STATUS_META.length - 1];
+    }
+
+    function formatTicketStatusLabel(statusKey) {
+        return getTicketStatusMeta(normalizeTicketStatus(statusKey)).label;
+    }
+
+    function getTicketStatusBadgeClass(statusKey) {
+        return getTicketStatusMeta(normalizeTicketStatus(statusKey)).badgeClass;
+    }
+
+    function isOpenTicketStatus(statusKey) {
+        return !['rejected', 'resolved', 'closed', 'cancelled'].includes(normalizeTicketStatus(statusKey));
+    }
+
+    function normalizeTicketPriorityKey(value) {
+        const raw = norm(value);
+        if (raw === 'urgent') return 'urgent';
+        if (raw === 'high') return 'high';
+        if (raw === 'medium') return 'medium';
+        if (raw === 'low') return 'low';
+        return 'other';
+    }
+
+    function formatTicketPriorityLabel(priorityKey) {
+        return formatWords(priorityKey, 'Other');
+    }
+
+    function formatTicketCategory(value) {
+        return formatWords(value, 'Other');
+    }
+
+    function buildTenantLookupMaps(tenants) {
+        const byId = new Map();
+        const byEmail = new Map();
+
+        (Array.isArray(tenants) ? tenants : []).forEach((tenant) => {
+            [
+                tenant?.uid,
+                tenant?.userUid,
+                tenant?._id,
+                tenant?.id,
+                tenant?.tenantID,
+                tenant?.tenantId,
+                tenant?.tenantUid,
+                tenant?.createdBy,
+            ].map(normalizeText).filter(Boolean).forEach((key) => {
+                if (!byId.has(key)) byId.set(key, tenant);
+            });
+
+            [tenant?.email, tenant?.tenantEmail, tenant?.emailAddress]
+                .map(normalizeEmail)
+                .filter(Boolean)
+                .forEach((email) => {
+                    if (!byEmail.has(email)) byEmail.set(email, tenant);
+                });
+        });
+
+        return { byId, byEmail };
+    }
+
+    function resolveTicketTenantRecord(ticket, lookup) {
+        const safeLookup = lookup || { byId: new Map(), byEmail: new Map() };
+
+        const idMatch = [
+            ticket?.tenantID,
+            ticket?.tenantId,
+            ticket?.tenantUid,
+            ticket?.uid,
+            ticket?.createdBy,
+        ].map(normalizeText).find((key) => key && safeLookup.byId.has(key));
+
+        if (idMatch) return safeLookup.byId.get(idMatch) || null;
+
+        const emailMatch = [
+            ticket?.tenantEmail,
+            ticket?.emailAddress,
+            ticket?.email,
+            String(ticket?.submittedBy || '').includes('@') ? ticket?.submittedBy : '',
+        ].map(normalizeEmail).find((email) => email && safeLookup.byEmail.has(email));
+
+        return emailMatch ? safeLookup.byEmail.get(emailMatch) || null : null;
+    }
+
+    function annotateSupportTicket(ticket, lookup) {
+        const tenantRecord = resolveTicketTenantRecord(ticket, lookup);
+        const tenantName = normalizeText(ticket?.tenantName)
+            || getTenantDisplayName(tenantRecord)
+            || normalizeText(ticket?.submittedBy)
+            || normalizeText(ticket?.emailAddress)
+            || '—';
+        const roomValue = normalizeText(ticket?.roomNumber || ticket?.room || ticket?.roomNo)
+            || getTenantRoomValue(tenantRecord)
+            || '—';
+        const statusKey = normalizeTicketStatus(ticket?.status);
+        const priorityKey = normalizeTicketPriorityKey(ticket?.priority);
+        const submittedDate = getTicketSubmittedDate(ticket);
+        const updatedDate = getTicketUpdatedDate(ticket);
+
+        return {
+            ...ticket,
+            _reportDate: submittedDate,
+            _reportSubmittedDate: submittedDate,
+            _reportUpdatedDate: updatedDate,
+            _reportTenantName: tenantName,
+            _reportRoom: roomValue,
+            _reportStatus: statusKey,
+            _reportStatusLabel: formatTicketStatusLabel(statusKey),
+            _reportStatusBadgeClass: getTicketStatusBadgeClass(statusKey),
+            _reportPriorityKey: priorityKey,
+            _reportPriorityLabel: formatTicketPriorityLabel(priorityKey),
+            _reportCategory: formatTicketCategory(ticket?.category),
+            _reportTitle: normalizeText(ticket?.title || ticket?.subject) || '—',
+        };
+    }
+
+    function normalizeSupportTickets(tickets, tenants) {
+        const lookup = buildTenantLookupMaps(tenants);
+        return (Array.isArray(tickets) ? tickets : []).map((ticket) => annotateSupportTicket(ticket, lookup));
+    }
+
+    function resolveTenantPeriodEndDate(tenant) {
+        const explicitEnd = resolveTenantLeaseEndDate(tenant);
+        if (isValidDate(explicitEnd)) return endOfDay(explicitEnd);
+
+        const status = norm(tenant?.status || tenant?.paymentStatus);
+        if (['past', 'inactive', 'deleted', 'rejected'].includes(status)) {
+            const updatedAt = parseDate(tenant?.updatedAt);
+            if (isValidDate(updatedAt)) {
+                return endOfDay(updatedAt);
+            }
+        }
+
+        return null;
+    }
+
+    function isTenantActiveDuringContext(tenant, context) {
+        if (!tenant || !context) return false;
+
+        const startDate = resolveTenantCheckinDate(tenant);
+        const endDate = resolveTenantPeriodEndDate(tenant);
+        const contextEnd = getContextEffectiveEndDate(context);
+
+        if (isValidDate(startDate) && startOfDay(startDate) > contextEnd) return false;
+        if (isValidDate(endDate) && endOfDay(endDate) < context.start) return false;
+
+        if (!isValidDate(startDate) && !isValidDate(endDate)) {
+            return isCurrentTenantAssignment(tenant);
+        }
+
+        return true;
+    }
+
+    function getTenantsActiveDuringContext(tenants, context) {
+        return (Array.isArray(tenants) ? tenants : []).filter((tenant) => isTenantActiveDuringContext(tenant, context));
+    }
+
+    function countTenantCheckinsInContext(tenants, context) {
+        return (Array.isArray(tenants) ? tenants : [])
+            .filter((tenant) => isDateWithinContext(resolveTenantCheckinDate(tenant), context))
+            .length;
+    }
+
+    function getTenantMatchKeys(tenant) {
+        const keys = new Set();
+        const uid = normalizeText(tenant?.uid || tenant?.tenantUid || tenant?.userUid || tenant?._id || tenant?.id);
+        const id = String(tenant?.id ?? '').trim();
+        const email = normalizeEmail(tenant?.email || tenant?.tenantEmail || tenant?.emailAddress);
+
+        if (uid) keys.add(`uid:${uid}`);
+        if (id) keys.add(`id:${id}`);
+        if (email) keys.add(`email:${email}`);
+        return keys;
+    }
+
+    function ticketMatchesTenant(ticket, tenantKeys) {
+        if (!tenantKeys || tenantKeys.size === 0) return false;
+
+        const ticketUid = normalizeText(ticket?.tenantUid || ticket?.tenantID || ticket?.tenantId || ticket?.tenantUid || ticket?.uid);
+        const ticketId = String(ticket?.tenantId ?? ticket?.tenantID ?? '').trim();
+        const ticketEmail = normalizeEmail(ticket?.tenantEmail || ticket?.emailAddress || ticket?.email);
+
+        return tenantKeys.has(`uid:${ticketUid}`)
+            || tenantKeys.has(`id:${ticketId}`)
+            || tenantKeys.has(`email:${ticketEmail}`);
+    }
+
+    function paymentMatchesTenant(payment, tenantKeys) {
+        if (!tenantKeys || tenantKeys.size === 0) return false;
+
+        const paymentUid = normalizeText(payment?.tenantUid);
+        const paymentId = String(payment?.tenantId ?? '').trim();
+        const paymentEmail = normalizeEmail(payment?.tenantEmail);
+
+        return tenantKeys.has(`uid:${paymentUid}`)
+            || tenantKeys.has(`id:${paymentId}`)
+            || tenantKeys.has(`email:${paymentEmail}`);
+    }
+
+    function buildTenantPaymentState(paymentGroups, tenant) {
+        const tenantKeys = getTenantMatchKeys(tenant);
+        const matchedPayments = (Array.isArray(paymentGroups?.all) ? paymentGroups.all : [])
+            .filter((payment) => paymentMatchesTenant(payment, tenantKeys));
+
+        const totals = {
+            paid: 0,
+            pending: 0,
+            overdue: 0,
+            totalRecords: matchedPayments.length,
+        };
+
+        matchedPayments.forEach((payment) => {
+            const key = payment?._reportStatus;
+            if (!Object.prototype.hasOwnProperty.call(totals, key)) return;
+            totals[key] += Number(payment?._reportAmount || 0);
+        });
+
+        let summaryKey = 'other';
+        let summaryLabel = 'No Record';
+
+        if (totals.overdue > 0) {
+            summaryKey = 'overdue';
+            summaryLabel = 'Overdue';
+        } else if (totals.pending > 0) {
+            summaryKey = 'pending';
+            summaryLabel = 'Pending';
+        } else if (totals.totalRecords > 0) {
+            summaryKey = 'paid';
+            summaryLabel = 'Paid';
+        }
+
+        return {
+            ...totals,
+            summaryKey,
+            summaryLabel,
+        };
+    }
+
+    function formatMetricNumber(value, decimals = 1) {
+        const numericValue = Number(value || 0);
+        if (!Number.isFinite(numericValue)) return '0';
+
+        const rounded = Number(numericValue.toFixed(decimals));
+        return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(decimals);
+    }
+
+    function getContextEffectiveEndDate(context) {
+        const todayDate = endOfDay(createDateFromYmd(todayYmd()) || new Date());
+        if (context?.isCurrentPeriod && toMillis(todayDate) < toMillis(context?.end)) {
+            return todayDate;
+        }
+        return endOfDay(context?.end || todayDate);
+    }
+
+    function getContextDatePoints(context) {
+        const points = [];
+        const start = startOfDay(context?.start || new Date());
+        const end = getContextEffectiveEndDate(context);
+        let cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 12, 0, 0, 0);
+
+        while (cursor <= end) {
+            points.push(new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), 12, 0, 0, 0));
+            cursor = addDays(cursor, 1);
+        }
+
+        if (!points.length) {
+            points.push(new Date(end.getFullYear(), end.getMonth(), end.getDate(), 12, 0, 0, 0));
+        }
+
+        return points;
+    }
+
+    function getAuditSnapshotRoomStatus(snapshot) {
+        if (!snapshot || typeof snapshot !== 'object') return '';
+        return normalizeRoomStatus(snapshot?.availability || snapshot?.status);
+    }
+
+    function extractRoomNumberFromTargetLabel(label) {
+        const text = normalizeText(label);
+        return text ? text.replace(/^room\s+/i, '').trim() : '';
+    }
+
+    function buildRoomLookupMaps(rooms) {
+        const byId = new Map();
+        const byNumber = new Map();
+
+        (Array.isArray(rooms) ? rooms : []).forEach((room) => {
+            const id = normalizeText(room?.id || room?._id);
+            const roomNumber = getRoomDisplayNumber(room);
+
+            if (id) byId.set(id, room);
+            if (roomNumber) byNumber.set(normalizeRoomKey(roomNumber), room);
+        });
+
+        return { byId, byNumber };
+    }
+
+    async function fetchAllAuditLogRows() {
+        if (Array.isArray(cachedAuditLogRows)) return cachedAuditLogRows;
+
+        const auditState = window.QuartoState || null;
+        if (!auditState?.fetchAuditLogPage) {
+            cachedAuditLogRows = [];
+            return cachedAuditLogRows;
+        }
+
+        const rows = [];
+        const seenIds = new Set();
+        let lastVisible = null;
+        let hasMore = true;
+
+        while (hasMore) {
+            const result = await auditState.fetchAuditLogPage({
+                limit: 100,
+                startAfterDoc: lastVisible,
+            });
+            const pageRows = Array.isArray(result?.rows) ? result.rows : [];
+
+            pageRows.forEach((row) => {
+                const rowId = normalizeText(row?.id);
+                if (!rowId || seenIds.has(rowId)) return;
+                seenIds.add(rowId);
+                rows.push(row);
+            });
+
+            if (!pageRows.length || !result?.hasMore || !result?.lastVisible) {
+                hasMore = false;
+            } else {
+                lastVisible = result.lastVisible;
+            }
+        }
+
+        cachedAuditLogRows = rows;
+        return cachedAuditLogRows;
+    }
+
+    async function loadRoomMaintenanceEntries(rooms) {
+        if (Array.isArray(cachedMaintenanceEntries)) return cachedMaintenanceEntries;
+
+        const auditRows = await fetchAllAuditLogRows();
+        const roomLookup = buildRoomLookupMaps(rooms);
+
+        cachedMaintenanceEntries = auditRows
+            .map((entry) => {
+                const action = normalizeText(entry?.action);
+                const beforeStatus = getAuditSnapshotRoomStatus(entry?.before);
+                const afterStatus = getAuditSnapshotRoomStatus(entry?.after);
+                const createdAt = parseDate(entry?.createdAt);
+
+                if (!isValidDate(createdAt)) return null;
+
+                const isMaintenanceEntry = action === 'room_added'
+                    ? afterStatus === 'maintenance'
+                    : action === 'room_updated'
+                        ? beforeStatus !== 'maintenance' && afterStatus === 'maintenance'
+                        : false;
+
+                if (!isMaintenanceEntry) return null;
+
+                const afterRoomNumber = normalizeText(entry?.after?.roomNumber || entry?.after?.number);
+                const beforeRoomNumber = normalizeText(entry?.before?.roomNumber || entry?.before?.number);
+                const targetId = normalizeText(entry?.targetId);
+                const targetRoomNumber = extractRoomNumberFromTargetLabel(entry?.targetLabel);
+                const roomRecord = roomLookup.byId.get(targetId)
+                    || roomLookup.byNumber.get(normalizeRoomKey(afterRoomNumber || beforeRoomNumber || targetRoomNumber))
+                    || null;
+                const roomNumber = afterRoomNumber
+                    || beforeRoomNumber
+                    || getRoomDisplayNumber(roomRecord)
+                    || targetRoomNumber
+                    || targetId
+                    || '—';
+                const currentStatusLabel = roomRecord
+                    ? formatRoomStatusLabel(roomRecord?.availability || roomRecord?.status)
+                    : 'Unavailable';
+                const currentStatusClass = roomRecord
+                    ? getRoomStatusBadgeClass(roomRecord?.availability || roomRecord?.status)
+                    : 'other';
+
+                return {
+                    id: normalizeText(entry?.id) || `maintenance_${targetId}_${roomNumber}_${createdAt.getTime()}`,
+                    createdAt,
+                    roomNumber,
+                    roomType: formatRoomType(roomRecord?.roomType || roomRecord?.type || entry?.after?.roomType || entry?.before?.roomType),
+                    notes: normalizeText(
+                        entry?.after?.maintenanceNote ||
+                        entry?.after?.notes ||
+                        roomRecord?.maintenanceNote ||
+                        roomRecord?.notes
+                    ) || 'Under maintenance',
+                    currentStatusLabel,
+                    currentStatusClass,
+                };
+            })
+            .filter(Boolean)
+            .sort((left, right) => toMillis(right?.createdAt) - toMillis(left?.createdAt));
+
+        return cachedMaintenanceEntries;
+    }
+
+    function isRoomAuditAction(action) {
+        return ['room_added', 'room_updated', 'room_deleted'].includes(norm(action));
+    }
+
+    function mergeRoomSnapshotState(baseRoom, snapshot, fallbackRoomNumber = '') {
+        const base = baseRoom && typeof baseRoom === 'object' ? baseRoom : {};
+        const next = snapshot && typeof snapshot === 'object' ? snapshot : {};
+        const roomNumber = normalizeText(
+            next?.roomNumber ||
+            next?.number ||
+            base?.roomNumber ||
+            base?.number ||
+            fallbackRoomNumber
+        );
+        const roomType = normalizeText(next?.roomType || next?.type || base?.roomType || base?.type);
+        const availability = normalizeText(next?.availability || next?.status || base?.availability || base?.status || 'Vacant');
+        const notes = normalizeText(
+            next?.maintenanceNote ||
+            next?.notes ||
+            base?.maintenanceNote ||
+            base?.notes
+        );
+
+        return {
+            ...base,
+            ...next,
+            _id: normalizeText(base?._id || base?.id || next?._id || next?.id),
+            roomNumber,
+            number: roomNumber,
+            roomType,
+            type: roomType,
+            availability,
+            status: availability,
+            maintenanceNote: notes,
+            notes,
+        };
+    }
+
+    function buildRoomTimelineMap(rooms, auditRows) {
+        const timelines = new Map();
+        const roomAliasToKey = new Map();
+        const roomIdToKey = new Map();
+
+        function ensureTimelineForCandidates(candidates = [], currentRoom = null, roomId = '') {
+            const normalizedCandidates = candidates
+                .map((candidate) => normalizeRoomKey(candidate))
+                .filter(Boolean);
+            const normalizedRoomId = normalizeText(roomId);
+
+            let key = normalizedRoomId && roomIdToKey.get(normalizedRoomId);
+            if (!key) {
+                key = normalizedCandidates
+                    .map((candidate) => roomAliasToKey.get(candidate) || '')
+                    .find(Boolean);
+            }
+            if (!key) {
+                key = normalizedCandidates[0] || (normalizedRoomId ? `id:${normalizedRoomId}` : '');
+            }
+            if (!key) return null;
+
+            if (!timelines.has(key)) {
+                timelines.set(key, {
+                    key,
+                    currentRoom: null,
+                    events: [],
+                    aliases: new Set(),
+                });
+            }
+
+            const timeline = timelines.get(key);
+
+            if (currentRoom) {
+                timeline.currentRoom = currentRoom;
+            }
+
+            normalizedCandidates.forEach((candidate) => {
+                roomAliasToKey.set(candidate, key);
+                timeline.aliases.add(candidate);
+            });
+
+            if (normalizedRoomId) {
+                roomIdToKey.set(normalizedRoomId, key);
+            }
+
+            return timeline;
+        }
+
+        (Array.isArray(rooms) ? rooms : []).forEach((room) => {
+            const roomId = normalizeText(room?._id || room?.id);
+            const roomNumber = getRoomDisplayNumber(room);
+            ensureTimelineForCandidates([roomNumber], room, roomId);
+        });
+
+        (Array.isArray(auditRows) ? auditRows : [])
+            .filter((entry) => isRoomAuditAction(entry?.action))
+            .forEach((entry) => {
+                const beforeRoomNumber = normalizeText(entry?.before?.roomNumber || entry?.before?.number);
+                const afterRoomNumber = normalizeText(entry?.after?.roomNumber || entry?.after?.number);
+                const targetRoomNumber = extractRoomNumberFromTargetLabel(entry?.targetLabel);
+                const targetId = normalizeText(entry?.targetId);
+                const timeline = ensureTimelineForCandidates(
+                    [afterRoomNumber, beforeRoomNumber, targetRoomNumber],
+                    null,
+                    targetId
+                );
+
+                if (!timeline) return;
+
+                const createdAt = parseDate(entry?.createdAt);
+                if (!isValidDate(createdAt)) return;
+
+                timeline.events.push({
+                    action: norm(entry?.action),
+                    createdAt,
+                    before: entry?.before && typeof entry.before === 'object' ? { ...entry.before } : null,
+                    after: entry?.after && typeof entry.after === 'object' ? { ...entry.after } : null,
+                });
+            });
+
+        timelines.forEach((timeline) => {
+            timeline.events.sort((left, right) => toMillis(left?.createdAt) - toMillis(right?.createdAt));
+        });
+
+        return [...timelines.values()];
+    }
+
+    function resolveRoomStateAtDate(timeline, dateObj) {
+        if (!timeline || !isValidDate(dateObj)) return null;
+
+        const fallbackRoomNumber = normalizeText(timeline?.currentRoom?.roomNumber || timeline?.currentRoom?.number || [...(timeline?.aliases || [])][0] || '');
+        const baseState = timeline?.currentRoom
+            ? mergeRoomSnapshotState(timeline.currentRoom, null, fallbackRoomNumber)
+            : null;
+        const roomCreatedAt = parseDate(timeline?.currentRoom?.createdAt);
+        const events = Array.isArray(timeline?.events) ? timeline.events : [];
+
+        if (!events.length) {
+            if (isValidDate(roomCreatedAt) && startOfDay(roomCreatedAt) > endOfDay(dateObj)) {
+                return null;
+            }
+            return baseState;
+        }
+
+        let state = null;
+        const targetMs = toMillis(dateObj);
+
+        for (const event of events) {
+            const eventMs = toMillis(event?.createdAt);
+
+            if (eventMs > targetMs) {
+                if (state !== null) {
+                    break;
+                }
+
+                if (event?.action === 'room_added') {
+                    return null;
+                }
+
+                if (event?.action === 'room_updated' || event?.action === 'room_deleted') {
+                    return mergeRoomSnapshotState(
+                        timeline.currentRoom,
+                        event?.before,
+                        beforeRoomNumberFromEvent(event) || fallbackRoomNumber
+                    );
+                }
+
+                break;
+            }
+
+            if (event?.action === 'room_deleted') {
+                state = null;
+                continue;
+            }
+
+            if (event?.action === 'room_added' || event?.action === 'room_updated') {
+                state = mergeRoomSnapshotState(
+                    timeline.currentRoom,
+                    event?.after,
+                    afterRoomNumberFromEvent(event) || fallbackRoomNumber
+                );
+            }
+        }
+
+        if (state !== null) {
+            return state;
+        }
+
+        const lastPastEvent = [...events].reverse().find((event) => toMillis(event?.createdAt) <= targetMs);
+        if (lastPastEvent?.action === 'room_deleted') {
+            return null;
+        }
+
+        if (isValidDate(roomCreatedAt) && startOfDay(roomCreatedAt) > endOfDay(dateObj)) {
+            return null;
+        }
+
+        return baseState;
+    }
+
+    function beforeRoomNumberFromEvent(event) {
+        return normalizeText(event?.before?.roomNumber || event?.before?.number);
+    }
+
+    function afterRoomNumberFromEvent(event) {
+        return normalizeText(event?.after?.roomNumber || event?.after?.number);
+    }
+
+    function buildRoomSnapshotForDate(dateObj, roomTimelines, tenants) {
+        const snapshotRooms = [];
+        let occupiedRooms = 0;
+        let maintenanceRooms = 0;
+        let vacantRooms = 0;
+
+        (Array.isArray(roomTimelines) ? roomTimelines : []).forEach((timeline) => {
+            const roomState = resolveRoomStateAtDate(timeline, dateObj);
+            if (!roomState) return;
+
+            const roomNumber = getRoomDisplayNumber(roomState);
+            const occupantList = (Array.isArray(tenants) ? tenants : [])
+                .filter((tenant) =>
+                    normalizeRoomKey(tenant?.room ?? tenant?.roomNumber ?? tenant?.roomNo) === normalizeRoomKey(roomNumber)
+                    && isTenantOccupyingOnDate(tenant, dateObj)
+                );
+            const isOccupied = occupantList.length > 0;
+            const rawStatus = normalizeRoomStatus(roomState?.availability || roomState?.status);
+            const effectiveStatus = isOccupied ? 'occupied' : rawStatus === 'maintenance' ? 'maintenance' : 'vacant';
+
+            if (isOccupied) occupiedRooms += 1;
+            else if (rawStatus === 'maintenance') maintenanceRooms += 1;
+            else vacantRooms += 1;
+
+            snapshotRooms.push({
+                ...roomState,
+                roomNumber,
+                _snapshotRawStatus: rawStatus,
+                _snapshotStatus: effectiveStatus,
+                _snapshotOccupants: occupantList,
+            });
+        });
+
+        snapshotRooms.sort((left, right) => String(left?.roomNumber || '').localeCompare(String(right?.roomNumber || '')));
+
+        const totalRooms = snapshotRooms.length;
+        const rate = totalRooms > 0 ? Math.min(100, (occupiedRooms / totalRooms) * 100) : 0;
+
+        return {
+            date: dateObj,
+            rooms: snapshotRooms,
+            totalRooms,
+            occupiedRooms,
+            maintenanceRooms,
+            vacantRooms,
+            rate,
+        };
+    }
+
+    async function buildHistoricalRoomDataset(context, rooms, tenants) {
+        const auditRows = await fetchAllAuditLogRows();
+        const roomTimelines = buildRoomTimelineMap(rooms, auditRows);
+        const datePoints = getContextDatePoints(context);
+        const dailySnapshots = datePoints.map((dateObj) => buildRoomSnapshotForDate(dateObj, roomTimelines, tenants));
+        const endSnapshot = dailySnapshots[dailySnapshots.length - 1]
+            || buildRoomSnapshotForDate(getContextEffectiveEndDate(context), roomTimelines, tenants);
+
+        return {
+            datePoints,
+            dailySnapshots,
+            endSnapshot,
+        };
+    }
+
+    function averageSnapshotMetric(dailySnapshots, metricKey) {
+        const values = (Array.isArray(dailySnapshots) ? dailySnapshots : [])
+            .map((snapshot) => Number(snapshot?.[metricKey] || 0));
+
+        if (!values.length) return 0;
+        return values.reduce((sum, value) => sum + value, 0) / values.length;
+    }
+
+    function buildAverageRoomStatusSlices(dailySnapshots) {
+        return [
+            { label: 'Occupied', value: Number(averageSnapshotMetric(dailySnapshots, 'occupiedRooms').toFixed(1)), color: '#1e3a8a' },
+            { label: 'Vacant', value: Number(averageSnapshotMetric(dailySnapshots, 'vacantRooms').toFixed(1)), color: '#22c55e' },
+            { label: 'Maintenance', value: Number(averageSnapshotMetric(dailySnapshots, 'maintenanceRooms').toFixed(1)), color: '#f59e0b' },
+        ];
+    }
+
+    async function buildPeriodDerivedData(data, periodInfo) {
+        const rooms = Array.isArray(data?.rooms) ? data.rooms : [];
+        const allTenants = Array.isArray(data?.tenants) ? data.tenants : [];
+        const paymentGroups = getPeriodPaymentGroups(data?.payments, periodInfo);
+        const historicalTenants = getTenantsActiveDuringContext(allTenants, periodInfo.context);
+        const checkinsDuringPeriod = countTenantCheckinsInContext(allTenants, periodInfo.context);
+        const normalizedTickets = normalizeSupportTickets(data?.tickets, allTenants);
+        const filteredTickets = filterItemsByContext(
+            normalizedTickets,
+            (ticket) => ticket?._reportSubmittedDate,
+            periodInfo.context
+        );
+        const historicalRooms = await buildHistoricalRoomDataset(periodInfo.context, rooms, allTenants);
+        const occupancyTrend = buildBucketSeries(
+            periodInfo.context,
+            historicalRooms.dailySnapshots,
+            (snapshot) => snapshot?.date,
+            (snapshot) => snapshot?.rate,
+            'average'
+        );
+        const maintenanceEntries = (await loadRoomMaintenanceEntries(rooms))
+            .filter((entry) => isDateWithinContext(entry?.createdAt, periodInfo.context));
+
+        return {
+            paymentGroups,
+            historicalTenants,
+            checkinsDuringPeriod,
+            historicalRooms,
+            occupancyTrend,
+            averageOccupiedRooms: averageSnapshotMetric(historicalRooms.dailySnapshots, 'occupiedRooms'),
+            averageVacantRooms: averageSnapshotMetric(historicalRooms.dailySnapshots, 'vacantRooms'),
+            averageMaintenanceRooms: averageSnapshotMetric(historicalRooms.dailySnapshots, 'maintenanceRooms'),
+            averageOccupancyRate: averageSnapshotMetric(historicalRooms.dailySnapshots, 'rate'),
+            averageRoomStatusSlices: buildAverageRoomStatusSlices(historicalRooms.dailySnapshots),
+            filteredTickets,
+            maintenanceEntries,
+        };
     }
 
     function getPaymentTypeBreakdown(payments) {
@@ -638,10 +1483,68 @@
         };
     }
 
+    function parseStoredArray(key) {
+        try {
+            const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function mergeTicketCollectionRows(targetMap, rows) {
+        (Array.isArray(rows) ? rows : []).forEach((row) => {
+            const id = normalizeText(row?.id || row?._id);
+            if (!id || targetMap.has(id)) return;
+            targetMap.set(id, { id, ...(row || {}) });
+        });
+    }
+
+    async function loadSupportTicketsForReports() {
+        const merged = new Map();
+
+        if (window.db?.collection) {
+            try {
+                const canonicalSnap = await window.db.collection('supportTickets').get();
+                mergeTicketCollectionRows(
+                    merged,
+                    canonicalSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
+                );
+            } catch (error) {
+                console.warn('Could not load supportTickets for reports:', error);
+            }
+
+            if (merged.size === 0) {
+                try {
+                    const legacySnap = await window.db.collection('support_tickets').get();
+                    mergeTicketCollectionRows(
+                        merged,
+                        legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
+                    );
+                } catch (error) {
+                    console.warn('Could not load legacy support_tickets for reports:', error);
+                }
+            }
+        }
+
+        if (merged.size === 0) {
+            mergeTicketCollectionRows(merged, parseStoredArray(REPORT_CACHE_KEYS.TICKETS));
+        }
+
+        return [...merged.values()];
+    }
+
     /* ── Data Loader ──────────────────────────────────────────── */
     async function loadData() {
         if (cachedData) return cachedData;
-        if (!window.db) return { tenants: [], rooms: [], payments: [], tickets: [] };
+        if (!window.db) {
+            return {
+                tenants: parseStoredArray(REPORT_CACHE_KEYS.TENANTS),
+                rooms: parseStoredArray(REPORT_CACHE_KEYS.ROOMS),
+                payments: parseStoredArray(REPORT_CACHE_KEYS.PAYMENTS),
+                tickets: parseStoredArray(REPORT_CACHE_KEYS.TICKETS),
+            };
+        }
 
         const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
             window.db.collection('managed_tenants').get(),
@@ -651,9 +1554,8 @@
 
         let tickets = [];
         try {
-            const ticketSnap = await window.db.collection('support_tickets').get();
-            tickets = ticketSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
-        } catch (_) {}
+            tickets = await loadSupportTicketsForReports();
+        } catch (_) { }
 
         cachedData = {
             tenants: tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
@@ -668,7 +1570,7 @@
         try {
             const snap = await window.db.collection('public_settings').doc('property').get();
             if (snap.exists) return snap.data() || {};
-        } catch (_) {}
+        } catch (_) { }
 
         try {
             return JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
@@ -678,7 +1580,7 @@
     }
 
     /* ── SVG Charts ───────────────────────────────────────────── */
-    function svgBar(labels, values, color = '#0f4c81', title = '') {
+    function svgBar(labels, values, color = '#0f4c81', title = '', options = {}) {
         const W = 520;
         const H = 160;
         const padL = 52;
@@ -692,6 +1594,19 @@
         const max = Math.max(...safeValues, 1);
         const barW = Math.max(8, Math.floor(innerW / safeLabels.length) - 6);
         const gap = Math.floor(innerW / safeLabels.length);
+        const formatValueLabel = typeof options?.formatValueLabel === 'function'
+            ? options.formatValueLabel
+            : (value) => {
+                const numericValue = Number(value || 0);
+                if (numericValue <= 0) return '';
+                return numericValue > 999 ? `${(numericValue / 1000).toFixed(1)}k` : String(numericValue);
+            };
+        const formatTickLabel = typeof options?.formatTickLabel === 'function'
+            ? options.formatTickLabel
+            : (value) => {
+                const numericValue = Number(value || 0);
+                return numericValue > 999 ? `${(numericValue / 1000).toFixed(1)}k` : String(numericValue);
+            };
 
         let bars = '';
         let labelHtml = '';
@@ -704,7 +1619,7 @@
             const y = padT + innerH - barHeight;
 
             bars += `<rect x="${x}" y="${y}" width="${barW}" height="${barHeight}" rx="3" fill="${color}" opacity="0.87"/>`;
-            valueHtml += `<text x="${x + barW / 2}" y="${y - 4}" text-anchor="middle" font-size="8" fill="#374151">${numericValue > 0 ? (numericValue > 999 ? `${(numericValue / 1000).toFixed(1)}k` : numericValue) : ''}</text>`;
+            valueHtml += `<text x="${x + barW / 2}" y="${y - 4}" text-anchor="middle" font-size="8" fill="#374151">${esc(formatValueLabel(numericValue))}</text>`;
             labelHtml += `<text x="${x + barW / 2}" y="${H - padB + 12}" text-anchor="middle" font-size="8" fill="#6b7280">${esc(safeLabels[index])}</text>`;
         });
 
@@ -713,7 +1628,7 @@
             const yPos = padT + innerH - Math.round(fraction * innerH);
             const val = Math.round(fraction * max);
             yTicks += `<line x1="${padL}" x2="${W - padR}" y1="${yPos}" y2="${yPos}" stroke="#e5e7eb" stroke-width="0.8"/>`;
-            yTicks += `<text x="${padL - 4}" y="${yPos + 3}" text-anchor="end" font-size="7.5" fill="#9ca3af">${val > 999 ? `${(val / 1000).toFixed(1)}k` : val}</text>`;
+            yTicks += `<text x="${padL - 4}" y="${yPos + 3}" text-anchor="end" font-size="7.5" fill="#9ca3af">${esc(formatTickLabel(val))}</text>`;
         });
 
         return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:${W}px" xmlns="http://www.w3.org/2000/svg">
@@ -726,6 +1641,8 @@
         const safeSlices = Array.isArray(slices) ? slices : [];
         const total = safeSlices.reduce((sum, slice) => sum + Number(slice?.value || 0), 0);
         const nonZeroSlices = safeSlices.filter((slice) => Number(slice?.value || 0) > 0);
+        const viewWidth = 260;
+        const viewHeight = Math.max(128, 22 + safeSlices.length * 16);
         const cx = 60;
         const cy = 60;
         const radius = 38;
@@ -755,8 +1672,8 @@
 <text x="142" y="${17 + index * 16}" font-size="8.5" fill="#374151">${esc(slice.label)} (${Number(slice.value || 0)})</text>`;
         });
 
-        return `<svg viewBox="0 0 220 128" width="100%" style="max-width:220px;display:block" xmlns="http://www.w3.org/2000/svg">
-  ${title ? `<text x="110" y="9" text-anchor="middle" font-size="9" fill="#6b7280" font-weight="600">${esc(title)}</text>` : ''}
+        return `<svg viewBox="0 0 ${viewWidth} ${viewHeight}" width="100%" style="max-width:${viewWidth}px;display:block" xmlns="http://www.w3.org/2000/svg">
+  ${title ? `<text x="${viewWidth / 2}" y="9" text-anchor="middle" font-size="9" fill="#6b7280" font-weight="600">${esc(title)}</text>` : ''}
   <circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="#e2e8f0" stroke-width="${strokeWidth}"/>
   ${segments}
   <text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2937">${total}</text>
@@ -825,9 +1742,21 @@
 .rp-badge{display:inline-block;padding:1px 6px;border-radius:10px;font-size:8px;font-weight:600}
 .rp-badge.paid{background:#d1fae5;color:#065f46}.rp-badge.pending{background:#fef3c7;color:#92400e}.rp-badge.overdue{background:#fee2e2;color:#991b1b}
 .rp-badge.occupied{background:#dbeafe;color:#1e40af}.rp-badge.vacant{background:#d1fae5;color:#065f46}.rp-badge.maintenance{background:#fef3c7;color:#92400e}
+.rp-badge.approved,.rp-badge.resolved,.rp-badge.closed{background:#d1fae5;color:#065f46}.rp-badge.rejected,.rp-badge.cancelled{background:#fee2e2;color:#991b1b}
+.rp-badge.open,.rp-badge.in-progress{background:#dbeafe;color:#1d4ed8}.rp-badge.other{background:#e5e7eb;color:#475569}
 .rp-footer{margin-top:18px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:8px;color:#94a3b8;text-align:center}
 .rp-note{font-size:9px;color:#64748b;background:#eff6ff;border-left:3px solid #3b82f6;padding:7px 10px;border-radius:0 4px 4px 0;margin-bottom:10px}
-@media print{.rp-page{border:none;padding:0;max-width:100%}@page{size:short;margin:15mm 12mm}}`;
+.rp-document{display:flex;flex-direction:column;gap:18px}
+.rp-page + .rp-page{page-break-before:always;break-before:page}
+.rp-preview-shell{min-height:100vh;background:#e5e7eb;padding:24px}
+.rp-preview-toolbar{position:sticky;top:0;z-index:10;display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 auto 18px;max-width:740px;padding:12px 16px;background:#ffffff;border:1px solid #dbe3ee;border-radius:12px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
+.rp-preview-toolbar-title{font-size:14px;font-weight:700;color:#0f172a}
+.rp-preview-toolbar-meta{font-size:12px;color:#64748b;margin-top:2px}
+.rp-preview-toolbar-actions{display:flex;gap:10px;flex-wrap:wrap}
+.rp-toolbar-btn{background:#0f4c81;color:#fff;padding:10px 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:600}
+.rp-toolbar-btn.rp-toolbar-btn-secondary{background:#fff;color:#334155;border:1px solid #cbd5e1}
+.rp-preview-pages{display:flex;flex-direction:column;gap:18px}
+@media print{body{margin:0;padding:0;background:#fff}.rp-preview-shell{padding:0;background:#fff}.rp-preview-toolbar{display:none!important}.rp-preview-pages{gap:0}.rp-page{border:none;padding:0;max-width:100%;border-radius:0;box-shadow:none}.rp-page + .rp-page{margin-top:0;page-break-before:always;break-before:page}@page{size:short;margin:15mm 12mm}}`;
         document.head.appendChild(style);
     }
 
@@ -835,16 +1764,17 @@
        REPORT GENERATORS
     ════════════════════════════════════════════════════════ */
 
-    async function buildGeneralReport(data, prop, periodInfo) {
+    async function buildGeneralReport(data, prop, periodInfo, derived) {
         const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
         const rooms = Array.isArray(data?.rooms) ? data.rooms : [];
-        const paymentGroups = getPeriodPaymentGroups(data?.payments, periodInfo);
-
-        const activeTenants = tenants.filter((tenant) => isCurrentTenantAssignment(tenant)).length;
-        const totalRooms = rooms.length;
-        const occupied = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'occupied').length;
-        const vacant = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'vacant').length;
-        const maintenance = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'maintenance').length;
+        const paymentGroups = derived?.paymentGroups || getPeriodPaymentGroups(data?.payments, periodInfo);
+        const roomDataset = derived?.historicalRooms || await buildHistoricalRoomDataset(periodInfo.context, rooms, tenants);
+        const averageRoomSlices = derived?.averageRoomStatusSlices || buildAverageRoomStatusSlices(roomDataset?.dailySnapshots);
+        const activeTenants = Array.isArray(derived?.historicalTenants)
+            ? derived.historicalTenants.length
+            : getTenantsActiveDuringContext(tenants, periodInfo.context).length;
+        const averageOccupied = Number(derived?.averageOccupiedRooms ?? averageSnapshotMetric(roomDataset?.dailySnapshots, 'occupiedRooms'));
+        const totalRooms = Number(roomDataset?.endSnapshot?.totalRooms || rooms.length || 0);
         const revenue = paymentGroups.paid.reduce((sum, payment) => sum + Number(payment._reportAmount || 0), 0);
         const revenueSeries = buildBucketSeries(
             periodInfo.context,
@@ -858,54 +1788,50 @@
             .slice(0, 10);
 
         return reportHeader(prop, 'General Summary Report', periodInfo) +
-        statRow([
-            { value: activeTenants, label: 'Active Tenants' },
-            { value: `${occupied}/${totalRooms}`, label: 'Rooms Occupied' },
-            { value: fmt(revenue), label: 'Total Revenue (Paid)' },
-            { value: paymentGroups.overdue.length, label: 'Overdue Payments' },
-        ]) +
-        `<div class="rp-section"><div class="rp-section-title">Revenue Trend</div>
+            statRow([
+                { value: activeTenants, label: 'Tenants Active During Period' },
+                { value: `${formatMetricNumber(averageOccupied)}/${formatMetricNumber(totalRooms, 0)}`, label: 'Average Rooms Occupied' },
+                { value: fmt(revenue), label: 'Total Revenue (Paid)' },
+                { value: paymentGroups.overdue.length, label: 'Overdue Payments in Period' },
+            ]) +
+            `<div class="rp-section"><div class="rp-section-title">Revenue Trend</div>
 <div class="rp-charts"><div class="rp-chart-box" style="flex:2">
 ${svgBar(periodInfo.context.labels, revenueSeries.map((value) => Math.round(value)), '#0f4c81')}
 </div><div class="rp-chart-box" style="flex:1">
-<div class="rp-chart-title">Room Status</div>
-${svgDonut([
-            { label: 'Occupied', value: occupied, color: '#1e3a8a' },
-            { label: 'Vacant', value: vacant, color: '#22c55e' },
-            { label: 'Maintenance', value: maintenance, color: '#f59e0b' },
-        ])}
+<div class="rp-chart-title">Average Room Status Distribution</div>
+${svgDonut(averageRoomSlices)}
 </div></div></div>` +
-        `<div class="rp-section"><div class="rp-section-title">Payment Overview</div>
+            `<div class="rp-section"><div class="rp-section-title">Payment Overview</div>
 <div class="rp-charts"><div class="rp-chart-box" style="flex:1">
 <div class="rp-chart-title">Payment Status Distribution</div>
 ${svgDonut([
-            { label: 'Paid', value: paymentGroups.paid.length, color: '#059669' },
-            { label: 'Pending', value: paymentGroups.pending.length, color: '#f59e0b' },
-            { label: 'Overdue', value: paymentGroups.overdue.length, color: '#ef4444' },
-        ])}</div>
+                { label: 'Paid', value: paymentGroups.paid.length, color: '#059669' },
+                { label: 'Pending', value: paymentGroups.pending.length, color: '#f59e0b' },
+                { label: 'Overdue', value: paymentGroups.overdue.length, color: '#ef4444' },
+            ])}</div>
 <div class="rp-chart-box" style="flex:2">
 ${svgBar(
-            ['Paid', 'Pending', 'Overdue'],
-            [paymentGroups.paid.length, paymentGroups.pending.length, paymentGroups.overdue.length],
-            '#0f4c81'
-        )}
+                ['Paid', 'Pending', 'Overdue'],
+                [paymentGroups.paid.length, paymentGroups.pending.length, paymentGroups.overdue.length],
+                '#0f4c81'
+            )}
 </div></div></div>` +
-        (paymentGroups.overdue.length ? `<div class="rp-section"><div class="rp-section-title">Overdue Payments Summary</div>` +
-        table(
-            ['Tenant', 'Room', 'Amount', 'Due Date'],
-            overdueRows.map((payment) => [
-                esc(payment.tenantName || '—'),
-                esc(payment.room || '—'),
-                fmt(payment._reportAmount),
-                fmtDate(payment._reportDate || payment.dueDate),
-            ]),
-            paymentGroups.overdue.length > overdueRows.length ? `Showing ${overdueRows.length} of ${paymentGroups.overdue.length} overdue records` : ''
-        ) + '</div>' : '') +
-        `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+            (paymentGroups.overdue.length ? `<div class="rp-section"><div class="rp-section-title">Overdue Payments Summary</div>` +
+                table(
+                    ['Tenant', 'Room', 'Amount', 'Due Date'],
+                    overdueRows.map((payment) => [
+                        esc(payment.tenantName || '—'),
+                        esc(payment.room || '—'),
+                        fmt(payment._reportAmount),
+                        fmtDate(payment._reportDate || payment.dueDate),
+                    ]),
+                    paymentGroups.overdue.length > overdueRows.length ? `Showing ${overdueRows.length} of ${paymentGroups.overdue.length} overdue records` : ''
+                ) + '</div>' : '') +
+            `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
     }
 
-    async function buildFinancialReport(data, prop, periodInfo) {
-        const paymentGroups = getPeriodPaymentGroups(data?.payments, periodInfo);
+    async function buildFinancialReport(data, prop, periodInfo, derived) {
+        const paymentGroups = derived?.paymentGroups || getPeriodPaymentGroups(data?.payments, periodInfo);
         const totalRevenue = paymentGroups.paid.reduce((sum, payment) => sum + Number(payment._reportAmount || 0), 0);
         const pendingAmount = paymentGroups.pending.reduce((sum, payment) => sum + Number(payment._reportAmount || 0), 0);
         const overdueAmount = paymentGroups.overdue.reduce((sum, payment) => sum + Number(payment._reportAmount || 0), 0);
@@ -925,227 +1851,391 @@ ${svgBar(
             .slice(0, 12);
 
         return reportHeader(prop, 'Financial Report', periodInfo) +
-        statRow([
-            { value: fmt(totalRevenue), label: 'Total Revenue' },
-            { value: fmt(pendingAmount), label: 'Pending Amount' },
-            { value: fmt(overdueAmount), label: 'Overdue Amount' },
-            { value: paymentGroups.paid.length, label: 'Paid Transactions' },
-        ]) +
-        `<div class="rp-section"><div class="rp-section-title">Revenue Trend</div>
+            statRow([
+                { value: fmt(totalRevenue), label: 'Total Revenue' },
+                { value: fmt(pendingAmount), label: 'Pending Amount' },
+                { value: fmt(overdueAmount), label: 'Overdue Amount' },
+                { value: paymentGroups.paid.length, label: 'Paid Transactions' },
+            ]) +
+            `<div class="rp-section"><div class="rp-section-title">Revenue Trend</div>
 ${svgBar(periodInfo.context.labels, revenueSeries.map((value) => Math.round(value)), '#0f4c81')}</div>` +
-        (typeBreakdown.labels.length ? `<div class="rp-section"><div class="rp-section-title">Revenue by Payment Type</div>
+            (typeBreakdown.labels.length ? `<div class="rp-section"><div class="rp-section-title">Revenue by Payment Type</div>
 ${svgBar(typeBreakdown.labels, typeBreakdown.values, '#3b82f6')}</div>` : '') +
-        `<div class="rp-section"><div class="rp-section-title">Recent Paid Transactions</div>` +
-        table(
-            ['Tenant', 'Room', 'Type', 'Amount', 'Paid On', 'Method'],
-            recentPaid.map((payment) => [
-                esc(payment.tenantName || '—'),
-                esc(payment.room || '—'),
-                esc(payment.type || '—'),
-                fmt(payment._reportAmount),
-                fmtDate(payment._reportDate || payment.paidOn || payment.createdAt),
-                esc(payment.method || '—'),
-            ])
-        ) + '</div>' +
-        `<div class="rp-section"><div class="rp-section-title">Pending & Overdue</div>` +
-        table(
-            ['Tenant', 'Room', 'Amount', 'Due Date', 'Status'],
-            pendingAndOverdue.map((payment) => [
-                esc(payment.tenantName || '—'),
-                esc(payment.room || '—'),
-                fmt(payment._reportAmount),
-                fmtDate(payment._reportDate || payment.dueDate),
-                `<span class="rp-badge ${payment._reportStatus}">${esc(payment._reportStatus.charAt(0).toUpperCase() + payment._reportStatus.slice(1))}</span>`,
-            ])
-        ) + '</div>' +
-        `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+            `<div class="rp-section"><div class="rp-section-title">Recent Paid Transactions</div>` +
+            table(
+                ['Tenant', 'Room', 'Type', 'Amount', 'Paid On', 'Method'],
+                recentPaid.map((payment) => [
+                    esc(payment.tenantName || '—'),
+                    esc(payment.room || '—'),
+                    esc(payment.type || '—'),
+                    fmt(payment._reportAmount),
+                    fmtDate(payment._reportDate || payment.paidOn || payment.createdAt),
+                    esc(payment.method || '—'),
+                ])
+            ) + '</div>' +
+            `<div class="rp-section"><div class="rp-section-title">Pending & Overdue</div>` +
+            table(
+                ['Tenant', 'Room', 'Amount', 'Due Date', 'Status'],
+                pendingAndOverdue.map((payment) => [
+                    esc(payment.tenantName || '—'),
+                    esc(payment.room || '—'),
+                    fmt(payment._reportAmount),
+                    fmtDate(payment._reportDate || payment.dueDate),
+                    `<span class="rp-badge ${payment._reportStatus}">${esc(payment._reportStatus.charAt(0).toUpperCase() + payment._reportStatus.slice(1))}</span>`,
+                ])
+            ) + '</div>' +
+            `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
     }
 
-    async function buildOccupancyReport(data, prop, periodInfo) {
+    async function buildOccupancyReport(data, prop, periodInfo, derived) {
         const rooms = Array.isArray(data?.rooms) ? data.rooms : [];
         const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
-        const occupied = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'occupied').length;
-        const vacant = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'vacant').length;
-        const maintenance = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'maintenance').length;
-        const rate = rooms.length ? ((occupied / rooms.length) * 100).toFixed(1) : '0.0';
-        const occupancyTrend = buildOccupancyTrendSeries(periodInfo.context, { rooms, tenants });
+        const roomDataset = derived?.historicalRooms || await buildHistoricalRoomDataset(periodInfo.context, rooms, tenants);
+        const endSnapshot = roomDataset?.endSnapshot || buildRoomSnapshotForDate(getContextEffectiveEndDate(periodInfo.context), [], []);
+        const averageOccupied = Number(derived?.averageOccupiedRooms ?? averageSnapshotMetric(roomDataset?.dailySnapshots, 'occupiedRooms'));
+        const averageVacant = Number(derived?.averageVacantRooms ?? averageSnapshotMetric(roomDataset?.dailySnapshots, 'vacantRooms'));
+        const averageMaintenance = Number(derived?.averageMaintenanceRooms ?? averageSnapshotMetric(roomDataset?.dailySnapshots, 'maintenanceRooms'));
+        const averageRate = Number(derived?.averageOccupancyRate ?? averageSnapshotMetric(roomDataset?.dailySnapshots, 'rate'));
+        const occupancyTrend = derived?.occupancyTrend || buildOccupancyTrendSeries(periodInfo.context, { rooms, tenants });
 
-        const roomRows = [...rooms]
+        const roomRows = [...(endSnapshot?.rooms || [])]
             .sort((a, b) => String(a.roomNumber || a._id).localeCompare(String(b.roomNumber || b._id)))
             .map((room) => {
-                const status = normalizeRoomStatus(room?.availability || room?.status);
+                const status = normalizeRoomStatus(room?._snapshotStatus || room?.availability || room?.status);
                 const roomNumber = normalizeText(room?.roomNumber || room?._id);
                 const badge = status === 'occupied' ? 'occupied' : status === 'maintenance' ? 'maintenance' : 'vacant';
                 const label = status === 'occupied' ? 'Occupied' : status === 'maintenance' ? 'Maintenance' : 'Vacant';
-                const tenant = tenants.find((item) =>
-                    normalizeRoomKey(item?.room) === normalizeRoomKey(roomNumber) && isCurrentTenantAssignment(item)
-                );
-                const tenantName = tenant ? `${tenant.firstName || ''} ${tenant.lastName || ''}`.trim() || tenant.fullName || tenant.name || '—' : '—';
-                const rent = room?.monthlyRent || room?.rent ? fmt(room.monthlyRent || room.rent) : '—';
+                const tenantName = (Array.isArray(room?._snapshotOccupants) ? room._snapshotOccupants : [])
+                    .map((occupant) => getTenantDisplayName(occupant))
+                    .filter(Boolean)
+                    .join(', ') || '—';
                 return [
                     esc(roomNumber || '—'),
-                    esc(room.type || room.roomType || '—'),
-                    rent,
+                    esc(formatRoomType(room.type || room.roomType || '—')),
                     esc(tenantName),
                     `<span class="rp-badge ${badge}">${esc(label)}</span>`,
                 ];
             });
 
         return reportHeader(prop, 'Occupancy Report', periodInfo) +
-        statRow([
-            { value: `${occupied}/${rooms.length}`, label: 'Rooms Occupied' },
-            { value: `${rate}%`, label: 'Occupancy Rate' },
-            { value: vacant, label: 'Vacant Rooms' },
-            { value: maintenance, label: 'Under Maintenance' },
-        ]) +
-        `<div class="rp-section"><div class="rp-section-title">Room Status Distribution</div>
+            statRow([
+                { value: `${formatMetricNumber(averageOccupied)}/${formatMetricNumber(endSnapshot?.totalRooms || rooms.length || 0, 0)}`, label: 'Avg Rooms Occupied' },
+                { value: `${formatMetricNumber(averageRate)}%`, label: 'Average Occupancy Rate' },
+                { value: formatMetricNumber(averageVacant), label: 'Avg Vacant Rooms' },
+                { value: formatMetricNumber(averageMaintenance), label: 'Avg Under Maintenance' },
+            ]) +
+            `<div class="rp-section"><div class="rp-section-title">Average Room Status Distribution</div>
 <div class="rp-charts">
 <div class="rp-chart-box">
-${svgDonut([
-            { label: 'Occupied', value: occupied, color: '#1e3a8a' },
-            { label: 'Vacant', value: vacant, color: '#22c55e' },
-            { label: 'Maintenance', value: maintenance, color: '#f59e0b' },
-        ])}
+${svgDonut(derived?.averageRoomStatusSlices || buildAverageRoomStatusSlices(roomDataset?.dailySnapshots))}
 </div>
 <div class="rp-chart-box" style="flex:2">
-<div class="rp-chart-title">Occupancy Trend</div>
-${svgBar(periodInfo.context.labels, occupancyTrend.map((value) => Math.round(value)), '#0f4c81')}
+<div class="rp-chart-title">Occupancy Trend (%)</div>
+${svgBar(periodInfo.context.labels, occupancyTrend.map((value) => Math.round(value)), '#0f4c81', '', {
+                formatValueLabel: (value) => Number(value || 0) > 0 ? `${Number(value || 0)}%` : '',
+                formatTickLabel: (value) => `${Number(value || 0)}%`,
+            })}
 </div></div></div>` +
-        `<div class="rp-section"><div class="rp-section-title">Room Details</div>` +
-        table(['Room', 'Type', 'Monthly Rent', 'Current Tenant', 'Status'], roomRows) + '</div>' +
-        `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+            `<div class="rp-section"><div class="rp-section-title">Room Details at End of Period</div>` +
+            table(['Room', 'Type', 'Current Tenant', 'Status'], roomRows) + '</div>' +
+            `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
     }
 
-    async function buildTenantReport(data, prop, periodInfo) {
-        const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
-        const activeTenants = tenants.filter((tenant) => isCurrentTenantAssignment(tenant));
-        const inactiveTenants = tenants.filter((tenant) => !isCurrentTenantAssignment(tenant));
-        const paymentGroups = getPeriodPaymentGroups(data?.payments, periodInfo);
-        const payMap = {};
-
-        paymentGroups.all.forEach((payment) => {
-            const uid = normalizeText(payment.tenantUid || payment.tenantId || payment._id);
-            if (!uid) return;
-            if (!payMap[uid]) payMap[uid] = { paid: 0, pending: 0, overdue: 0 };
-            payMap[uid][payment._reportStatus] += Number(payment._reportAmount || 0);
-        });
-
-        const tenantRows = activeTenants.map((tenant) => {
-            const uid = normalizeText(tenant.uid || tenant._id);
-            const paymentState = payMap[uid] || { paid: 0, pending: 0, overdue: 0 };
-            const badge = paymentState.overdue > 0
-                ? `<span class="rp-badge overdue">Overdue</span>`
-                : paymentState.pending > 0
-                    ? `<span class="rp-badge pending">Pending</span>`
-                    : `<span class="rp-badge paid">Paid</span>`;
+    async function buildTenantReport(data, prop, periodInfo, derived) {
+        const paymentGroups = derived?.paymentGroups || getPeriodPaymentGroups(data?.payments, periodInfo);
+        const activeTenants = Array.isArray(derived?.historicalTenants)
+            ? derived.historicalTenants
+            : getTenantsActiveDuringContext(data?.tenants, periodInfo.context);
+        const checkinsDuringPeriod = Number(derived?.checkinsDuringPeriod ?? countTenantCheckinsInContext(data?.tenants, periodInfo.context));
+        const tenantSummaries = activeTenants.map((tenant) => ({
+            tenant,
+            paymentState: buildTenantPaymentState(paymentGroups, tenant),
+        }));
+        const tenantRows = tenantSummaries.map(({ tenant, paymentState }) => {
+            const badgeClass = paymentState.summaryKey === 'other' ? 'other' : paymentState.summaryKey;
             const name = `${tenant.firstName || ''} ${tenant.lastName || ''}`.trim() || tenant.fullName || tenant.name || '—';
             return [
                 esc(name),
                 esc(tenant.room || '—'),
                 esc(tenant.email || '—'),
                 esc(tenant.phone || tenant.contactNumber || '—'),
-                fmtDate(tenant.checkInDate || tenant.checkin || tenant.moveInDate || ''),
-                badge,
+                fmtDate(resolveTenantCheckinDate(tenant)),
+                `<span class="rp-badge ${esc(badgeClass)}">${esc(paymentState.summaryLabel)}</span>`,
             ];
         });
 
-        const paidCount = activeTenants.filter((tenant) => {
-            const paymentState = payMap[normalizeText(tenant.uid || tenant._id)];
-            return !paymentState || (paymentState.overdue === 0 && paymentState.pending === 0);
-        }).length;
-        const pendingCount = activeTenants.filter((tenant) => {
-            const paymentState = payMap[normalizeText(tenant.uid || tenant._id)];
-            return paymentState && paymentState.overdue === 0 && paymentState.pending > 0;
-        }).length;
-        const overdueCount = activeTenants.filter((tenant) => {
-            const paymentState = payMap[normalizeText(tenant.uid || tenant._id)];
-            return paymentState && paymentState.overdue > 0;
-        }).length;
+        const paidCount = tenantSummaries.filter(({ paymentState }) => paymentState.summaryKey === 'paid').length;
+        const pendingCount = tenantSummaries.filter(({ paymentState }) => paymentState.summaryKey === 'pending').length;
+        const overdueCount = tenantSummaries.filter(({ paymentState }) => paymentState.summaryKey === 'overdue').length;
+        const noRecordCount = tenantSummaries.filter(({ paymentState }) => paymentState.summaryKey === 'other').length;
 
         return reportHeader(prop, 'Tenant Report', periodInfo) +
-        statRow([
-            { value: activeTenants.length, label: 'Active Tenants' },
-            { value: inactiveTenants.length, label: 'Past Tenants' },
-            { value: paidCount, label: 'Fully Paid' },
-            { value: overdueCount, label: 'Overdue' },
-        ]) +
-        `<div class="rp-section"><div class="rp-section-title">Tenant Payment Summary</div>
+            statRow([
+                { value: activeTenants.length, label: 'Tenants Active During Period' },
+                { value: checkinsDuringPeriod, label: 'Check-Ins During Period' },
+                { value: paidCount, label: 'Fully Paid in Period' },
+                { value: overdueCount, label: 'Overdue in Period' },
+            ]) +
+            `<div class="rp-section"><div class="rp-section-title">Tenant Payment Summary</div>
 <div class="rp-charts"><div class="rp-chart-box">
 ${svgDonut([
-            { label: 'Paid', value: paidCount, color: '#059669' },
-            { label: 'Pending', value: pendingCount, color: '#f59e0b' },
-            { label: 'Overdue', value: overdueCount, color: '#ef4444' },
-        ])}
+                { label: 'Paid', value: paidCount, color: '#059669' },
+                { label: 'Pending', value: pendingCount, color: '#f59e0b' },
+                { label: 'Overdue', value: overdueCount, color: '#ef4444' },
+                { label: 'No Record', value: noRecordCount, color: '#94a3b8' },
+            ].filter((slice) => slice.value > 0))}
 </div><div class="rp-chart-box" style="flex:2">
-${svgBar(['Fully Paid', 'Has Pending', 'Has Overdue'], [paidCount, pendingCount, overdueCount], '#0f4c81')}
+${svgBar(['Fully Paid', 'Has Pending', 'Has Overdue', 'No Record'], [paidCount, pendingCount, overdueCount, noRecordCount], '#0f4c81')}
 </div></div></div>` +
-        `<div class="rp-section"><div class="rp-section-title">Active Tenant List</div>` +
-        table(['Name', 'Room', 'Email', 'Phone', 'Check-In', 'Payment Status'], tenantRows) + '</div>' +
-        `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+            `<div class="rp-section"><div class="rp-section-title">Tenant List During Period</div>` +
+            table(['Name', 'Room', 'Email', 'Phone', 'Check-In', 'Payment Status'], tenantRows) + '</div>' +
+            `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
     }
 
-    async function buildMaintenanceReport(data, prop, periodInfo) {
+    async function buildMaintenanceReport(data, prop, periodInfo, derived) {
         const rooms = Array.isArray(data?.rooms) ? data.rooms : [];
-        const maintenanceRooms = rooms.filter((room) => normalizeRoomStatus(room?.availability || room?.status) === 'maintenance');
-        const filteredTickets = filterItemsByContext(data?.tickets, getTicketDate, periodInfo.context);
-        const openTickets = filteredTickets.filter((ticket) => ['open', 'pending', 'in progress'].includes(norm(ticket?.status)));
-        const closedTickets = filteredTickets.filter((ticket) => ['resolved', 'closed', 'done'].includes(norm(ticket?.status)));
-        const highPriority = filteredTickets.filter((ticket) => ['high', 'urgent'].includes(norm(ticket?.priority)));
-        const statusCounts = {};
+        const tenants = Array.isArray(data?.tenants) ? data.tenants : [];
+        const normalizedTickets = normalizeSupportTickets(data?.tickets, tenants);
+        const filteredTickets = Array.isArray(derived?.filteredTickets)
+            ? derived.filteredTickets
+            : filterItemsByContext(normalizedTickets, (ticket) => ticket?._reportSubmittedDate, periodInfo.context);
+        const maintenanceEntries = Array.isArray(derived?.maintenanceEntries)
+            ? derived.maintenanceEntries
+            : (await loadRoomMaintenanceEntries(rooms))
+                .filter((entry) => isDateWithinContext(entry?.createdAt, periodInfo.context));
+        const openTickets = filteredTickets.filter((ticket) => isOpenTicketStatus(ticket?._reportStatus));
+        const highPriority = filteredTickets.filter((ticket) => ['high', 'urgent'].includes(ticket?._reportPriorityKey));
+        const ticketTrend = buildBucketSeries(
+            periodInfo.context,
+            filteredTickets,
+            (ticket) => ticket?._reportSubmittedDate,
+            () => 1
+        );
+        const statusSlices = TICKET_STATUS_META
+            .map((statusMeta) => ({
+                ...statusMeta,
+                value: filteredTickets.filter((ticket) => ticket?._reportStatus === statusMeta.key).length,
+            }))
+            .filter((slice) => slice.value > 0);
 
-        filteredTickets.forEach((ticket) => {
-            const status = norm(ticket?.status) || 'open';
-            statusCounts[status] = (statusCounts[status] || 0) + 1;
-        });
-
-        const statusLabels = Object.keys(statusCounts).map((status) => status.charAt(0).toUpperCase() + status.slice(1));
-        const statusValues = Object.values(statusCounts);
         const ticketRows = [...filteredTickets]
-            .sort((a, b) => toMillis(getTicketDate(b)) - toMillis(getTicketDate(a)))
+            .sort((a, b) => toMillis(b?._reportSubmittedDate) - toMillis(a?._reportSubmittedDate))
             .slice(0, 15)
             .map((ticket) => {
-                const status = norm(ticket?.status) || 'open';
-                const badge = ['resolved', 'closed', 'done'].includes(status)
-                    ? `<span class="rp-badge paid">Closed</span>`
-                    : `<span class="rp-badge pending">Open</span>`;
                 return [
-                    esc(ticket.title || ticket.subject || '—'),
-                    esc(ticket.tenantName || ticket.submittedBy || '—'),
-                    esc(ticket.room || '—'),
-                    esc(ticket.category || '—'),
-                    badge,
-                    fmtDate(getTicketDate(ticket)),
+                    esc(ticket?._reportTitle || '—'),
+                    esc(ticket?._reportTenantName || '—'),
+                    esc(ticket?._reportRoom || '—'),
+                    esc(ticket?._reportCategory || '—'),
+                    `<span class="rp-badge ${esc(ticket?._reportStatusBadgeClass || 'other')}">${esc(ticket?._reportStatusLabel || 'Other')}</span>`,
+                    fmtDate(ticket?._reportSubmittedDate),
                 ];
             });
 
-        const maintenanceRows = maintenanceRooms.map((room) => [
-            esc(room.roomNumber || room._id || '—'),
-            esc(room.type || room.roomType || '—'),
-            esc(room.maintenanceNote || room.notes || 'Under maintenance'),
-            `<span class="rp-badge maintenance">Maintenance</span>`,
+        const maintenanceRows = maintenanceEntries.map((entry) => [
+            esc(entry?.roomNumber || '—'),
+            esc(entry?.roomType || '—'),
+            esc(entry?.notes || 'Under maintenance'),
+            fmtDate(entry?.createdAt),
+            `<span class="rp-badge ${esc(entry?.currentStatusClass || 'other')}">${esc(entry?.currentStatusLabel || 'Unavailable')}</span>`,
         ]);
 
         return reportHeader(prop, 'Maintenance Report', periodInfo) +
-        statRow([
-            { value: maintenanceRooms.length, label: 'Rooms in Maintenance' },
-            { value: filteredTickets.length, label: 'Total Tickets' },
-            { value: openTickets.length, label: 'Open Tickets' },
-            { value: highPriority.length, label: 'High Priority' },
-        ]) +
-        (filteredTickets.length ? `<div class="rp-section"><div class="rp-section-title">Ticket Status Overview</div>
+            statRow([
+                { value: maintenanceEntries.length, label: 'Rooms Marked for Maintenance' },
+                { value: filteredTickets.length, label: 'Total Tickets' },
+                { value: openTickets.length, label: 'Open Tickets' },
+                { value: highPriority.length, label: 'High Priority' },
+            ]) +
+            (filteredTickets.length ? `<div class="rp-section"><div class="rp-section-title">Ticket Status Overview</div>
 <div class="rp-charts"><div class="rp-chart-box" style="flex:1">
-${svgDonut([
-            { label: 'Open', value: openTickets.length, color: '#f59e0b' },
-            { label: 'Closed', value: closedTickets.length, color: '#22c55e' },
-        ])}
+<div class="rp-chart-title">Status Distribution</div>
+${svgDonut(statusSlices.map((slice) => ({
+                label: slice.label,
+                value: slice.value,
+                color: slice.color,
+            })))}
 </div><div class="rp-chart-box" style="flex:2">
-${svgBar(statusLabels, statusValues, '#0f4c81')}
+<div class="rp-chart-title">Ticket Trend</div>
+${svgBar(periodInfo.context.labels, ticketTrend.map((value) => Math.round(value)), '#0f4c81')}
 </div></div></div>` : `<div class="rp-note">No support tickets found for the selected period.</div>`) +
-        (maintenanceRooms.length ? `<div class="rp-section"><div class="rp-section-title">Rooms Under Maintenance</div>` +
-        table(['Room No.', 'Type', 'Notes', 'Status'], maintenanceRows) + '</div>' : '') +
-        `<div class="rp-section"><div class="rp-section-title">Recent Support Tickets</div>` +
-        table(['Title', 'Tenant', 'Room', 'Category', 'Status', 'Date'], ticketRows) + '</div>' +
-        `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+            `<div class="rp-section"><div class="rp-section-title">Rooms Marked for Maintenance</div>` +
+            table(['Room No.', 'Type', 'Notes', 'Entered Maintenance', 'Current Status'], maintenanceRows) + '</div>' +
+            `<div class="rp-section"><div class="rp-section-title">Recent Support Tickets</div>` +
+            table(['Title', 'Tenant', 'Room', 'Category', 'Status', 'Date'], ticketRows) + '</div>' +
+            `<div class="rp-footer">Auto-generated by Quarto Boarding House Management System</div>`;
+    }
+
+    async function buildReportContentHtml(type, data, prop, periodInfo, derived) {
+        if (type === 'general') return buildGeneralReport(data, prop, periodInfo, derived);
+        if (type === 'financial') return buildFinancialReport(data, prop, periodInfo, derived);
+        if (type === 'occupancy') return buildOccupancyReport(data, prop, periodInfo, derived);
+        if (type === 'tenant') return buildTenantReport(data, prop, periodInfo, derived);
+        if (type === 'maintenance') return buildMaintenanceReport(data, prop, periodInfo, derived);
+        return '';
+    }
+
+    function wrapReportPage(html) {
+        return `<div class="rp-page">${html}</div>`;
+    }
+
+    async function buildReportDocument(options = {}) {
+        const types = Array.isArray(options?.types) && options.types.length
+            ? options.types
+            : COMBINED_REPORT_TYPES;
+        const safeTypes = types.filter((type) => Boolean(REPORT_TYPE_LABELS[norm(type)]));
+        ensureStyles();
+
+        const [data, prop] = await Promise.all([loadData(), getPropertyInfo()]);
+        const periodInfo = getReportPeriodInfo(options?.periodKey || 'month');
+        const derived = await buildPeriodDerivedData(data, periodInfo);
+        const pages = [];
+
+        for (const type of safeTypes) {
+            const html = await buildReportContentHtml(type, data, prop, periodInfo, derived);
+            if (html) {
+                pages.push(wrapReportPage(html));
+            }
+        }
+
+        return {
+            data,
+            prop,
+            periodInfo,
+            derived,
+            pagesHtml: pages.join(''),
+            types: safeTypes,
+        };
+    }
+
+    function buildPreviewWindowHtml({ windowTitle, toolbarTitle, toolbarMeta = '', pagesHtml }) {
+        const styles = document.getElementById('rp-styles')?.textContent || '';
+
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${esc(windowTitle)}</title>
+<style>${styles}</style>
+</head>
+<body>
+<div class="rp-preview-shell">
+  <div class="rp-preview-toolbar">
+    <div>
+      <div class="rp-preview-toolbar-title">${esc(toolbarTitle)}</div>
+      ${toolbarMeta ? `<div class="rp-preview-toolbar-meta">${esc(toolbarMeta)}</div>` : ''}
+    </div>
+    <div class="rp-preview-toolbar-actions">
+      <button type="button" class="rp-toolbar-btn" onclick="window.print()">Print / Save as PDF</button>
+      <button type="button" class="rp-toolbar-btn rp-toolbar-btn-secondary" onclick="window.close()">Close</button>
+    </div>
+  </div>
+  <div class="rp-document rp-preview-pages">${pagesHtml}</div>
+</div>
+</body>
+</html>`;
+    }
+
+    function writePreviewWindowLoading(previewWindow, message) {
+        previewWindow.document.open();
+        previewWindow.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Preparing Report</title>
+<style>
+body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:#e5e7eb;color:#0f172a}
+.rp-loading-shell{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.rp-loading-card{background:#fff;padding:22px 24px;border-radius:14px;box-shadow:0 10px 30px rgba(15,23,42,.1);border:1px solid #dbe3ee;max-width:380px;text-align:center}
+.rp-loading-title{font-size:16px;font-weight:700;margin-bottom:8px}
+.rp-loading-text{font-size:13px;color:#64748b;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="rp-loading-shell">
+  <div class="rp-loading-card">
+    <div class="rp-loading-title">Preparing report preview</div>
+    <div class="rp-loading-text">${esc(message || 'Loading report data...')}</div>
+  </div>
+</div>
+</body>
+</html>`);
+        previewWindow.document.close();
+    }
+
+    function writePreviewWindowError(previewWindow, error) {
+        previewWindow.document.open();
+        previewWindow.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Report Preview Error</title>
+<style>
+body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:#f8fafc;color:#0f172a;padding:32px}
+.rp-error-card{max-width:560px;margin:0 auto;background:#fff;border:1px solid #fecaca;border-radius:14px;padding:24px;box-shadow:0 10px 30px rgba(15,23,42,.08)}
+.rp-error-title{font-size:18px;font-weight:800;color:#b91c1c;margin-bottom:10px}
+.rp-error-text{font-size:14px;color:#64748b;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="rp-error-card">
+  <div class="rp-error-title">Failed to prepare report preview</div>
+  <div class="rp-error-text">${esc(error?.message || 'Unknown error')}</div>
+</div>
+</body>
+</html>`);
+        previewWindow.document.close();
+    }
+
+    async function previewReportDocument(options = {}) {
+        ensureStyles();
+
+        const previewWindow = window.open('', '_blank', 'width=960,height=900');
+        if (!previewWindow) return null;
+
+        writePreviewWindowLoading(previewWindow, options?.loadingMessage || 'Building printable preview...');
+        cachedData = null;
+        cachedAuditLogRows = null;
+        cachedMaintenanceEntries = null;
+
+        try {
+            const documentData = await buildReportDocument(options);
+            const isSingle = documentData.types.length === 1;
+            const safeTitle = isSingle
+                ? `${getReportTypeLabel(documentData.types[0], 'Report')} Report`
+                : 'Combined Reports';
+            const toolbarTitle = options?.toolbarTitle || safeTitle;
+            const toolbarMeta = options?.toolbarMeta || `Period: ${documentData.periodInfo.label}`;
+
+            previewWindow.document.open();
+            previewWindow.document.write(buildPreviewWindowHtml({
+                windowTitle: options?.windowTitle || safeTitle,
+                toolbarTitle,
+                toolbarMeta,
+                pagesHtml: documentData.pagesHtml,
+            }));
+            previewWindow.document.close();
+            return previewWindow;
+        } catch (error) {
+            console.error('Report preview generation failed:', error);
+            writePreviewWindowError(previewWindow, error);
+            return previewWindow;
+        }
+    }
+
+    async function previewCombinedReport(options = {}) {
+        const periodInfo = getReportPeriodInfo(options?.periodKey || 'month');
+        return previewReportDocument({
+            types: COMBINED_REPORT_TYPES,
+            periodKey: periodInfo.key,
+            windowTitle: `Combined Reports - ${periodInfo.label}`,
+            toolbarTitle: 'Combined Reports',
+            toolbarMeta: `Period: ${periodInfo.label}`,
+            loadingMessage: 'Preparing the combined general, financial, occupancy, tenant, and maintenance reports...',
+        });
     }
 
     /* ════════════════════════════════════════════════════════
@@ -1155,33 +2245,22 @@ ${svgBar(statusLabels, statusValues, '#0f4c81')}
     async function generateReport(type) {
         currentReportType = type;
         cachedData = null;
+        cachedAuditLogRows = null;
+        cachedMaintenanceEntries = null;
 
         const content = document.getElementById('reportContent');
         if (!content) return;
 
-        const labels = {
-            general: 'General',
-            financial: 'Financial',
-            occupancy: 'Occupancy',
-            tenant: 'Tenant',
-            maintenance: 'Maintenance',
-        };
-
-        content.innerHTML = `<p style="text-align:center;padding:60px 20px;color:#64748b;">Loading ${labels[type] || type} Report...</p>`;
+        content.innerHTML = `<p style="text-align:center;padding:60px 20px;color:#64748b;">Loading ${esc(getReportTypeLabel(type, 'Report'))} Report...</p>`;
         ensureStyles();
 
         try {
-            const [data, prop] = await Promise.all([loadData(), getPropertyInfo()]);
-            const periodInfo = getReportPeriodInfo(document.getElementById('reportPeriod')?.value || 'month');
+            const documentData = await buildReportDocument({
+                types: [type],
+                periodKey: document.getElementById('reportPeriod')?.value || 'month',
+            });
 
-            let html = '';
-            if (type === 'general') html = await buildGeneralReport(data, prop, periodInfo);
-            else if (type === 'financial') html = await buildFinancialReport(data, prop, periodInfo);
-            else if (type === 'occupancy') html = await buildOccupancyReport(data, prop, periodInfo);
-            else if (type === 'tenant') html = await buildTenantReport(data, prop, periodInfo);
-            else if (type === 'maintenance') html = await buildMaintenanceReport(data, prop, periodInfo);
-
-            content.innerHTML = `<div class="rp-page">${html}</div>`;
+            content.innerHTML = documentData.pagesHtml || '<p style="text-align:center;padding:60px 20px;color:#64748b;">No report data available.</p>';
         } catch (error) {
             console.error('Report generation failed:', error);
             content.innerHTML = `<p style="text-align:center;padding:60px 20px;color:#dc2626;">Failed to generate report: ${esc(error.message)}</p>`;
@@ -1218,6 +2297,7 @@ ${svgBar(statusLabels, statusValues, '#0f4c81')}
     window.generateReport = generateReport;
     window.printReport = printReport;
     window.exportReport = exportReport;
+    window.previewCombinedReport = previewCombinedReport;
 
     document.addEventListener('DOMContentLoaded', () => {
         const periodSelect = document.getElementById('reportPeriod');

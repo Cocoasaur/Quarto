@@ -595,6 +595,8 @@
         const printedOn = new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
         const paidOn = toYmd(payment.paidOn) || 'N/A';
         const tenantName = escapeHtml(payment.tenantName || payment.tenant || 'N/A');
+        const tenantRoom = normalizeText(payment.room) || 'N/A';
+        const roomReassignmentNote = normalizeText(payment.roomReassignmentNote);
 
         const html = `<!DOCTYPE html>
 <html lang="en">
@@ -613,6 +615,7 @@ body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
 .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; margin-bottom: 16px; }
 .label { font-size: 12px; color: #64748b; }
 .value { font-weight: 600; }
+.room-note { font-size: 12px; color: #64748b; margin-top: 4px; line-height: 1.4; }
 table { width:100%; border-collapse: collapse; font-size: 13px; }
 thead { background:#0f4c75; color:#fff; }
 th { text-align:left; padding:8px 10px; }
@@ -638,6 +641,7 @@ th { text-align:left; padding:8px 10px; }
     <div><div class="label">Status</div><div class="value">${escapeHtml(status)}</div></div>
     <div><div class="label">Tenant</div><div class="value">${tenantName}</div></div>
     <div><div class="label">Paid On</div><div class="value">${escapeHtml(paidOn)}</div></div>
+    <div><div class="label">Room</div><div class="value">${escapeHtml(tenantRoom)}</div>${roomReassignmentNote ? `<div class="room-note">${escapeHtml(roomReassignmentNote)}</div>` : ''}</div>
     <div><div class="label">Method</div><div class="value">${escapeHtml(payment.method || 'N/A')}</div></div>
     <div><div class="label">Reference Number</div><div class="value">${escapeHtml(payment.referenceNumber || 'N/A')}</div></div>
 </div>

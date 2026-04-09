@@ -182,13 +182,47 @@
     border-radius: 12px;
     padding: 16px;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    position: relative;
 }
 
-.inbox-card:hover {
+.inbox-card.is-unread {
+    background: #ffffff;
+    border-color: #d4dfeb;
+    border-left-color: #1a3c5e;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+}
+
+.inbox-card.inbox-card.is-unread:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
+    border-color: #275c91;
+}
+
+.inbox-card.is-read {
+    background: #f8fbff;
+    border-color: #e2e8f0;
+    border-left-color: #9fb7d0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+}
+
+.inbox-card.is-read .inbox-card-title {
+    color: #334155;
+}
+
+.inbox-card.is-read .inbox-card-message,
+.inbox-card.is-read .inbox-card-meta {
+    color: #64748b;
+}
+
+.inbox-card.inbox-card.is-read:hover {
     transform: translateY(-1px);
     box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
     border-color: #bfd0e1;
+}
+
+.inbox-card.inbox-card-payment-reminder.is-read {
+    background: linear-gradient(180deg, #fffef8 0%, #fffaf0 100%);
 }
 
 .inbox-card-header {
@@ -199,11 +233,17 @@
     margin-bottom: 10px;
 }
 
+.inbox-card-header-main {
+    min-width: 0;
+    flex: 1;
+}
+
 .inbox-card-title {
     margin: 0;
     font-size: 18px;
     color: #0f172a;
     line-height: 1.35;
+    min-width: 0;
 }
 
 .inbox-badges {
@@ -228,6 +268,18 @@
     background: #e8f0f8;
     color: #1a3c5e;
     border-color: #c8daec;
+}
+
+.inbox-pill-read.unread {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border-color: #93c5fd;
+}
+
+.inbox-pill-read.read {
+    background: #f8fafc;
+    color: #64748b;
+    border-color: #cbd5e1;
 }
 
 .inbox-pill-priority.high {
@@ -263,9 +315,31 @@
     border-left-color: #22c55e;
 }
 
+.inbox-card.inbox-card-reminder-green.is-read {
+    background: linear-gradient(180deg, #f7fff8 0%, #f1fbf4 100%);
+    border-color: #d7f1df;
+    border-left-color: #86d7a1;
+}
+
+.inbox-card.inbox-card-reminder-green.is-read:hover {
+    border-color: #b8e4c6;
+    border-left-color: #6cc58b;
+}
+
 .inbox-card.inbox-card-reminder-yellow,
 .inbox-card.inbox-card-reminder-yellow:hover {
     border-left-color: #eab308;
+}
+
+.inbox-card.inbox-card-reminder-yellow.is-read {
+    background: linear-gradient(180deg, #fffef5 0%, #fff9df 100%);
+    border-color: #f3e5a8;
+    border-left-color: #e4c157;
+}
+
+.inbox-card.inbox-card-reminder-yellow.is-read:hover {
+    border-color: #edd98b;
+    border-left-color: #d4b24b;
 }
 
 .inbox-card.inbox-card-reminder-orange,
@@ -273,9 +347,31 @@
     border-left-color: #f59e0b;
 }
 
+.inbox-card.inbox-card-reminder-orange.is-read {
+    background: linear-gradient(180deg, #fffaf3 0%, #fff3e2 100%);
+    border-color: #f6dec0;
+    border-left-color: #f2b458;
+}
+
+.inbox-card.inbox-card-reminder-orange.is-read:hover {
+    border-color: #efcfa7;
+    border-left-color: #eaa03c;
+}
+
 .inbox-card.inbox-card-reminder-red,
 .inbox-card.inbox-card-reminder-red:hover {
     border-left-color: #ef4444;
+}
+
+.inbox-card.inbox-card-reminder-red.is-read {
+    background: linear-gradient(180deg, #fff7f7 0%, #ffefef 100%);
+    border-color: #f5d0d0;
+    border-left-color: #ec8f8f;
+}
+
+.inbox-card.inbox-card-reminder-red.is-read:hover {
+    border-color: #edb7b7;
+    border-left-color: #e06c6c;
 }
 
 .inbox-card.inbox-card-reminder-overdue {
@@ -286,6 +382,19 @@
 .inbox-card.inbox-card-reminder-overdue:hover {
     border-left-color: #ef4444;
     box-shadow: inset 4px 0 0 #f59e0b, 0 8px 18px rgba(15, 23, 42, 0.08);
+}
+
+.inbox-card.inbox-card-reminder-overdue.is-read {
+    background: linear-gradient(180deg, #fff8f4 0%, #fff1e8 100%);
+    border-color: #f4d5bd;
+    border-left-color: #ea8b73;
+    box-shadow: inset 4px 0 0 #f5c275, 0 2px 8px rgba(15, 23, 42, 0.035);
+}
+
+.inbox-card.inbox-card-reminder-overdue.is-read:hover {
+    border-color: #edc2a1;
+    border-left-color: #dd755b;
+    box-shadow: inset 4px 0 0 #efb458, 0 8px 18px rgba(15, 23, 42, 0.08);
 }
 
 .inbox-pill-status.pending {

@@ -9,6 +9,10 @@
         return String(value || '').trim();
     }
 
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
+    }
+
     function notify(message, type = 'success') {
         if (typeof window.showNotification === 'function') {
             window.showNotification(message, type);
@@ -38,6 +42,13 @@
         return new Date().toISOString();
     }
 
+    function getDeleteFieldValue() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.delete) {
+            return firebase.firestore.FieldValue.delete();
+        }
+        return null;
+    }
+
     function roundMoney(value) {
         const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
         return Number(Math.max(0, Number.isFinite(parsed) ? parsed : 0).toFixed(2));
@@ -50,6 +61,142 @@
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
         });
+    }
+
+    function composeTenantName(record, fallback = 'Tenant') {
+        const firstName = normalizeText(record?.firstName);
+        const lastName = normalizeText(record?.lastName);
+        const fromParts = [firstName, lastName].filter(Boolean).join(' ').trim();
+        return fromParts || normalizeText(record?.fullName || record?.tenantName || record?.name) || fallback;
+    }
+
+    function getRoomReceiptHelper() {
+        return window.QuartoRoomReceiptTransition || null;
+    }
+
+    async function resolveManagedTenantDocRefs(tenantUid) {
+        if (!tenantUid || !window.db?.collection) return [];
+
+        try {
+            const snap = await window.db.collection('managed_tenants')
+                .where('uid', '==', tenantUid)
+                .limit(5)
+                .get();
+
+            return snap.docs.map((doc) => doc.ref);
+        } catch (error) {
+            console.warn('Failed to resolve managed tenant refs for tenant-side payment entry:', error);
+            return [];
+        }
+    }
+
+    async function resolveTenantPaymentSnapshot(tenantUid, fallback = {}) {
+        if (!tenantUid || !window.db?.collection) {
+            throw new Error('Tenant UID is required.');
+        }
+
+        const tenantRef = window.db.collection('tenants').doc(tenantUid);
+        const managedRefs = await resolveManagedTenantDocRefs(tenantUid);
+
+        let tenantData = {};
+        let managedData = {};
+
+        try {
+            const [tenantSnap, managedSnaps] = await Promise.all([
+                tenantRef.get(),
+                Promise.all(managedRefs.map((ref) => ref.get())),
+            ]);
+
+            tenantData = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+            managedData = managedSnaps.find((snap) => snap?.exists)?.data() || {};
+            const merged = {
+                ...managedData,
+                ...tenantData,
+                uid: tenantUid,
+            };
+            const existingManagedRefs = managedRefs.filter((ref, index) => managedSnaps[index]?.exists && ref);
+            const helper = getRoomReceiptHelper();
+
+            return {
+                tenantRef: tenantSnap.exists ? tenantRef : null,
+                managedRefs: existingManagedRefs,
+                tenantName: composeTenantName(merged, normalizeText(fallback.tenantName) || 'Tenant'),
+                tenantEmail: normalizeEmail(merged.email || fallback.tenantEmail),
+                liveRoom: normalizeText(merged.room || merged.roomNumber || fallback.room),
+                transition: typeof helper?.normalizeTransition === 'function'
+                    ? helper.normalizeTransition(tenantData?.roomReceiptTransition || managedData?.roomReceiptTransition)
+                    : (tenantData?.roomReceiptTransition || managedData?.roomReceiptTransition || null),
+            };
+        } catch (error) {
+            console.warn('Failed to load tenant payment snapshot for record-payment modal:', error);
+            throw new Error('Could not load the latest tenant room assignment. Please try again.');
+        }
+    }
+
+    async function createManagedPaymentEntry(payload = {}) {
+        if (!window.db?.collection) {
+            throw new Error('Firestore is not initialized.');
+        }
+
+        const tenantUid = normalizeText(payload?.tenantUid);
+        if (!tenantUid) {
+            throw new Error('Tenant UID is required.');
+        }
+
+        const helper = getRoomReceiptHelper();
+        const tenantSnapshot = await resolveTenantPaymentSnapshot(tenantUid, payload);
+        const roomSnapshot = typeof helper?.buildPaymentRoomSnapshot === 'function'
+            ? helper.buildPaymentRoomSnapshot({
+                paymentType: payload?.type,
+                liveRoom: tenantSnapshot.liveRoom,
+                transition: tenantSnapshot.transition,
+            })
+            : {
+                room: tenantSnapshot.liveRoom,
+                roomReassignmentFrom: '',
+                roomReassignmentNote: '',
+                consumeTransition: false,
+            };
+
+        const docRef = window.db.collection('managed_payments').doc();
+        const batch = window.db.batch();
+
+        batch.set(docRef, {
+            id: docRef.id,
+            tenantUid,
+            tenantName: normalizeText(tenantSnapshot.tenantName),
+            tenantEmail: normalizeEmail(tenantSnapshot.tenantEmail),
+            room: normalizeText(roomSnapshot.room),
+            roomReassignmentFrom: normalizeText(roomSnapshot.roomReassignmentFrom),
+            roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
+            type: normalizeText(payload?.type) || 'Monthly Rent',
+            amount: roundMoney(payload?.amount),
+            dueDate: normalizeText(payload?.dueDate),
+            paidOn: normalizeText(payload?.paidOn),
+            status: normalizeText(payload?.status) || 'Pending',
+            method: normalizeText(payload?.method) || 'Cash',
+            referenceNumber: normalizeText(payload?.referenceNumber),
+            notes: normalizeText(payload?.notes),
+            createdAt: getServerTimestamp(),
+            updatedAt: getServerTimestamp(),
+        }, { merge: false });
+
+        if (roomSnapshot.consumeTransition) {
+            const clearedTransitionValue = getDeleteFieldValue();
+            const clearPayload = clearedTransitionValue === null
+                ? { roomReceiptTransition: null }
+                : { roomReceiptTransition: clearedTransitionValue };
+
+            if (tenantSnapshot.tenantRef) {
+                batch.set(tenantSnapshot.tenantRef, clearPayload, { merge: true });
+            }
+            tenantSnapshot.managedRefs.forEach((ref) => {
+                batch.set(ref, clearPayload, { merge: true });
+            });
+        }
+
+        await batch.commit();
+        return docRef.id;
     }
 
     window.showRecordPaymentModal = function (tenantData) {
@@ -125,25 +272,21 @@
                 if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Posting...'; }
 
                 try {
-                    const docRef = window.db.collection('managed_payments').doc();
                     const today = getCurrentYmd();
 
-                    await docRef.set({
-                        id: docRef.id,
+                    const paymentId = await createManagedPaymentEntry({
                         tenantUid,
                         tenantName: normalizeText(tenantName),
                         tenantEmail: normalizeText(tenantData?.email) || '',
                         room,
                         type,
-                        amount: roundMoney(amount),
+                        amount,
                         dueDate: dueDate || today,
                         paidOn: today,
                         status: 'Paid',
                         method,
                         referenceNumber: '',
                         notes,
-                        createdAt: getServerTimestamp(),
-                        updatedAt: getServerTimestamp(),
                     });
 
                     modal.close();
@@ -153,7 +296,7 @@
                         summaryText: `Recorded payment for ${normalizeText(tenantName)} (${formatCurrency(roundMoney(amount))})`,
                         details: `Recorded a ${type} payment via ${method}.`,
                         targetType: 'payment',
-                        targetId: docRef.id,
+                        targetId: paymentId,
                         targetLabel: normalizeText(tenantName) || 'Tenant Payment',
                         before: null,
                         after: {

@@ -9,6 +9,7 @@
 (function () {
     const TENANT_TIME_ZONE = 'Asia/Manila';
     const sharedState = window.QuartoState || null;
+    const roomReceiptHelper = window.QuartoRoomReceiptTransition || null;
     const pageState = {
         payments: [],
         tenantData: null,
@@ -97,6 +98,7 @@
             lastName: normalizeText(tenantDoc?.lastName || cachedProfile?.lastName || session?.lastName),
             fullName: normalizeText(tenantDoc?.fullName || cachedProfile?.fullName),
             checkinYmd: toYmd(tenantDoc?.moveInDate || tenantDoc?.checkin),
+            roomReceiptTransition: tenantDoc?.roomReceiptTransition || cachedProfile?.roomReceiptTransition || null,
         };
 
         return {
@@ -107,6 +109,22 @@
 
     function getReceiptTenantName(payment) {
         return getTenantDisplayName(pageState.tenantData, normalizeText(payment?.tenantName) || 'Tenant') || 'Tenant';
+    }
+
+    function resolveTenantReceiptPresentation(payment) {
+        if (typeof roomReceiptHelper?.resolvePaymentRoomReceipt !== 'function') {
+            return {
+                room: normalizeText(payment?.room),
+                roomReassignmentNote: normalizeText(payment?.roomReassignmentNote),
+            };
+        }
+
+        return roomReceiptHelper.resolvePaymentRoomReceipt({
+            payment,
+            payments: pageState.payments,
+            transition: pageState.tenantData?.roomReceiptTransition || null,
+            moveContexts: [],
+        });
     }
 
     async function getPropertyInfoForReceipt() {
@@ -169,6 +187,8 @@
             tenantUid: normalizeText(raw?.tenantUid),
             tenantName: normalizeText(raw?.tenantName || raw?.tenant),
             room: normalizeText(raw?.room),
+            roomReassignmentFrom: normalizeText(raw?.roomReassignmentFrom),
+            roomReassignmentNote: normalizeText(raw?.roomReassignmentNote),
             type: normalizeText(raw?.type) || 'Monthly Rent',
             amount,
             dueDate: toYmd(raw?.dueDate),
@@ -291,6 +311,8 @@
                 payment.method,
                 payment.type,
                 payment.status,
+                payment.room,
+                payment.roomReassignmentNote,
                 payment.notes,
             ].join(' ').toLowerCase();
 
@@ -333,7 +355,11 @@
 
         const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
         const tenantName = getReceiptTenantName(payment);
-        const tenantRoom = payment.room || 'N/A';
+        const resolvedReceipt = resolveTenantReceiptPresentation(payment);
+        const tenantRoom = normalizeText(resolvedReceipt?.room || payment.room) || 'N/A';
+        const roomReassignmentNote = normalizeText(
+            resolvedReceipt?.roomReassignmentNote || payment.roomReassignmentNote
+        );
         const tenantEmail = pageState.tenantData?.email || 'N/A';
         const checkinYmd = pageState.tenantData?.checkinYmd || '';
 
@@ -385,6 +411,7 @@ body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-widt
 .info-group { display: flex; flex-direction: column; gap: 4px; }
 .info-label { font-size: 10px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
 .info-value { font-size: 14px; font-weight: 700; color: #0f172a; }
+.info-note { font-size: 12px; color: #64748b; line-height: 1.4; margin-top: 4px; }
 
 .table-container { margin-bottom: 24px; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -442,6 +469,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
     <div class="info-group">
         <span class="info-label">ROOM</span>
         <span class="info-value">${escapeHtml(tenantRoom)}</span>
+        ${roomReassignmentNote ? `<span class="info-note">${escapeHtml(roomReassignmentNote)}</span>` : ''}
     </div>
     <div class="info-group">
         <span class="info-label">EMAIL</span>

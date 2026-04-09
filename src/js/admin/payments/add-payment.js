@@ -13,6 +13,10 @@
         return String(value || '').trim();
     }
 
+    function getRoomReceiptHelper() {
+        return window.QuartoRoomReceiptTransition || null;
+    }
+
     function normalizeEmail(value) {
         return String(value || '').trim().toLowerCase();
     }
@@ -33,6 +37,13 @@
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
         });
+    }
+
+    function getDeleteFieldValue() {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.delete) {
+            return firebase.firestore.FieldValue.delete();
+        }
+        return null;
     }
 
     function logRecentActivity(entry) {
@@ -403,6 +414,95 @@
         return null;
     }
 
+    async function resolveTenantReceiptContext(tenantUid, fallback = {}, managedDocs = []) {
+        const uid = normalizeText(tenantUid);
+        if (!uid || !window.db?.collection) {
+            return {
+                tenantRef: null,
+                managedRefs: [],
+                transition: null,
+                liveRoom: normalizeText(fallback?.room),
+            };
+        }
+
+        const tenantRef = window.db.collection('tenants').doc(uid);
+        let tenantData = {};
+        let tenantExists = false;
+
+        try {
+            const tenantSnap = await tenantRef.get();
+            tenantExists = tenantSnap.exists;
+            tenantData = tenantSnap.exists ? (tenantSnap.data() || {}) : {};
+        } catch (error) {
+            console.warn('Failed to load tenant receipt context from tenants collection:', error);
+        }
+
+        let resolvedManagedDocs = Array.isArray(managedDocs) ? managedDocs.filter(Boolean) : [];
+        let managedRefs = resolvedManagedDocs
+            .map((doc) => {
+                const docId = normalizeText(doc?._docId);
+                return docId ? window.db.collection('managed_tenants').doc(docId) : null;
+            })
+            .filter(Boolean);
+
+        if (!managedRefs.length) {
+            try {
+                const managedSnap = await window.db.collection('managed_tenants').where('uid', '==', uid).limit(5).get();
+                resolvedManagedDocs = managedSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+                managedRefs = managedSnap.docs.map((doc) => doc.ref);
+            } catch (error) {
+                console.warn('Failed to load managed tenant receipt context:', error);
+            }
+        }
+
+        const managedData = resolvedManagedDocs[0] || {};
+        const helper = getRoomReceiptHelper();
+        const transition = typeof helper?.normalizeTransition === 'function'
+            ? helper.normalizeTransition(tenantData?.roomReceiptTransition || managedData?.roomReceiptTransition)
+            : (tenantData?.roomReceiptTransition || managedData?.roomReceiptTransition || null);
+        const liveRoom = normalizeText(
+            tenantData?.room
+            || tenantData?.roomNumber
+            || managedData?.room
+            || managedData?.roomNumber
+            || fallback?.room
+        );
+
+        return {
+            tenantRef: tenantExists ? tenantRef : null,
+            managedRefs,
+            transition,
+            liveRoom,
+        };
+    }
+
+    function buildRoomSnapshotForPayment({ transition, liveRoom, paymentType, chargeTypes } = {}) {
+        const helper = getRoomReceiptHelper();
+        if (typeof helper?.buildPaymentRoomSnapshot === 'function') {
+            return helper.buildPaymentRoomSnapshot({
+                paymentType,
+                chargeTypes,
+                liveRoom,
+                transition,
+            });
+        }
+
+        return {
+            room: normalizeText(liveRoom),
+            roomReassignmentFrom: '',
+            roomReassignmentNote: '',
+            consumeTransition: false,
+        };
+    }
+
+    function buildTransitionClearPayload(roomSnapshot) {
+        if (!roomSnapshot?.consumeTransition) return null;
+        const clearedTransitionValue = getDeleteFieldValue();
+        return clearedTransitionValue === null
+            ? { roomReceiptTransition: null }
+            : { roomReceiptTransition: clearedTransitionValue };
+    }
+
     async function setManagedTenantStatusByUid(tenantUid, statusOrSnapshot, actorUid, extraFields = {}) {
         const uid = normalizeText(tenantUid);
         if (!uid || !window.db) return;
@@ -652,12 +752,13 @@
         const tenantName = composeTenantDisplayName(tenantProfile || {});
         const tenantEmail = normalizeEmail(tenantProfile?.email || payload?.tenantEmail || '');
         const tenantId = tenantProfile?.id ?? payload?.tenantId ?? '';
-        const room = normalizeText(tenantProfile?.room || payload?.room);
 
         const managedRefSnap = await window.db.collection('managed_tenants').where('uid', '==', tenantUid).limit(5).get();
         const managedDocs = managedRefSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
         const managedDocIds = managedDocs.map((doc) => String(doc._docId));
-        const profileForStatus = { ...(tenantProfile || {}), ...(managedDocs[0] || {}), downpaymentExempt };
+        const receiptContext = await resolveTenantReceiptContext(tenantUid, { room: payload?.room }, managedDocs);
+        const room = normalizeText(receiptContext.liveRoom || tenantProfile?.room || payload?.room);
+        const profileForStatus = { ...(tenantProfile || {}), ...(managedDocs[0] || {}), downpaymentExempt, room };
 
         const tenantChargesSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUid).get();
         const depositChargeId = buildChargeId(tenantUid, 'deposit', 'onboarding');
@@ -840,6 +941,7 @@
             }
 
             let postedPayment = null;
+            let transitionClearPayload = null;
             if (markAsPaidNow) {
                 let remaining = initialPaymentAmount;
                 const openCharges = sortOpenChargesForAllocation(
@@ -898,13 +1000,21 @@
 
                 const allocatedAmount = roundMoney(initialPaymentAmount - remaining);
                 const paymentRef = window.db.collection('payments').doc();
+                const roomSnapshot = buildRoomSnapshotForPayment({
+                    paymentType: 'Deposit',
+                    liveRoom: room,
+                    transition: receiptContext.transition,
+                });
+                transitionClearPayload = buildTransitionClearPayload(roomSnapshot);
                 const paymentPayload = {
                     id: paymentRef.id,
                     tenantUid,
                     tenantId,
                     tenantEmail,
                     tenantName,
-                    room,
+                    room: normalizeText(roomSnapshot.room || room),
+                    roomReassignmentFrom: normalizeText(roomSnapshot.roomReassignmentFrom),
+                    roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
                     totalAmount: initialPaymentAmount,
                     allocatedAmount,
                     unappliedAmount: roundMoney(Math.max(0, remaining)),
@@ -967,14 +1077,23 @@
                 downpaymentExempt,
                 updatedAt: getServerTimestampValue(),
                 updatedBy: actorUid,
+                ...(postedPayment?.paymentId && transitionClearPayload ? transitionClearPayload : {}),
             }, { merge: true });
 
             if (managedDocIds.length === 0) {
-                tx.set(window.db.collection('managed_tenants').doc(tenantUid), statusPayload, { merge: true });
+                tx.set(
+                    window.db.collection('managed_tenants').doc(tenantUid),
+                    postedPayment?.paymentId && transitionClearPayload ? { ...statusPayload, ...transitionClearPayload } : statusPayload,
+                    { merge: true }
+                );
             } else {
                 managedDocIds.forEach((docId) => {
                     const ref = window.db.collection('managed_tenants').doc(String(docId));
-                    tx.set(ref, statusPayload, { merge: true });
+                    tx.set(
+                        ref,
+                        postedPayment?.paymentId && transitionClearPayload ? { ...statusPayload, ...transitionClearPayload } : statusPayload,
+                        { merge: true }
+                    );
                 });
             }
 
@@ -1021,7 +1140,6 @@
         const tenantName = composeTenantDisplayName(tenantProfile || {});
         const tenantEmail = normalizeEmail(tenantProfile?.email || payload?.tenantEmail || '');
         const tenantId = tenantProfile?.id ?? payload?.tenantId ?? '';
-        const room = normalizeText(tenantProfile?.room || payload?.room);
 
         const chargeRefSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUid).get();
         if (chargeRefSnap.empty) {
@@ -1032,7 +1150,9 @@
         const managedRefSnap = await window.db.collection('managed_tenants').where('uid', '==', tenantUid).limit(5).get();
         const managedDocs = managedRefSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
         const managedDocIds = managedDocs.map((doc) => String(doc._docId));
-        const statusTenantProfile = managedDocs[0] || tenantProfile || {};
+        const receiptContext = await resolveTenantReceiptContext(tenantUid, { room: payload?.room }, managedDocs);
+        const room = normalizeText(receiptContext.liveRoom || tenantProfile?.room || payload?.room);
+        const statusTenantProfile = { ...(managedDocs[0] || {}), ...(tenantProfile || {}), room };
 
         let resultPayload = null;
 
@@ -1114,13 +1234,24 @@
 
             const paymentRef = window.db.collection('payments').doc();
             const allocatedAmount = roundMoney(totalAmount - remaining);
+            const allocationChargeTypes = allocations
+                .map((allocation) => normalizeChargeType(nextById.get(allocation.chargeId)?.chargeType))
+                .filter(Boolean);
+            const roomSnapshot = buildRoomSnapshotForPayment({
+                chargeTypes: allocationChargeTypes,
+                liveRoom: room,
+                transition: receiptContext.transition,
+            });
+            const transitionClearPayload = buildTransitionClearPayload(roomSnapshot);
             const paymentPayload = {
                 id: paymentRef.id,
                 tenantUid,
                 tenantId,
                 tenantEmail,
                 tenantName,
-                room,
+                room: normalizeText(roomSnapshot.room || room),
+                roomReassignmentFrom: normalizeText(roomSnapshot.roomReassignmentFrom),
+                roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
                 totalAmount,
                 allocatedAmount,
                 unappliedAmount: roundMoney(Math.max(0, remaining)),
@@ -1139,6 +1270,9 @@
                 voidReason: '',
             };
             tx.set(paymentRef, paymentPayload, { merge: false });
+            if (transitionClearPayload && receiptContext?.tenantRef) {
+                tx.set(receiptContext.tenantRef, transitionClearPayload, { merge: true });
+            }
 
             const auditRef = window.db.collection('payment_audit').doc();
             tx.set(auditRef, {
@@ -1170,11 +1304,19 @@
             });
 
             if (managedDocIds.length === 0) {
-                tx.set(window.db.collection('managed_tenants').doc(tenantUid), statusPayload, { merge: true });
+                tx.set(
+                    window.db.collection('managed_tenants').doc(tenantUid),
+                    transitionClearPayload ? { ...statusPayload, ...transitionClearPayload } : statusPayload,
+                    { merge: true }
+                );
             } else {
                 managedDocIds.forEach((docId) => {
                     const ref = window.db.collection('managed_tenants').doc(String(docId));
-                    tx.set(ref, statusPayload, { merge: true });
+                    tx.set(
+                        ref,
+                        transitionClearPayload ? { ...statusPayload, ...transitionClearPayload } : statusPayload,
+                        { merge: true }
+                    );
                 });
             }
 

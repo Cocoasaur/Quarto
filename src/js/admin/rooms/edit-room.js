@@ -3,6 +3,136 @@
  * Logic for the "Edit Room" modal.
  */
 
+function normalizeEditRoomNumberValue(raw) {
+    const text = String(raw ?? '').trim();
+    if (!text) return '';
+
+    const numeric = Number(text);
+    if (Number.isFinite(numeric) && numeric > 0) return String(numeric);
+
+    return text;
+}
+
+function normalizeEditRoomKey(value) {
+    return normalizeEditRoomNumberValue(value).toLowerCase();
+}
+
+function normalizeEditRoomType(value) {
+    if (window.RoomsData?.normalizeRoomType) {
+        return window.RoomsData.normalizeRoomType(value);
+    }
+
+    const raw = String(value || '').trim().toLowerCase();
+    return raw === 'bedspacer' || raw === 'bed spacer' ? 'bedspacer' : 'single';
+}
+
+function isActiveEditRoomTenantAssignment(tenant) {
+    const status = String(tenant?.status || tenant?.paymentStatus || '').trim().toLowerCase();
+    return status !== 'past' && status !== 'inactive' && status !== 'deleted';
+}
+
+function getEditRoomTenantAssignedRoom(tenant) {
+    return normalizeEditRoomNumberValue(
+        tenant?.room ?? tenant?.roomNumber ?? tenant?.roomNo ?? ''
+    );
+}
+
+function normalizeEditRoomTenantRecord(raw, fallbackId = '') {
+    return {
+        ...(raw || {}),
+        _docId: String(raw?._docId || fallbackId || '').trim(),
+        uid: String(raw?.uid || '').trim(),
+        id: String(raw?.id || '').trim(),
+        email: String(raw?.email || '').trim().toLowerCase(),
+        room: getEditRoomTenantAssignedRoom(raw),
+        status: String(raw?.status || raw?.paymentStatus || '').trim().toLowerCase()
+    };
+}
+
+function getCachedEditRoomTenants() {
+    const sources = [];
+
+    if (Array.isArray(window.roomTenants)) sources.push(...window.roomTenants);
+    if (Array.isArray(window.tenants)) sources.push(...window.tenants);
+
+    if (typeof window.QuartoState?.getTenants === 'function') {
+        const stateTenants = window.QuartoState.getTenants();
+        if (Array.isArray(stateTenants)) sources.push(...stateTenants);
+    }
+
+    try {
+        const cached = JSON.parse(localStorage.getItem('quarto_tenants') || '[]');
+        if (Array.isArray(cached)) sources.push(...cached);
+    } catch {
+        // Ignore localStorage parse errors and rely on in-memory data.
+    }
+
+    const deduped = new Map();
+
+    sources.forEach((tenant, index) => {
+        const normalized = normalizeEditRoomTenantRecord(tenant, `cached-${index}`);
+        const key = normalized._docId || normalized.uid || normalized.id || normalized.email || `tenant-${index}`;
+        if (!deduped.has(key)) deduped.set(key, normalized);
+    });
+
+    return [...deduped.values()];
+}
+
+async function getActiveTenantsAssignedToEditRoom(roomValues = []) {
+    const normalizedRoomValues = [...new Set(
+        (Array.isArray(roomValues) ? roomValues : [])
+            .map((value) => normalizeEditRoomNumberValue(value))
+            .filter(Boolean)
+    )];
+    const roomKeys = new Set(normalizedRoomValues.map((value) => normalizeEditRoomKey(value)).filter(Boolean));
+
+    if (roomKeys.size === 0) return [];
+
+    if (window.db?.collection) {
+        const queryMap = new Map();
+        const managedCollection = window.db.collection('managed_tenants');
+        const addQuery = (field, value) => {
+            if (value === '' || value === null || value === undefined) return;
+            const queryKey = `${field}:${String(value)}`;
+            if (queryMap.has(queryKey)) return;
+            queryMap.set(queryKey, managedCollection.where(field, '==', value).get());
+        };
+
+        normalizedRoomValues.forEach((roomValue) => {
+            const numericRoom = Number(roomValue);
+            ['room', 'roomNumber', 'roomNo'].forEach((field) => {
+                addQuery(field, roomValue);
+                if (Number.isFinite(numericRoom) && numericRoom > 0) addQuery(field, numericRoom);
+            });
+        });
+
+        try {
+            const snapshots = await Promise.all(queryMap.values());
+            const docsByPath = new Map();
+
+            snapshots.forEach((snap) => {
+                (snap?.docs || []).forEach((doc) => {
+                    if (doc?.ref?.path) docsByPath.set(doc.ref.path, doc);
+                });
+            });
+
+            return [...docsByPath.values()]
+                .map((doc) => normalizeEditRoomTenantRecord(doc.data() || {}, doc.id))
+                .filter((tenant) => {
+                    if (!isActiveEditRoomTenantAssignment(tenant)) return false;
+                    return roomKeys.has(normalizeEditRoomKey(getEditRoomTenantAssignedRoom(tenant)));
+                });
+        } catch (error) {
+            console.warn('Failed to load active tenants for room edit status sync.', error);
+        }
+    }
+
+    return getCachedEditRoomTenants().filter((tenant) => {
+        if (!isActiveEditRoomTenantAssignment(tenant)) return false;
+        return roomKeys.has(normalizeEditRoomKey(getEditRoomTenantAssignedRoom(tenant)));
+    });
+}
+
 window.editRoom = function (roomId) {
     function logRecentActivity(entry) {
         if (typeof window.QuartoState?.recordAuditLog === 'function') {
@@ -198,14 +328,23 @@ window.editRoom = function (roomId) {
             selectedAmenities.push(cb.value);
         });
 
+        const currentRoomValue = normalizeEditRoomNumberValue(room.roomNumber || room.number || '');
+        const nextRoomValue = normalizeEditRoomNumberValue(roomNumber);
+        const roomType = normalizeEditRoomType(formData.get('roomType') || 'single');
+        const selectedAvailability = window.RoomsData?.normalizeAvailability
+            ? window.RoomsData.normalizeAvailability(formData.get('availability'))
+            : String(formData.get('availability') || 'Vacant').trim();
+        const activeAssignedTenants = await getActiveTenantsAssignedToEditRoom([currentRoomValue, nextRoomValue]);
+        const effectiveAvailability = roomType === 'single' && activeAssignedTenants.length > 0
+            ? 'Occupied'
+            : selectedAvailability;
+
         const updatedRoom = {
             ...room,
             roomNumber,
-            roomType: String(formData.get('roomType') || 'single').trim().toLowerCase(),
+            roomType,
             floor: String(formData.get('floor') || '').trim(),
-            availability: window.RoomsData?.normalizeAvailability
-                ? window.RoomsData.normalizeAvailability(formData.get('availability'))
-                : String(formData.get('availability') || 'Vacant').trim(),
+            availability: effectiveAvailability,
             amenities: selectedAmenities
         };
 
