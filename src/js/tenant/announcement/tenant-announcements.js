@@ -9,6 +9,12 @@ let tenantAnnouncementContext = null;
 let tenantAnnouncementContextLoading = false;
 
 const VALID_ANNOUNCEMENT_TABS = new Set(['payment', 'maintenance', 'general']);
+const TENANT_ANNOUNCEMENT_READ_EVENT = 'quarto:tenant-announcement-read-updated';
+const TENANT_INBOX_PRIORITY_ORDER = {
+    high: 0,
+    medium: 1,
+    low: 2,
+};
 const announcementState = window.QuartoAnnouncements || null;
 
 function safeText(value, fallback = 'N/A') {
@@ -63,6 +69,54 @@ function normalizePriority(priority) {
 function formatPriority(priority) {
     const key = normalizePriority(priority);
     return `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+}
+
+function getTenantAnnouncementReadKey(announcementId) {
+    const normalizedId = String(announcementId || '').trim();
+    return normalizedId ? `quarto_tenant_announcement_read_${normalizedId}` : '';
+}
+
+function dispatchTenantAnnouncementReadUpdate(storageKey) {
+    if (!storageKey) return;
+
+    window.dispatchEvent(new CustomEvent(TENANT_ANNOUNCEMENT_READ_EVENT, {
+        detail: { key: storageKey },
+    }));
+}
+
+function isTenantAnnouncementRead(announcementId) {
+    const storageKey = getTenantAnnouncementReadKey(announcementId);
+    return storageKey ? localStorage.getItem(storageKey) === 'true' : false;
+}
+
+function setTenantAnnouncementRead(announcementId, value = true) {
+    const storageKey = getTenantAnnouncementReadKey(announcementId);
+    if (!storageKey) return;
+
+    if (value) {
+        localStorage.setItem(storageKey, 'true');
+    } else {
+        localStorage.removeItem(storageKey);
+    }
+
+    dispatchTenantAnnouncementReadUpdate(storageKey);
+}
+
+function getTenantAnnouncementReadStateClass(announcement) {
+    return announcement?._tenantAnnouncementRead ? 'read' : 'unread';
+}
+
+function getTenantAnnouncementCardStateClass(announcement) {
+    return announcement?._tenantAnnouncementRead ? 'is-read' : 'is-unread';
+}
+
+function getTenantAnnouncementReadStateLabel(announcement) {
+    return announcement?._tenantAnnouncementRead ? 'Read' : 'Unread';
+}
+
+function buildTenantAnnouncementReadPill(announcement) {
+    const stateClass = getTenantAnnouncementReadStateClass(announcement);
+    return `<span class="inbox-pill inbox-pill-read ${escapeHtml(stateClass)}">${escapeHtml(getTenantAnnouncementReadStateLabel(announcement))}</span>`;
 }
 
 function parseBooleanFlag(value, fallback = false) {
@@ -275,6 +329,33 @@ function getAnnouncementById(id) {
     return getTenantAnnouncements().find((announcement) => String(announcement.id) === String(id));
 }
 
+function decorateTenantAnnouncements(items) {
+    return (Array.isArray(items) ? items : [])
+        .map((announcement) => {
+            const id = String(announcement?.id || '').trim();
+            const priorityKey = getEffectiveAnnouncementPriority(announcement);
+
+            return {
+                ...announcement,
+                _tenantAnnouncementId: id,
+                _tenantAnnouncementPriorityKey: priorityKey,
+                _tenantAnnouncementRead: id ? isTenantAnnouncementRead(id) : false,
+                _tenantAnnouncementSortMillis: toMillis(announcement?.timestamp || announcement?.createdAt || announcement?.id),
+            };
+        })
+        .sort((left, right) => {
+            const leftPriority = TENANT_INBOX_PRIORITY_ORDER[left?._tenantAnnouncementPriorityKey] ?? TENANT_INBOX_PRIORITY_ORDER.low;
+            const rightPriority = TENANT_INBOX_PRIORITY_ORDER[right?._tenantAnnouncementPriorityKey] ?? TENANT_INBOX_PRIORITY_ORDER.low;
+            if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+
+            if (Boolean(left?._tenantAnnouncementRead) !== Boolean(right?._tenantAnnouncementRead)) {
+                return left?._tenantAnnouncementRead ? 1 : -1;
+            }
+
+            return (right?._tenantAnnouncementSortMillis || 0) - (left?._tenantAnnouncementSortMillis || 0);
+        });
+}
+
 function syncBodyModalState() {
     const hasActiveModal = Boolean(document.querySelector('.request-details-modal.active'));
     document.body.classList.toggle('modal-open', hasActiveModal);
@@ -286,6 +367,7 @@ function openTenantAnnouncementModal(id) {
     if (!announcement || !modal) return;
 
     activeAnnouncementId = String(id);
+    setTenantAnnouncementRead(id);
 
     const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
     const priority = getEffectiveAnnouncementPriority(announcement);
@@ -320,12 +402,12 @@ function executeDelete(id) {
 
     deletedSet.add(String(id));
     localStorage.setItem('quarto_tenant_deleted_announcements', JSON.stringify([...deletedSet]));
+    setTenantAnnouncementRead(id, false);
 
     if (String(activeAnnouncementId) === String(id)) {
         closeTenantAnnouncementModal();
     }
 
-    renderTenantAnnouncements();
     showNotificationOrAlert('Announcement deleted from your inbox.', 'success');
 }
 
@@ -373,9 +455,9 @@ async function confirmDelete(id) {
 }
 
 function buildAnnouncementCard(announcement) {
-    const id = String(announcement.id);
+    const id = String(announcement._tenantAnnouncementId || announcement.id);
     const category = safeText(announcement.category || announcement.noticeType || 'General', 'General');
-    const priority = getEffectiveAnnouncementPriority(announcement);
+    const priority = announcement._tenantAnnouncementPriorityKey || getEffectiveAnnouncementPriority(announcement);
     const postedDate = formatDateTime(announcement.timestamp || announcement.id);
     const preview = truncateText(announcement.message, 170);
     const automated = isAutomatedPaymentReminder(announcement);
@@ -384,6 +466,7 @@ function buildAnnouncementCard(announcement) {
     const cardClasses = [
         'inbox-card',
         'inbox-card-announcement',
+        getTenantAnnouncementCardStateClass(announcement),
         isPaymentReminder ? 'inbox-card-payment-reminder' : '',
         reminderAccentClass,
     ]
@@ -391,13 +474,16 @@ function buildAnnouncementCard(announcement) {
         .join(' ');
 
     return `
-        <article class="${escapeHtml(cardClasses)}" data-id="${escapeHtml(id)}">
+        <article class="${escapeHtml(cardClasses)}" data-id="${escapeHtml(id)}" data-read-state="${escapeHtml(getTenantAnnouncementReadStateClass(announcement))}">
             <div class="inbox-card-header">
-                <h3 class="inbox-card-title">${escapeHtml(safeText(announcement.subject, 'Untitled'))}</h3>
+                <div class="inbox-card-header-main">
+                    <h3 class="inbox-card-title">${escapeHtml(safeText(announcement.subject, 'Untitled'))}</h3>
+                </div>
                 <div class="inbox-badges">
                     <span class="inbox-pill inbox-pill-category">${escapeHtml(category)}</span>
                     ${automated ? '<span class="inbox-pill inbox-pill-automated">Automated</span>' : ''}
                     ${buildPriorityPillHtml(priority)}
+                    ${buildTenantAnnouncementReadPill(announcement)}
                 </div>
             </div>
 
@@ -437,19 +523,17 @@ window.renderTenantAnnouncements = function () {
     const searchText = (document.getElementById('searchAnnouncements')?.value || '').trim().toLowerCase();
     const priorityFilter = String(document.getElementById('filterPriority')?.value || 'all').toLowerCase();
 
-    let filtered = getTenantAnnouncements();
+    let filtered = decorateTenantAnnouncements(getTenantAnnouncements());
 
     filtered = filtered.filter((announcement) => getAnnouncementType(announcement) === currentTypeFilter);
 
     if (priorityFilter !== 'all') {
-        filtered = filtered.filter((announcement) => getEffectiveAnnouncementPriority(announcement) === priorityFilter);
+        filtered = filtered.filter((announcement) => announcement._tenantAnnouncementPriorityKey === priorityFilter);
     }
 
     if (searchText) {
         filtered = filtered.filter((announcement) => buildAnnouncementSearchText(announcement).includes(searchText));
     }
-
-    filtered.sort((a, b) => toMillis(b.timestamp || b.createdAt || b.id) - toMillis(a.timestamp || a.createdAt || a.id));
 
     if (filtered.length === 0) {
         listContainer.innerHTML = '<p class="inbox-empty-state">No announcements at this time.</p>';
@@ -503,10 +587,16 @@ function bindTenantAnnouncementEvents() {
     });
 
     window.addEventListener('storage', (event) => {
-        if (event.key === 'quarto_announcements' || event.key === 'quarto_tenant_deleted_announcements') {
+        if (
+            event.key === 'quarto_announcements'
+            || event.key === 'quarto_tenant_deleted_announcements'
+            || String(event.key || '').startsWith('quarto_tenant_announcement_read_')
+        ) {
             renderTenantAnnouncements();
         }
     });
+
+    window.addEventListener(TENANT_ANNOUNCEMENT_READ_EVENT, renderTenantAnnouncements);
 
     if (announcementState?.UPDATE_EVENT) {
         window.addEventListener(announcementState.UPDATE_EVENT, renderTenantAnnouncements);

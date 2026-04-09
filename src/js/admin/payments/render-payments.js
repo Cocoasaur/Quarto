@@ -135,6 +135,8 @@
             tenantEmail: normalizeEmail(raw?.tenantEmail),
             tenantName: normalizeText(raw?.tenantName || raw?.tenant),
             room: normalizeText(raw?.room),
+            roomReassignmentFrom: normalizeText(raw?.roomReassignmentFrom),
+            roomReassignmentNote: normalizeText(raw?.roomReassignmentNote),
             totalAmount,
             allocatedAmount,
             unappliedAmount,

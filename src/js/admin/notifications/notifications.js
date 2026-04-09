@@ -9,6 +9,11 @@
     const TENANTS_COLLECTION = 'tenants';
     const ADMIN_NOTIFICATIONS_COLLECTION = 'admin_notifications';
     const INBOX_REFRESH_INTERVAL_MS = 3000;
+    const INBOX_PRIORITY_ORDER = {
+        high: 0,
+        medium: 1,
+        low: 2,
+    };
     const announcementState = window.QuartoAnnouncements || null;
     const PROFILE_UPDATE_FIELD_LABELS = {
         firstName: 'First Name',
@@ -213,6 +218,124 @@
         return `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
     }
 
+    function getAnnouncementReadKey(announcementId) {
+        return `quarto_announcement_read_${announcementId}`;
+    }
+
+    function getProfileUpdateReadKey(notificationId) {
+        return `quarto_profile_update_read_${notificationId}`;
+    }
+
+    function getInboxReadKey(type, itemId) {
+        const normalizedId = String(itemId || '').trim();
+        if (!normalizedId) return '';
+
+        if (type === 'announcements') return getAnnouncementReadKey(normalizedId);
+        if (type === 'profile-updates') return getProfileUpdateReadKey(normalizedId);
+        if (type === 'tickets') return getTicketReadKey(normalizedId);
+        if (type === 'promissory-notes') return getPromissoryReadKey(normalizedId);
+        return '';
+    }
+
+    function dispatchInboxStorageUpdate(storageKey) {
+        if (!storageKey) return;
+
+        window.dispatchEvent(new CustomEvent(ADMIN_CACHE_UPDATE_EVENT, {
+            detail: { key: storageKey },
+        }));
+    }
+
+    function isInboxItemRead(type, itemId) {
+        const storageKey = getInboxReadKey(type, itemId);
+        return storageKey ? isStorageFlagTrue(storageKey) : false;
+    }
+
+    function setInboxItemRead(type, itemId, value = true) {
+        const storageKey = getInboxReadKey(type, itemId);
+        if (!storageKey) return;
+
+        if (value) {
+            localStorage.setItem(storageKey, 'true');
+        } else {
+            localStorage.removeItem(storageKey);
+        }
+
+        dispatchInboxStorageUpdate(storageKey);
+    }
+
+    function getInboxPriorityKey(type, item) {
+        if (type === 'profile-updates') return 'medium';
+        if (type === 'promissory-notes') return 'high';
+        return normalizePriority(item?.priority);
+    }
+
+    function getInboxSortMillis(type, item) {
+        if (type === 'announcements') {
+            return announcementState?.getPostedAtMillis
+                ? announcementState.getPostedAtMillis(item)
+                : toMillis(item?.timestamp || item?.createdAt || item?.id);
+        }
+
+        return toMillis(item?.createdAt || item?.timestamp || item?.id);
+    }
+
+    function decorateInboxItems(type, items) {
+        return (Array.isArray(items) ? items : [])
+            .map((item) => {
+                const id = String(item?.id || '').trim();
+                const priorityKey = getInboxPriorityKey(type, item);
+
+                return {
+                    ...item,
+                    _inboxId: id,
+                    _inboxPriorityKey: priorityKey,
+                    _inboxRead: id ? isInboxItemRead(type, id) : false,
+                    _inboxSortMillis: getInboxSortMillis(type, item),
+                };
+            })
+            .sort((left, right) => {
+                const leftPriority = INBOX_PRIORITY_ORDER[left?._inboxPriorityKey] ?? INBOX_PRIORITY_ORDER.low;
+                const rightPriority = INBOX_PRIORITY_ORDER[right?._inboxPriorityKey] ?? INBOX_PRIORITY_ORDER.low;
+                if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+
+                if (Boolean(left?._inboxRead) !== Boolean(right?._inboxRead)) {
+                    return left?._inboxRead ? 1 : -1;
+                }
+
+                return (right?._inboxSortMillis || 0) - (left?._inboxSortMillis || 0);
+            });
+    }
+
+    function getInboxReadStateClass(item) {
+        return item?._inboxRead ? 'read' : 'unread';
+    }
+
+    function getInboxCardStateClass(item) {
+        return item?._inboxRead ? 'is-read' : 'is-unread';
+    }
+
+    function getInboxReadStateLabel(item) {
+        return item?._inboxRead ? 'Read' : 'Unread';
+    }
+
+    function buildInboxReadPill(item) {
+        const stateClass = getInboxReadStateClass(item);
+        return `<span class="inbox-pill inbox-pill-read ${escapeHtml(stateClass)}">${escapeHtml(getInboxReadStateLabel(item))}</span>`;
+    }
+
+    function buildInboxPriorityPill(priorityKey) {
+        const normalizedPriority = normalizePriority(priorityKey);
+        return `<span class="inbox-pill inbox-pill-priority ${escapeHtml(normalizedPriority)}">${escapeHtml(formatPriority(normalizedPriority))}</span>`;
+    }
+
+    function buildInboxTitleHtml(title) {
+        return `
+            <div class="inbox-card-header-main">
+                <h3 class="inbox-card-title">${escapeHtml(title)}</h3>
+            </div>
+        `;
+    }
+
     function normalizeBoolean(value, fallback = false) {
         if (typeof value === 'boolean') return value;
 
@@ -239,6 +362,23 @@
 
     function getSearchText() {
         return (document.getElementById('searchInbox')?.value || '').trim().toLowerCase();
+    }
+
+    function normalizePriorityFilterValue(value) {
+        const normalized = String(value || 'all').trim().toLowerCase();
+        return ['high', 'medium', 'low'].includes(normalized) ? normalized : 'all';
+    }
+
+    function getSelectedInboxPriorityFilter() {
+        return normalizePriorityFilterValue(document.getElementById('filterInboxPriority')?.value || 'all');
+    }
+
+    function filterDecoratedInboxItemsByPriority(items) {
+        const priorityFilter = getSelectedInboxPriorityFilter();
+        if (priorityFilter === 'all') return Array.isArray(items) ? items : [];
+
+        return (Array.isArray(items) ? items : [])
+            .filter((item) => (item?._inboxPriorityKey || 'low') === priorityFilter);
     }
 
     function syncBodyModalState() {
@@ -544,6 +684,8 @@
             ||
             storageKey === TICKETS_STORAGE_KEY
             || storageKey === PROMISSORY_STORAGE_KEY
+            || storageKey.startsWith('quarto_announcement_read_')
+            || storageKey.startsWith('quarto_profile_update_read_')
             || storageKey.startsWith('quarto_ticket_read_')
             || storageKey.startsWith('quarto_ticket_cancelled_')
             || storageKey.startsWith('quarto_promissory_read_')
@@ -551,14 +693,18 @@
         );
     }
 
-    function getAnnouncementRows() {
+    function getAnnouncementSourceRows() {
         const announcements = announcementState?.getCachedAnnouncements
             ? announcementState.getCachedAnnouncements()
             : parseJSONArray(localStorage.getItem('quarto_announcements'));
-        const searchText = getSearchText();
 
-        return announcements
-            .filter((item) => shouldShowAnnouncementInAdminInbox(item))
+        return decorateInboxItems('announcements', announcements
+            .filter((item) => shouldShowAnnouncementInAdminInbox(item)));
+    }
+
+    function getAnnouncementRows() {
+        const searchText = getSearchText();
+        const rows = getAnnouncementSourceRows()
             .filter((item) => {
                 if (!searchText) return true;
 
@@ -574,16 +720,9 @@
                     .join(' ');
 
                 return haystack.includes(searchText);
-            })
-            .sort((a, b) => {
-                const left = announcementState?.getPostedAtMillis
-                    ? announcementState.getPostedAtMillis(a)
-                    : toMillis(a.timestamp || a.createdAt || a.id);
-                const right = announcementState?.getPostedAtMillis
-                    ? announcementState.getPostedAtMillis(b)
-                    : toMillis(b.timestamp || b.createdAt || b.id);
-                return right - left;
             });
+
+        return filterDecoratedInboxItemsByPriority(rows);
     }
 
     async function maybeBackfillAnnouncementAudience() {
@@ -643,7 +782,7 @@
         cardsContainer.innerHTML = rows
             .map((item) => {
                 const category = safeText(item.category || item.noticeType || 'General', 'General');
-                const priorityKey = normalizePriority(item.priority);
+                const priorityKey = item._inboxPriorityKey || normalizePriority(item.priority);
                 const postedDate = formatDateTime(item.timestamp || item.id);
                 const scheduledDate = item.scheduleDate ? formatDate(item.scheduleDate) : 'Not scheduled';
                 const subject = safeText(item.subject, 'Untitled');
@@ -651,12 +790,13 @@
                 const preview = truncateText(message, 170);
 
                 return `
-                    <article class="inbox-card inbox-card-announcement" data-id="${escapeHtml(String(item.id))}">
+                    <article class="inbox-card inbox-card-announcement ${escapeHtml(getInboxCardStateClass(item))}" data-id="${escapeHtml(String(item.id))}" data-read-state="${escapeHtml(getInboxReadStateClass(item))}">
                         <div class="inbox-card-header">
-                            <h3 class="inbox-card-title">${escapeHtml(subject)}</h3>
+                            ${buildInboxTitleHtml(subject)}
                             <div class="inbox-badges">
                                 <span class="inbox-pill inbox-pill-category">${escapeHtml(category)}</span>
-                                <span class="inbox-pill inbox-pill-priority ${escapeHtml(priorityKey)}">${escapeHtml(formatPriority(priorityKey))}</span>
+                                ${buildInboxPriorityPill(priorityKey)}
+                                ${buildInboxReadPill(item)}
                             </div>
                         </div>
 
@@ -683,11 +823,11 @@
         const empty = document.getElementById('profileUpdatesEmpty');
         if (!cardsContainer || !empty) return;
 
-        const filtered = filterBySearch(state.profileUpdates, [
+        const filtered = filterDecoratedInboxItemsByPriority(decorateInboxItems('profile-updates', filterBySearch(state.profileUpdates, [
             'tenantName',
             'tenantEmail',
             'changedFieldsLabel',
-        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+        ])));
 
         if (filtered.length === 0) {
             cardsContainer.innerHTML = '';
@@ -698,10 +838,14 @@
         empty.style.display = 'none';
         cardsContainer.innerHTML = filtered
             .map((item) => `
-                <article class="inbox-card inbox-card-profile-update" data-id="${escapeHtml(item.id)}">
+                <article class="inbox-card inbox-card-profile-update ${escapeHtml(getInboxCardStateClass(item))}" data-id="${escapeHtml(item.id)}" data-read-state="${escapeHtml(getInboxReadStateClass(item))}">
                     <div class="inbox-card-header">
-                        <h3 class="inbox-card-title">${escapeHtml(safeText(item.tenantName, 'Unknown Tenant'))} updated profile</h3>
-                        <span class="inbox-pill inbox-pill-category">Profile Update</span>
+                        ${buildInboxTitleHtml(`${safeText(item.tenantName, 'Unknown Tenant')} updated profile`)}
+                        <div class="inbox-badges">
+                            <span class="inbox-pill inbox-pill-category">Profile Update</span>
+                            ${buildInboxPriorityPill(item._inboxPriorityKey || 'medium')}
+                            ${buildInboxReadPill(item)}
+                        </div>
                     </div>
 
                     <div class="inbox-card-meta">
@@ -711,7 +855,7 @@
                     </div>
 
                     <div class="inbox-card-actions">
-                        <a class="btn-card btn-card-secondary" href="../admin/tenants.html">View Tenant</a>
+                        <a class="btn-card btn-card-secondary" href="../admin/tenants.html" data-action="view-profile-update" data-id="${escapeHtml(item.id)}">View Tenant</a>
                         <button class="btn-card btn-card-danger" data-action="delete-profile-update" data-id="${escapeHtml(item.id)}">Delete</button>
                     </div>
                 </article>
@@ -734,7 +878,7 @@
         const empty = document.getElementById('ticketsEmpty');
         if (!cardsContainer || !empty) return;
 
-        const filtered = filterBySearch(state.tickets, [
+        const filtered = filterDecoratedInboxItemsByPriority(decorateInboxItems('tickets', filterBySearch(state.tickets, [
             'tenantName',
             'tenantEmail',
             'roomNumber',
@@ -743,7 +887,7 @@
             'status',
             'priority',
             'detailedDescription',
-        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+        ])));
 
         if (filtered.length === 0) {
             cardsContainer.innerHTML = '';
@@ -755,16 +899,17 @@
         cardsContainer.innerHTML = filtered
             .map((ticket) => {
                 const status = normalizeStatus(ticket.status);
-                const priority = normalizePriority(ticket.priority);
+                const priority = ticket._inboxPriorityKey || normalizePriority(ticket.priority);
 
                 return `
-                    <article class="inbox-card inbox-card-ticket" data-id="${escapeHtml(ticket.id)}">
+                    <article class="inbox-card inbox-card-ticket ${escapeHtml(getInboxCardStateClass(ticket))}" data-id="${escapeHtml(ticket.id)}" data-read-state="${escapeHtml(getInboxReadStateClass(ticket))}">
                         <div class="inbox-card-header">
-                            <h3 class="inbox-card-title">${escapeHtml(safeText(ticket.subject, 'Untitled Ticket'))}</h3>
+                            ${buildInboxTitleHtml(safeText(ticket.subject, 'Untitled Ticket'))}
                             <div class="inbox-badges">
                                 <span class="inbox-pill inbox-pill-category">${escapeHtml(safeText(ticket.category, 'N/A'))}</span>
-                                <span class="inbox-pill inbox-pill-priority ${escapeHtml(priority)}">${escapeHtml(formatPriority(priority))}</span>
+                                ${buildInboxPriorityPill(priority)}
                                 <span class="inbox-pill inbox-pill-status ${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+                                ${buildInboxReadPill(ticket)}
                             </div>
                         </div>
 
@@ -789,7 +934,7 @@
         const empty = document.getElementById('promissoryEmpty');
         if (!cardsContainer || !empty) return;
 
-        const filtered = filterBySearch(state.promissory, [
+        const filtered = filterDecoratedInboxItemsByPriority(decorateInboxItems('promissory-notes', filterBySearch(state.promissory, [
             'tenantName',
             'tenantEmail',
             'roomNumber',
@@ -798,7 +943,7 @@
             'reasonCategory',
             'detailedExplanation',
             'detailedExplaination',
-        ]).sort((a, b) => toMillis(b.createdAt || b.timestamp) - toMillis(a.createdAt || a.timestamp));
+        ])));
 
         if (filtered.length === 0) {
             cardsContainer.innerHTML = '';
@@ -812,10 +957,14 @@
                 const status = normalizeStatus(request.status);
 
                 return `
-                    <article class="inbox-card inbox-card-promissory" data-id="${escapeHtml(request.id)}">
+                    <article class="inbox-card inbox-card-promissory ${escapeHtml(getInboxCardStateClass(request))}" data-id="${escapeHtml(request.id)}" data-read-state="${escapeHtml(getInboxReadStateClass(request))}">
                         <div class="inbox-card-header">
-                            <h3 class="inbox-card-title">${escapeHtml(safeText(request.tenantName, 'Unknown Tenant'))} · Room ${escapeHtml(safeText(request.roomNumber, 'N/A'))}</h3>
-                            <span class="inbox-pill inbox-pill-status ${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+                            ${buildInboxTitleHtml(`${safeText(request.tenantName, 'Unknown Tenant')} · Room ${safeText(request.roomNumber, 'N/A')}`)}
+                            <div class="inbox-badges">
+                                ${buildInboxPriorityPill(request._inboxPriorityKey || 'high')}
+                                <span class="inbox-pill inbox-pill-status ${escapeHtml(status)}">${escapeHtml(formatStatusLabel(status))}</span>
+                                ${buildInboxReadPill(request)}
+                            </div>
                         </div>
 
                         <div class="inbox-card-meta">
@@ -890,7 +1039,7 @@
     }
 
     function getAnnouncementById(announcementId) {
-        return getAnnouncementRows().find((item) => String(item.id) === String(announcementId));
+        return getAnnouncementSourceRows().find((item) => String(item.id) === String(announcementId));
     }
 
     function removeAnnouncementFromLocal(announcementId, detail = {}) {
@@ -917,6 +1066,7 @@
             await window.db.collection('managed_announcements').doc(String(announcementId)).delete();
         }
 
+        setInboxItemRead('announcements', announcementId, false);
         removeAnnouncementFromLocal(announcementId, { source: 'admin-delete' });
         renderAnnouncementsTab();
         logRecentActivity({
@@ -937,6 +1087,7 @@
         if (!item) return;
 
         state.activeAnnouncementId = String(announcementId);
+        setInboxItemRead('announcements', announcementId);
 
         document.getElementById('adminAnnouncementModalSubject').textContent = safeText(item.subject, 'Untitled');
         document.getElementById('adminAnnouncementModalRecipient').textContent = getAnnouncementRecipientDisplay(item);
@@ -946,6 +1097,7 @@
         document.getElementById('adminAnnouncementModalPosted').textContent = formatDateTime(item.timestamp || item.id);
         document.getElementById('adminAnnouncementModalMessage').textContent = safeText(item.message, 'N/A');
 
+        renderAnnouncementsTab();
         openOverlayModal('adminAnnouncementDetailsModal');
     }
 
@@ -990,13 +1142,8 @@
         if (!ticket) return;
 
         state.activeTicketId = String(ticketId);
-        localStorage.setItem(getTicketReadKey(ticketId), 'true');
-        refreshInboxData({ rerender: false });
-
-        const refreshed = getTicketById(ticketId);
-        if (!refreshed) return;
-
-        populateTicketModal(refreshed);
+        setInboxItemRead('tickets', ticketId);
+        populateTicketModal(ticket);
         openOverlayModal('adminTicketDetailsModal');
         renderTicketsTab();
     }
@@ -1016,7 +1163,7 @@
             refreshInboxData();
         }
 
-        localStorage.removeItem(getTicketReadKey(ticketId));
+        setInboxItemRead('tickets', ticketId, false);
         localStorage.removeItem(getTicketCancelledKey(ticketId));
         logRecentActivity({
             action: 'support_ticket_deleted',
@@ -1053,7 +1200,7 @@
             refreshInboxData();
         }
 
-        localStorage.setItem(getTicketReadKey(ticketId), 'true');
+        setInboxItemRead('tickets', ticketId);
         logRecentActivity({
             action: `support_ticket_${normalizeStatus(nextStatus)}`,
             icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
@@ -1092,7 +1239,7 @@
             refreshInboxData();
         }
 
-        localStorage.setItem(getPromissoryReadKey(requestId), 'true');
+        setInboxItemRead('promissory-notes', requestId);
         logRecentActivity({
             action: `promissory_${normalizeStatus(nextStatus)}`,
             icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
@@ -1119,7 +1266,7 @@
             refreshInboxData();
         }
 
-        localStorage.removeItem(getPromissoryReadKey(requestId));
+        setInboxItemRead('promissory-notes', requestId, false);
         localStorage.removeItem(getPromissoryCancelledKey(requestId));
         logRecentActivity({
             action: 'promissory_deleted',
@@ -1135,6 +1282,8 @@
     }
 
     async function deleteProfileUpdate(notificationId) {
+        setInboxItemRead('profile-updates', notificationId, false);
+
         if (window.db) {
             await window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION).doc(String(notificationId)).delete();
             return;
@@ -1188,13 +1337,8 @@
         if (!request) return;
 
         state.activePromissoryId = String(requestId);
-        localStorage.setItem(getPromissoryReadKey(requestId), 'true');
-        refreshInboxData({ rerender: false });
-
-        const refreshed = getPromissoryById(requestId);
-        if (!refreshed) return;
-
-        populatePromissoryModal(refreshed);
+        setInboxItemRead('promissory-notes', requestId);
+        populatePromissoryModal(request);
         openOverlayModal('adminRequestDetailsModal');
         renderPromissoryTab();
     }
@@ -1250,6 +1394,7 @@
 
     function bindEvents() {
         document.getElementById('searchInbox')?.addEventListener('input', renderActiveTab);
+        document.getElementById('filterInboxPriority')?.addEventListener('change', renderActiveTab);
 
         document.getElementById('announcementsCards')?.addEventListener('click', (event) => {
             const viewBtn = event.target.closest('[data-action="view-announcement"]');
@@ -1275,6 +1420,12 @@
         });
 
         document.getElementById('profileUpdatesCards')?.addEventListener('click', (event) => {
+            const viewLink = event.target.closest('[data-action="view-profile-update"]');
+            if (viewLink) {
+                setInboxItemRead('profile-updates', viewLink.dataset.id);
+                return;
+            }
+
             const deleteBtn = event.target.closest('[data-action="delete-profile-update"]');
             if (!deleteBtn) return;
 

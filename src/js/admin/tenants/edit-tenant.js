@@ -4,6 +4,7 @@
  */
 
 const tenantState = window.QuartoState || null;
+const roomReceiptHelper = window.QuartoRoomReceiptTransition || null;
 
 function escapeAttr(value) {
     return String(value ?? '')
@@ -142,6 +143,15 @@ function normalizeRoomKey(value) {
     return String(value || '').trim().toLowerCase();
 }
 
+function normalizeRoomTypeValue(value) {
+    if (window.RoomsData?.normalizeRoomType) {
+        return window.RoomsData.normalizeRoomType(value);
+    }
+
+    const raw = String(value || '').trim().toLowerCase();
+    return raw === 'bedspacer' || raw === 'bed spacer' ? 'bedspacer' : 'single';
+}
+
 function isCurrentTenantAssignment(tenant) {
     const status = String(tenant?.status || tenant?.paymentStatus || '').trim().toLowerCase();
     return status !== 'past' && status !== 'inactive' && status !== 'deleted';
@@ -154,12 +164,107 @@ function getServerTimestampValue() {
     return new Date().toISOString();
 }
 
+function getTenantAssignedRoom(record) {
+    if (typeof roomReceiptHelper?.getRoomValue === 'function') {
+        return roomReceiptHelper.getRoomValue(record);
+    }
+
+    return String(
+        record?.room
+        ?? record?.roomNumber
+        ?? record?.roomNo
+        ?? ''
+    ).trim();
+}
+
+function getTenantAssignedRent(record, fallback = 0) {
+    if (typeof roomReceiptHelper?.getRentValue === 'function') {
+        const normalizedRent = roomReceiptHelper.getRentValue(record, fallback);
+        if (normalizedRent != null) return normalizedRent;
+    }
+
+    return toRentNumber(record?.rent ?? record?.monthlyRent, fallback);
+}
+
+function buildPendingRoomReceiptTransition({ previousRoom, nextRoom, previousRent, nextRent, eligibleReceiptTypes } = {}) {
+    const safePreviousRoom = String(previousRoom || '').trim();
+    const safeNextRoom = String(nextRoom || '').trim();
+    if (!safePreviousRoom || !safeNextRoom || safePreviousRoom === safeNextRoom) return null;
+
+    if (typeof roomReceiptHelper?.buildRoomReceiptTransition === 'function') {
+        return roomReceiptHelper.buildRoomReceiptTransition({
+            fromRoom: safePreviousRoom,
+            toRoom: safeNextRoom,
+            fromRent: previousRent,
+            toRent: nextRent,
+            movedAt: new Date().toISOString(),
+            eligibleReceiptTypes: Array.isArray(eligibleReceiptTypes) && eligibleReceiptTypes.length
+                ? eligibleReceiptTypes
+                : ['Monthly Rent'],
+        });
+    }
+
+    return {
+        fromRoom: safePreviousRoom,
+        toRoom: safeNextRoom,
+        fromRent: toRentNumber(previousRent, NaN),
+        toRent: toRentNumber(nextRent, NaN),
+        movedAt: new Date().toISOString(),
+        eligibleReceiptTypes: Array.isArray(eligibleReceiptTypes) && eligibleReceiptTypes.length
+            ? eligibleReceiptTypes
+            : ['Monthly Rent'],
+        appliesTo: (Array.isArray(eligibleReceiptTypes) && eligibleReceiptTypes.length
+            ? eligibleReceiptTypes[0]
+            : 'Monthly Rent'),
+    };
+}
+
 function findRoomByNumber(roomValue) {
     const key = normalizeRoomKey(roomValue);
     if (!key) return null;
 
     const rooms = Array.isArray(window.rooms) ? window.rooms : [];
     return rooms.find((room) => normalizeRoomKey(getRoomNumberValue(room)) === key) || null;
+}
+
+async function resolveRoomAvailabilityTarget(roomValue) {
+    const roomRaw = String(roomValue || '').trim();
+    if (!roomRaw) return { room: null, docRef: null };
+
+    const inMemoryRoom = findRoomByNumber(roomRaw);
+    if (inMemoryRoom) {
+        return {
+            room: inMemoryRoom,
+            docRef: window.db?.collection && inMemoryRoom?.id
+                ? window.db.collection('rooms').doc(String(inMemoryRoom.id))
+                : null
+        };
+    }
+
+    if (!window.db?.collection) {
+        return { room: null, docRef: null };
+    }
+
+    const numericRoom = Number(roomRaw);
+    const querySnapshots = [];
+
+    if (Number.isFinite(numericRoom) && numericRoom > 0) {
+        querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', numericRoom).limit(1).get());
+    }
+
+    querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', roomRaw).limit(1).get());
+
+    const matchedDoc = querySnapshots.find((snap) => !snap.empty)?.docs?.[0];
+    if (!matchedDoc?.ref) {
+        return { room: null, docRef: null };
+    }
+
+    return {
+        room: window.RoomsData?.normalizeRoomRecord
+            ? window.RoomsData.normalizeRoomRecord(matchedDoc.data() || {}, matchedDoc.id)
+            : { id: matchedDoc.id, ...(matchedDoc.data() || {}) },
+        docRef: matchedDoc.ref
+    };
 }
 
 async function updateRoomAvailability(roomValue, availabilityValue) {
@@ -170,8 +275,13 @@ async function updateRoomAvailability(roomValue, availabilityValue) {
     const availability = String(availabilityValue || '').trim().toLowerCase() === 'occupied'
         ? 'Occupied'
         : 'Vacant';
+    const { room: resolvedRoom, docRef } = await resolveRoomAvailabilityTarget(roomRaw);
+    const roomType = normalizeRoomTypeValue(resolvedRoom?.roomType ?? resolvedRoom?.type);
 
-    const inMemoryRoom = findRoomByNumber(roomRaw);
+    if (availability === 'Occupied' && roomType === 'bedspacer') {
+        return false;
+    }
+
     const payload = {
         availability,
         updatedAt: getServerTimestampValue()
@@ -181,31 +291,16 @@ async function updateRoomAvailability(roomValue, availabilityValue) {
         try {
             let updated = false;
 
-            if (inMemoryRoom?.id) {
-                await window.db.collection('rooms').doc(String(inMemoryRoom.id)).set(payload, { merge: true });
+            if (docRef) {
+                await docRef.set(payload, { merge: true });
                 updated = true;
-            } else {
-                const numericRoom = Number(roomRaw);
-                const querySnapshots = [];
-
-                if (Number.isFinite(numericRoom) && numericRoom > 0) {
-                    querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', numericRoom).limit(1).get());
-                }
-
-                querySnapshots.push(await window.db.collection('rooms').where('roomNumber', '==', roomRaw).limit(1).get());
-
-                const matchedDoc = querySnapshots.find((snap) => !snap.empty)?.docs?.[0];
-                if (matchedDoc?.ref) {
-                    await matchedDoc.ref.set(payload, { merge: true });
-                    updated = true;
-                }
             }
 
             if (updated) {
                 if (typeof window.refreshRoomsData === 'function') {
                     await window.refreshRoomsData();
-                } else if (inMemoryRoom && typeof window.upsertRoomInMemory === 'function') {
-                    window.upsertRoomInMemory({ ...inMemoryRoom, availability }, inMemoryRoom.id);
+                } else if (resolvedRoom && typeof window.upsertRoomInMemory === 'function') {
+                    window.upsertRoomInMemory({ ...resolvedRoom, availability, status: availability }, resolvedRoom.id);
                 }
                 return true;
             }
@@ -214,8 +309,8 @@ async function updateRoomAvailability(roomValue, availabilityValue) {
         }
     }
 
-    if (inMemoryRoom && typeof window.upsertRoomInMemory === 'function') {
-        window.upsertRoomInMemory({ ...inMemoryRoom, availability }, inMemoryRoom.id);
+    if (resolvedRoom && typeof window.upsertRoomInMemory === 'function') {
+        window.upsertRoomInMemory({ ...resolvedRoom, availability, status: availability }, resolvedRoom.id);
         return true;
     }
 
@@ -235,7 +330,7 @@ async function syncRoomAvailabilityForTenantChange({ previousRoom, nextRoom, ten
     const stillAssigned = (tenants || []).some((tenant) => {
         if (String(tenant?.id || '') === String(tenantId || '')) return false;
         if (!isCurrentTenantAssignment(tenant)) return false;
-        return normalizeRoomKey(tenant?.room) === previousKey;
+        return normalizeRoomKey(getTenantAssignedRoom(tenant)) === previousKey;
     });
 
     if (!stillAssigned) {
@@ -253,6 +348,141 @@ function toRentNumber(value, fallback = 0) {
     return 0;
 }
 
+function normalizeChargeTypeValue(value) {
+    return String(value || '').trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+function isVoidChargeStatus(status) {
+    return String(status || '').trim().toLowerCase() === 'voided';
+}
+
+function isOnboardingDepositCharge(charge) {
+    return normalizeChargeTypeValue(charge?.chargeType) === 'deposit'
+        && String(charge?.billingPeriod || '').trim().toLowerCase() === 'onboarding';
+}
+
+function getCurrentTenantEditYmd() {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Manila',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    });
+    const parts = formatter.formatToParts(new Date());
+    const year = parts.find((item) => item.type === 'year')?.value || '1970';
+    const month = parts.find((item) => item.type === 'month')?.value || '01';
+    const day = parts.find((item) => item.type === 'day')?.value || '01';
+    return `${year}-${month}-${day}`;
+}
+
+function normalizeChargeYmd(value) {
+    if (!value) return '';
+    if (typeof value === 'object' && typeof value.toDate === 'function') {
+        const date = value.toDate();
+        if (!Number.isNaN(date.getTime())) return date.toISOString().split('T')[0];
+    }
+    if (typeof value === 'object' && typeof value.seconds === 'number') {
+        const date = new Date(value.seconds * 1000);
+        if (!Number.isNaN(date.getTime())) return date.toISOString().split('T')[0];
+    }
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const direct = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (direct) return `${direct[1]}-${direct[2]}-${direct[3]}`;
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return parsed.toISOString().split('T')[0];
+}
+
+function deriveChargeStatusForTenantEdit({ status, amountDue, amountPaid, balance, dueDate }) {
+    if (isVoidChargeStatus(status)) return 'Voided';
+
+    const safeAmountDue = toRentNumber(amountDue, 0);
+    const safeAmountPaid = toRentNumber(amountPaid, 0);
+    const safeBalance = Number(Math.max(0, toRentNumber(balance, safeAmountDue - safeAmountPaid)).toFixed(2));
+    const safeDueDate = normalizeChargeYmd(dueDate);
+    const todayYmd = getCurrentTenantEditYmd();
+
+    if (safeBalance <= 0) return 'Paid';
+    if (safeDueDate && safeDueDate < todayYmd) return 'Overdue';
+    if (safeAmountPaid > 0 && safeAmountPaid < safeAmountDue) return 'Partially Paid';
+    return 'Pending';
+}
+
+function toSafeChargeDocPart(value) {
+    return String(value || '')
+        .trim()
+        .replace(/[^\w-]/g, '_')
+        .slice(0, 120);
+}
+
+function buildOnboardingDepositChargeId(tenantUid) {
+    return `${toSafeChargeDocPart(tenantUid)}_deposit_onboarding`;
+}
+
+async function resolveOnboardingDepositCharge(tenantUid) {
+    const uid = String(tenantUid || '').trim();
+    if (!uid || !window.db?.collection) return null;
+
+    const directRef = window.db.collection('charges').doc(buildOnboardingDepositChargeId(uid));
+    try {
+        const directSnap = await directRef.get();
+        if (directSnap.exists) {
+            const directData = directSnap.data() || {};
+            if (isOnboardingDepositCharge(directData)) {
+                return { ref: directRef, data: { id: directSnap.id, ...directData } };
+            }
+        }
+    } catch (error) {
+        console.warn('Failed to load direct onboarding deposit charge during tenant reassignment:', error);
+    }
+
+    try {
+        const tenantChargesSnap = await window.db.collection('charges').where('tenantUid', '==', uid).get();
+        const onboardingDepositDoc = tenantChargesSnap.docs.find((doc) => isOnboardingDepositCharge(doc.data() || {}));
+        if (!onboardingDepositDoc) return null;
+        return {
+            ref: onboardingDepositDoc.ref,
+            data: { id: onboardingDepositDoc.id, ...(onboardingDepositDoc.data() || {}) },
+        };
+    } catch (error) {
+        console.warn('Failed to query onboarding deposit charges during tenant reassignment:', error);
+        return null;
+    }
+}
+
+function buildDepositChargeTopUpPayload(existingCharge, nextRent, nextRoom) {
+    if (!existingCharge || isVoidChargeStatus(existingCharge?.status) || !isOnboardingDepositCharge(existingCharge)) {
+        return null;
+    }
+
+    const currentAmountDue = toRentNumber(existingCharge?.amountDue, 0);
+    const targetAmountDue = toRentNumber(nextRent, currentAmountDue);
+    if (targetAmountDue <= currentAmountDue + 0.0001) return null;
+
+    const amountPaid = toRentNumber(existingCharge?.amountPaid, 0);
+    const balance = Number(Math.max(0, targetAmountDue - amountPaid).toFixed(2));
+    const payload = {
+        amountDue: Number(targetAmountDue.toFixed(2)),
+        amountPaid: Number(amountPaid.toFixed(2)),
+        balance,
+        status: deriveChargeStatusForTenantEdit({
+            status: existingCharge?.status,
+            amountDue: targetAmountDue,
+            amountPaid,
+            balance,
+            dueDate: existingCharge?.dueDate,
+        }),
+        room: String(nextRoom || existingCharge?.room || '').trim(),
+        updatedAt: getServerTimestampValue(),
+    };
+
+    const actorUid = String(window.auth?.currentUser?.uid || '').trim();
+    if (actorUid) payload.updatedBy = actorUid;
+
+    return payload;
+}
+
 function buildTenantDisplayName(record) {
     const firstName = String(record?.firstName || '').trim();
     const lastName = String(record?.lastName || '').trim();
@@ -260,11 +490,13 @@ function buildTenantDisplayName(record) {
     return fullName || String(record?.fullName || record?.email || 'Tenant').trim() || 'Tenant';
 }
 
-function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
+function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom, previousRent, nextRent }) {
     if (!tenantState?.pushAdminRecentActivity) return false;
 
     const previous = String(previousRoom || '').trim();
     const next = String(nextRoom || '').trim();
+    const safePreviousRent = toRentNumber(previousRent, 0);
+    const safeNextRent = toRentNumber(nextRent, safePreviousRent);
     if (previous === next) return false;
 
     const tenantName = buildTenantDisplayName(tenant);
@@ -278,8 +510,8 @@ function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
             targetType: 'tenant',
             targetId: String(tenant?.uid || tenant?.id || ''),
             targetLabel: tenantName,
-            before: { room: previous },
-            after: { room: next },
+            before: { room: previous, rent: safePreviousRent },
+            after: { room: next, rent: safeNextRent },
         };
         if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
         else tenantState.pushAdminRecentActivity(entry);
@@ -295,8 +527,8 @@ function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
             targetType: 'tenant',
             targetId: String(tenant?.uid || tenant?.id || ''),
             targetLabel: tenantName,
-            before: { room: previous },
-            after: { room: next },
+            before: { room: previous, rent: safePreviousRent },
+            after: { room: next, rent: safeNextRent },
         };
         if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
         else tenantState.pushAdminRecentActivity(entry);
@@ -311,8 +543,8 @@ function logTenantRoomRecentActivity({ tenant, previousRoom, nextRoom }) {
         targetType: 'tenant',
         targetId: String(tenant?.uid || tenant?.id || ''),
         targetLabel: tenantName,
-        before: { room: previous },
-        after: { room: next },
+        before: { room: previous, rent: safePreviousRent },
+        after: { room: next, rent: safeNextRent },
     };
     if (typeof tenantState?.recordAuditLog === 'function') tenantState.recordAuditLog(entry);
     else tenantState.pushAdminRecentActivity(entry);
@@ -363,11 +595,37 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
     if (!window.db?.collection) return;
 
     const updatedAt = getServerTimestampValue();
-    const rent = toRentNumber(nextTenant?.rent, previousTenant?.rent);
-    const room = String(nextTenant?.room || '').trim();
+    const previousRoom = getTenantAssignedRoom(previousTenant);
+    const previousRent = getTenantAssignedRent(previousTenant, 0);
+    const rent = getTenantAssignedRent(nextTenant, previousRent);
+    const room = getTenantAssignedRoom(nextTenant);
     const checkin = String(nextTenant?.checkin || nextTenant?.checkIn || '').trim();
     const leaseEnd = String(nextTenant?.leaseEnd || '').trim();
     const duration = String(nextTenant?.duration || '').trim();
+    const roomChanged = previousRoom !== room;
+    const tenantUid = String(previousTenant?.uid || '').trim();
+    const eligibleReceiptTypes = ['Monthly Rent'];
+    let onboardingDepositChargeUpdate = null;
+
+    if (roomChanged && previousRoom && room && tenantUid) {
+        const onboardingDepositCharge = await resolveOnboardingDepositCharge(tenantUid);
+        const nextDepositPayload = buildDepositChargeTopUpPayload(onboardingDepositCharge?.data, rent, room);
+        if (onboardingDepositCharge?.ref && nextDepositPayload) {
+            onboardingDepositChargeUpdate = {
+                ref: onboardingDepositCharge.ref,
+                payload: nextDepositPayload,
+            };
+            eligibleReceiptTypes.push('Deposit');
+        }
+    }
+
+    const roomReceiptTransition = buildPendingRoomReceiptTransition({
+        previousRoom,
+        nextRoom: room,
+        previousRent,
+        nextRent: rent,
+        eligibleReceiptTypes,
+    });
 
     const managedPayload = {
         room,
@@ -378,13 +636,16 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
         rent,
         updatedAt
     };
+    if (roomReceiptTransition) managedPayload.roomReceiptTransition = roomReceiptTransition;
+    else if (roomChanged) managedPayload.roomReceiptTransition = null;
 
     const managedRef = await resolveManagedTenantDocRef(previousTenant);
+    const batch = window.db.batch();
+
     if (managedRef) {
-        await managedRef.set(managedPayload, { merge: true });
+        batch.set(managedRef, managedPayload, { merge: true });
     }
 
-    const tenantUid = String(previousTenant?.uid || '').trim();
     if (tenantUid) {
         const tenantPayload = {
             room,
@@ -395,12 +656,25 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
             rent,
             updatedAt
         };
-        await window.db.collection('tenants').doc(tenantUid).set(tenantPayload, { merge: true });
+        if (roomReceiptTransition) tenantPayload.roomReceiptTransition = roomReceiptTransition;
+        else if (roomChanged) tenantPayload.roomReceiptTransition = null;
+        batch.set(window.db.collection('tenants').doc(tenantUid), tenantPayload, { merge: true });
     }
+
+    if (onboardingDepositChargeUpdate?.ref && onboardingDepositChargeUpdate?.payload) {
+        batch.set(onboardingDepositChargeUpdate.ref, onboardingDepositChargeUpdate.payload, { merge: true });
+    }
+
+    await batch.commit();
 
     if (managedRef) {
         nextTenant._docId = managedRef.id;
     }
+
+    return {
+        roomReceiptTransition,
+        depositChargeUpdated: Boolean(onboardingDepositChargeUpdate?.ref),
+    };
 }
 
 async function saveEditedTenant(updatedTenant) {
@@ -409,26 +683,34 @@ async function saveEditedTenant(updatedTenant) {
     if (index < 0) return false;
 
     const originalTenant = { ...tenants[index] };
-    const previousRoom = String(originalTenant?.room || '').trim();
+    const previousRoom = getTenantAssignedRoom(originalTenant);
+    const previousRent = getTenantAssignedRent(originalTenant, 0);
     const safeCheckin = String(updatedTenant?.checkin || updatedTenant?.checkIn || '').trim();
-    const safeRent = toRentNumber(updatedTenant?.rent, originalTenant?.rent);
+    const safeRent = getTenantAssignedRent(updatedTenant, previousRent);
 
     const nextTenant = {
         ...originalTenant,
-        room: String(updatedTenant?.room || '').trim(),
+        room: getTenantAssignedRoom(updatedTenant),
         checkin: safeCheckin,
         checkIn: safeCheckin,
         leaseEnd: String(updatedTenant?.leaseEnd || '').trim(),
         duration: String(updatedTenant?.duration || '').trim(),
-        rent: safeRent
+        rent: safeRent,
+        monthlyRent: safeRent,
     };
+    if (previousRoom !== nextTenant.room) delete nextTenant.roomReceiptTransition;
 
     tenants[index] = nextTenant;
     tenantState?.saveTenants?.(tenants);
     window.tenants = tenants;
 
     try {
-        await persistTenantEditToFirestore(originalTenant, nextTenant);
+        const persistResult = await persistTenantEditToFirestore(originalTenant, nextTenant);
+        if (persistResult?.roomReceiptTransition) {
+            nextTenant.roomReceiptTransition = persistResult.roomReceiptTransition;
+        } else if (previousRoom !== nextTenant.room) {
+            delete nextTenant.roomReceiptTransition;
+        }
 
         await syncRoomAvailabilityForTenantChange({
             previousRoom,
@@ -457,7 +739,9 @@ async function saveEditedTenant(updatedTenant) {
     const roomActivityLogged = logTenantRoomRecentActivity({
         tenant: nextTenant,
         previousRoom,
-        nextRoom: nextTenant.room
+        nextRoom: nextTenant.room,
+        previousRent,
+        nextRent: safeRent,
     });
 
     if (!roomActivityLogged && tenantState?.pushAdminRecentActivity) {
@@ -491,7 +775,8 @@ function syncTenantStatusToPayments(tenant) {
 
 window.openEditTenantModal = function (tenantData) {
     const tenantCheckin = String(tenantData?.checkin || tenantData?.checkIn || '').trim();
-    const tenantRent = toRentNumber(tenantData?.rent, 0);
+    const tenantRent = getTenantAssignedRent(tenantData, 0);
+    const tenantRoom = getTenantAssignedRoom(tenantData);
 
     const formHtml = `
         <form id="editTenantForm" autocomplete="off" class="tenant-edit-form">
@@ -573,7 +858,7 @@ window.openEditTenantModal = function (tenantData) {
     const leaseEndInput = overlay.querySelector('#editLeaseEndDate');
     const durationInput = overlay.querySelector('#editLeaseDuration');
 
-    populateRoomSelect(roomSelect, tenantData?.room);
+    populateRoomSelect(roomSelect, tenantRoom);
 
     function refreshDuration() {
         const nextDuration = calculateLeaseDurationDays(checkinInput?.value, leaseEndInput?.value);

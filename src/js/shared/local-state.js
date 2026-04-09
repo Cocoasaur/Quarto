@@ -370,11 +370,13 @@
         const explicit = String(entry?.targetLabel || '').trim();
         const normalizedAction = normalizeAuditAction(action);
         const normalizedTargetType = String(targetType || '').trim().toLowerCase();
-        const supportTicketSubject = getAuditSnapshotCandidateValue(entry, ['subject']);
-        const announcementSubject = getAuditSnapshotCandidateValue(entry, ['subject']);
+
+        if (normalizedAction.startsWith('announcement') || normalizedTargetType === 'announcement') {
+            return 'Announcement';
+        }
 
         if (normalizedAction.startsWith('support_ticket') || normalizedTargetType === 'support_ticket') {
-            return supportTicketSubject || explicit || 'Support Ticket';
+            return 'Ticket';
         }
 
         if (normalizedAction.startsWith('promissory') || normalizedTargetType === 'promissory_request') {
@@ -395,10 +397,6 @@
 
         if (normalizedAction.startsWith('room_') || normalizedTargetType === 'room') {
             return formatRoomTargetLabel(entry);
-        }
-
-        if (normalizedAction.startsWith('announcement') || normalizedTargetType === 'announcement') {
-            return announcementSubject || explicit || 'Announcement';
         }
 
         if (normalizedAction.startsWith('settings_') || normalizedTargetType === 'settings') {
