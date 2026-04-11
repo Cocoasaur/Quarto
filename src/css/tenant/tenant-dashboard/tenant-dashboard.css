@@ -587,3 +587,125 @@
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
 }
+
+/* ============================================
+   SYSTEM NOTIFICATIONS
+   ============================================ */
+
+.notifications-row {
+    grid-column: 1 / -1;
+}
+
+.notifications-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.notifications-header h3 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--text-dark);
+}
+
+.notification-badge {
+    background: #ef4444;
+    color: white;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.notification-list {
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.notification-item {
+    display: flex;
+    gap: 12px;
+    padding: 14px 16px;
+    border-left: 3px solid #e5e7eb;
+    margin-bottom: 12px;
+    border-radius: 0 8px 8px 0;
+    background: #f9fafb;
+    transition: background-color 0.15s ease;
+    cursor: default;
+}
+
+.notification-item.notif-unread {
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    cursor: pointer;
+}
+
+.notification-item.notif-unread:hover {
+    background: #f0fdf4;
+}
+
+.notification-item.notif-payment { border-left-color: #10b981; }
+.notification-item.notif-reminder { border-left-color: #f59e0b; }
+.notification-item.notif-overdue { border-left-color: #ef4444; }
+.notification-item.notif-general { border-left-color: #3b82f6; }
+
+.notification-item-icon {
+    font-size: 20px;
+    flex-shrink: 0;
+}
+
+.notification-item-content {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+
+.notification-item-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.notification-type-badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.notification-type-badge.notif-payment { background: #d1fae5; color: #065f46; }
+.notification-type-badge.notif-reminder { background: #fef3c7; color: #92400e; }
+.notification-type-badge.notif-overdue { background: #fee2e2; color: #991b1b; }
+.notification-type-badge.notif-general { background: #dbeafe; color: #1e40af; }
+
+.notification-date {
+    font-size: 11px;
+    color: var(--text-gray);
+    margin-left: auto;
+}
+
+.notification-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin: 0 0 4px 0;
+}
+
+.notification-message {
+    font-size: 13px;
+    color: var(--text-gray);
+    line-height: 1.4;
+    margin: 0;
+}
+
+.notif-email-badge {
+    font-size: 12px;
+}

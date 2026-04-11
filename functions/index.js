@@ -1,4 +1,6 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
+const nodemailer = require("nodemailer");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
@@ -19,6 +21,10 @@ const COLLECTIONS = {
   PAYMENT_AUDIT: "payment_audit",
   SETTINGS: "settings",
   META: "_meta",
+  TENANT_NOTIFICATIONS: "tenant_notifications",
+  ARCHIVED_TENANT_DATA: "archived_tenant_data",
+  PUBLIC_SETTINGS: "public_settings",
+  NOTIFICATION_SETTINGS: "notification_settings",
 };
 const PENDING_APPLICATION_COLLECTIONS = [COLLECTIONS.PENDING_APPLICATION];
 const PAYMENT_METHODS = new Set(["Cash", "GCash", "Bank", "Other"]);
@@ -2201,5 +2207,718 @@ exports.migratePaymentsToV2 = onCall({ region: REGION }, async (request) => {
     paymentEventsCreated,
     tenantStatusesUpdated,
     warnings: warnings.slice(0, 30),
+  };
+});
+
+// ══════════════════════════════════════════════════════════
+// EMAIL & NOTIFICATION ENGINE
+// ══════════════════════════════════════════════════════════
+
+let cachedTransporter = null;
+
+async function getEmailTransporter() {
+  if (cachedTransporter) return cachedTransporter;
+
+  const settingsSnap = await db.collection(COLLECTIONS.SETTINGS).doc("email").get();
+  const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
+
+  const host = normalizeText(settings.smtpHost || process.env.SMTP_HOST, 200) || "smtp.gmail.com";
+  const port = normalizeNumber(settings.smtpPort || process.env.SMTP_PORT, 587);
+  const secure = port === 465;
+  const user = normalizeText(settings.smtpUser || process.env.SMTP_USER, 200);
+  const pass = normalizeText(settings.smtpPass || process.env.SMTP_PASS, 200);
+
+  if (!user || !pass) {
+    logger.warn("Email SMTP credentials not configured. Skipping email send.");
+    return null;
+  }
+
+  cachedTransporter = nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass },
+    pool: true,
+    maxConnections: 3,
+  });
+
+  return cachedTransporter;
+}
+
+async function getPropertyName() {
+  try {
+    const snap = await db.collection(COLLECTIONS.PUBLIC_SETTINGS).doc("property").get();
+    if (snap.exists) {
+      return normalizeText(snap.data()?.propertyName, 120) || "Quarto Boarding House";
+    }
+  } catch (error) {
+    logger.warn("Could not read property name for email template.", { error: error?.message });
+  }
+  return "Quarto Boarding House";
+}
+
+async function getNotificationSettings() {
+  try {
+    const snap = await db.collection(COLLECTIONS.SETTINGS).doc("notifications").get();
+    if (snap.exists) return snap.data() || {};
+  } catch (error) {
+    logger.warn("Could not read notification settings.", { error: error?.message });
+  }
+  return {
+    emailEnabled: true,
+    autoNotifyOnPayment: true,
+    dueReminderEnabled: true,
+    dueReminderDays: 3,
+  };
+}
+
+function buildEmailHtml({ propertyName, title, greeting, bodyLines, footerText }) {
+  const safePropertyName = normalizeText(propertyName, 120) || "Quarto Boarding House";
+  const safeTitle = normalizeText(title, 200) || "Notification";
+  const safeGreeting = normalizeText(greeting, 200) || "Hello,";
+  const lines = Array.isArray(bodyLines) ? bodyLines : [];
+  const safeFooter = normalizeText(footerText, 300) || `Thank you, ${safePropertyName} Management`;
+
+  const bodyHtml = lines
+    .map((line) => {
+      if (typeof line === "object" && line.label && line.value !== undefined) {
+        return `<tr><td style="padding:6px 12px;color:#64748b;font-size:14px;">${line.label}</td><td style="padding:6px 12px;font-weight:600;font-size:14px;color:#1e293b;">${line.value}</td></tr>`;
+      }
+      return `<tr><td colspan="2" style="padding:6px 12px;font-size:14px;color:#334155;">${String(line || "")}</td></tr>`;
+    })
+    .join("");
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Roboto,Arial,sans-serif;">
+  <div style="max-width:560px;margin:24px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
+    <div style="background:linear-gradient(135deg,#0284c7,#0369a1);padding:24px 28px;">
+      <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:700;">${safePropertyName}</h1>
+      <p style="margin:6px 0 0;color:#bae6fd;font-size:13px;">${safeTitle}</p>
+    </div>
+    <div style="padding:24px 28px;">
+      <p style="margin:0 0 16px;font-size:15px;color:#334155;">${safeGreeting}</p>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">${bodyHtml}</table>
+    </div>
+    <div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;">
+      <p style="margin:0;font-size:12px;color:#94a3b8;text-align:center;">${safeFooter}</p>
+    </div>
+  </div>
+</body>
+</html>
+`.trim();
+}
+
+function formatCurrencyPHP(value) {
+  const amount = Math.max(0, normalizeNumber(value, 0));
+  return `₱${amount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatDateReadable(ymd) {
+  const match = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return String(ymd || "N/A");
+  const dateObj = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(dateObj);
+}
+
+async function sendEmailNotification({ to, subject, html }) {
+  const transporter = await getEmailTransporter();
+  if (!transporter) {
+    return { sent: false, error: "SMTP not configured" };
+  }
+
+  const from = normalizeText(transporter.options?.auth?.user, 200) || "noreply@quarto.app";
+
+  try {
+    await transporter.sendMail({ from, to, subject, html });
+    return { sent: true, error: "" };
+  } catch (error) {
+    logger.error("Failed to send email notification.", { to, subject, error: error?.message });
+    return { sent: false, error: error?.message || String(error) };
+  }
+}
+
+async function createTenantNotification({
+  tenantUid,
+  tenantEmail,
+  tenantName,
+  type,
+  title,
+  message,
+  metadata = {},
+  emailSent = false,
+  emailError = "",
+  createdBy = "system",
+}) {
+  const notifRef = db.collection(COLLECTIONS.TENANT_NOTIFICATIONS).doc();
+  const payload = {
+    id: notifRef.id,
+    tenantUid: normalizeText(tenantUid, 160),
+    tenantEmail: normalizeEmail(tenantEmail),
+    tenantName: normalizeText(tenantName, 160),
+    type: normalizeText(type, 40) || "general",
+    title: normalizeText(title, 200),
+    message: normalizeText(message, 1000),
+    metadata: metadata || {},
+    emailSent: Boolean(emailSent),
+    emailError: normalizeText(emailError, 300),
+    read: false,
+    createdAt: FieldValue.serverTimestamp(),
+    createdBy: normalizeText(createdBy, 160),
+  };
+
+  await notifRef.set(payload);
+  return payload;
+}
+
+// ── Payment Notification (semi-automated, admin-triggered) ──
+
+exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+  await assertAdmin(request.auth.uid);
+
+  const tenantUid = normalizeText(request.data?.tenantUid, 160);
+  const paymentId = normalizeText(request.data?.paymentId, 160);
+  const totalAmount = normalizeNumber(request.data?.totalAmount, 0);
+  const method = normalizeText(request.data?.method, 40) || "Cash";
+  const paidOn = normalizeText(request.data?.paidOn, 20) || getCurrentYmdInTimezone();
+  const remainingBalance = normalizeNumber(request.data?.remainingBalance, 0);
+  const tenantStatus = normalizeText(request.data?.tenantStatus, 40) || "Pending";
+
+  if (!tenantUid) {
+    throw new HttpsError("invalid-argument", "tenantUid is required.");
+  }
+
+  const settings = await getNotificationSettings();
+  const tenantProfile = await resolveManagedTenantByUid(tenantUid);
+  const tenantName = composeTenantDisplayName(tenantProfile || {});
+  const tenantEmail = normalizeEmail(tenantProfile?.email || request.data?.tenantEmail);
+  const propertyName = await getPropertyName();
+
+  const notifTitle = "Payment Confirmed";
+  const notifMessage = `Your payment of ${formatCurrencyPHP(totalAmount)} via ${method} on ${formatDateReadable(paidOn)} has been confirmed.${remainingBalance > 0 ? ` Remaining balance: ${formatCurrencyPHP(remainingBalance)}.` : " Your account is fully paid."}`;
+
+  let emailResult = { sent: false, error: "Email disabled" };
+
+  if (settings.emailEnabled !== false && tenantEmail) {
+    const html = buildEmailHtml({
+      propertyName,
+      title: "Payment Confirmation",
+      greeting: `Hi ${normalizeText(tenantProfile?.firstName, 80) || "Tenant"},`,
+      bodyLines: [
+        { label: "Amount Paid", value: formatCurrencyPHP(totalAmount) },
+        { label: "Payment Method", value: method },
+        { label: "Date", value: formatDateReadable(paidOn) },
+        { label: "Remaining Balance", value: remainingBalance > 0 ? formatCurrencyPHP(remainingBalance) : "₱0.00 (Fully Paid)" },
+        { label: "Account Status", value: tenantStatus },
+      ],
+      footerText: `This is an automated notification from ${propertyName}. If you have questions, please contact your admin.`,
+    });
+
+    emailResult = await sendEmailNotification({
+      to: tenantEmail,
+      subject: `${propertyName} — Payment Confirmed (${formatCurrencyPHP(totalAmount)})`,
+      html,
+    });
+  }
+
+  const notification = await createTenantNotification({
+    tenantUid,
+    tenantEmail,
+    tenantName,
+    type: "payment_confirmed",
+    title: notifTitle,
+    message: notifMessage,
+    metadata: { paymentId, totalAmount, method, paidOn, remainingBalance, tenantStatus },
+    emailSent: emailResult.sent,
+    emailError: emailResult.error,
+    createdBy: request.auth.uid,
+  });
+
+  logger.info("Payment notification sent.", {
+    tenantUid,
+    paymentId,
+    emailSent: emailResult.sent,
+    notificationId: notification.id,
+  });
+
+  return {
+    ok: true,
+    notificationId: notification.id,
+    emailSent: emailResult.sent,
+    emailError: emailResult.error,
+  };
+});
+
+// ── Scheduled Due Date Reminders (3-day advance, runs daily) ──
+
+exports.checkDueReminders = onSchedule(
+  {
+    schedule: "0 8 * * *",
+    timeZone: DEFAULT_TIMEZONE,
+    region: REGION,
+  },
+  async () => {
+    const settings = await getNotificationSettings();
+    if (settings.dueReminderEnabled === false) {
+      logger.info("Due date reminders are disabled. Skipping.");
+      return;
+    }
+
+    const reminderDays = Math.max(1, Math.min(14, normalizeNumber(settings.dueReminderDays, 3)));
+    const todayYmd = getCurrentYmdInTimezone();
+
+    // Calculate the target date (N days from today)
+    const todayParts = todayYmd.split("-").map(Number);
+    const targetDate = new Date(Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]));
+    targetDate.setUTCDate(targetDate.getUTCDate() + reminderDays);
+    const targetYmd = `${targetDate.getUTCFullYear()}-${String(targetDate.getUTCMonth() + 1).padStart(2, "0")}-${String(targetDate.getUTCDate()).padStart(2, "0")}`;
+
+    logger.info("Checking due reminders.", { todayYmd, targetYmd, reminderDays });
+
+    // Read reminder state to avoid duplicates
+    const stateRef = db.collection(COLLECTIONS.META).doc("due_reminders_state");
+    const stateSnap = await stateRef.get();
+    const stateData = stateSnap.exists ? stateSnap.data() || {} : {};
+    const processedIds = new Set(Array.isArray(stateData.processedChargeIds) ? stateData.processedChargeIds : []);
+    const lastRunDate = normalizeText(stateData.lastRunDate, 20);
+
+    // If run date changed, clear processed set for fresh cycle
+    if (lastRunDate !== todayYmd) {
+      processedIds.clear();
+    }
+
+    // Single query for all active managed tenants
+    const tenantsSnap = await db.collection(COLLECTIONS.MANAGED_TENANTS).get();
+    const tenantsByUid = new Map();
+    tenantsSnap.docs.forEach((doc) => {
+      const data = doc.data() || {};
+      const uid = normalizeText(data.uid, 160);
+      if (!uid) return;
+      const status = String(data.status || data.paymentStatus || "").trim().toLowerCase();
+      if (status === "past" || status === "inactive" || status === "deleted") return;
+      tenantsByUid.set(uid, { _docId: doc.id, ...data });
+    });
+
+    // Single query for all charges
+    const chargesSnap = await db.collection(COLLECTIONS.CHARGES).get();
+    const chargesToNotify = [];
+
+    chargesSnap.docs.forEach((doc) => {
+      const charge = { id: doc.id, ...(doc.data() || {}) };
+      const chargeUid = normalizeText(charge.tenantUid, 160);
+      const dueDate = normalizeYmd(charge.dueDate);
+      const balance = Math.max(0, normalizeNumber(charge.balance, normalizeNumber(charge.amountDue, 0) - normalizeNumber(charge.amountPaid, 0)));
+
+      if (!chargeUid || !dueDate || balance <= 0) return;
+      if (isVoidStatus(charge.status)) return;
+      if (dueDate !== targetYmd) return;
+      if (processedIds.has(doc.id)) return;
+      if (!tenantsByUid.has(chargeUid)) return;
+
+      chargesToNotify.push({ charge, tenant: tenantsByUid.get(chargeUid) });
+    });
+
+    if (chargesToNotify.length === 0) {
+      logger.info("No charges due in target window. Nothing to notify.", { targetYmd });
+      await stateRef.set({ lastRunDate: todayYmd, processedChargeIds: [...processedIds], updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return;
+    }
+
+    const propertyName = await getPropertyName();
+    let emailsSent = 0;
+    let notificationsCreated = 0;
+    const newProcessedIds = [...processedIds];
+
+    // Group charges by tenant to avoid multiple emails per tenant
+    const chargesByTenant = new Map();
+    chargesToNotify.forEach(({ charge, tenant }) => {
+      const uid = normalizeText(charge.tenantUid, 160);
+      if (!chargesByTenant.has(uid)) {
+        chargesByTenant.set(uid, { tenant, charges: [] });
+      }
+      chargesByTenant.get(uid).charges.push(charge);
+    });
+
+    for (const [tenantUid, { tenant, charges }] of chargesByTenant) {
+      const tenantName = composeTenantDisplayName(tenant);
+      const tenantEmail = normalizeEmail(tenant.email);
+      const firstName = normalizeText(tenant.firstName, 80) || "Tenant";
+
+      const totalDue = charges.reduce((sum, c) => sum + Math.max(0, normalizeNumber(c.balance, 0)), 0);
+      const dueDate = normalizeYmd(charges[0]?.dueDate);
+
+      const notifTitle = `Payment Due in ${reminderDays} Day${reminderDays > 1 ? "s" : ""}`;
+      const notifMessage = `You have ${charges.length} charge${charges.length > 1 ? "s" : ""} totaling ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}. Please prepare your payment to avoid late fees.`;
+
+      let emailResult = { sent: false, error: "" };
+
+      if (settings.emailEnabled !== false && tenantEmail) {
+        const bodyLines = [
+          { label: "Due Date", value: formatDateReadable(dueDate) },
+          { label: "Total Amount Due", value: formatCurrencyPHP(totalDue) },
+          { label: "Number of Charges", value: String(charges.length) },
+          `Please settle your payment on or before ${formatDateReadable(dueDate)} to avoid penalties.`,
+        ];
+
+        const html = buildEmailHtml({
+          propertyName,
+          title: `Payment Reminder — Due in ${reminderDays} Day${reminderDays > 1 ? "s" : ""}`,
+          greeting: `Hi ${firstName},`,
+          bodyLines,
+          footerText: `This is an automated reminder from ${propertyName}. If you've already made your payment, please disregard this email.`,
+        });
+
+        emailResult = await sendEmailNotification({
+          to: tenantEmail,
+          subject: `${propertyName} — Payment Reminder: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`,
+          html,
+        });
+
+        if (emailResult.sent) emailsSent += 1;
+      }
+
+      await createTenantNotification({
+        tenantUid,
+        tenantEmail,
+        tenantName,
+        type: "due_reminder",
+        title: notifTitle,
+        message: notifMessage,
+        metadata: {
+          dueDate,
+          totalDue,
+          chargeCount: charges.length,
+          chargeIds: charges.map((c) => c.id),
+          reminderDays,
+        },
+        emailSent: emailResult.sent,
+        emailError: emailResult.error,
+        createdBy: "system",
+      });
+
+      notificationsCreated += 1;
+      charges.forEach((c) => newProcessedIds.push(c.id));
+    }
+
+    // Update state
+    await stateRef.set(
+      {
+        lastRunDate: todayYmd,
+        processedChargeIds: newProcessedIds,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    logger.info("Due reminder check completed.", {
+      targetYmd,
+      tenantsNotified: notificationsCreated,
+      emailsSent,
+      chargesProcessed: chargesToNotify.length,
+    });
+  }
+);
+
+// ── Mark Notification Read (tenant-callable) ──
+
+exports.markNotificationRead = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+
+  const notificationId = normalizeText(request.data?.notificationId, 160);
+  if (!notificationId) {
+    throw new HttpsError("invalid-argument", "notificationId is required.");
+  }
+
+  const notifRef = db.collection(COLLECTIONS.TENANT_NOTIFICATIONS).doc(notificationId);
+  const notifSnap = await notifRef.get();
+
+  if (!notifSnap.exists) {
+    throw new HttpsError("not-found", "Notification not found.");
+  }
+
+  const notifData = notifSnap.data() || {};
+  if (notifData.tenantUid !== request.auth.uid) {
+    throw new HttpsError("permission-denied", "You can only mark your own notifications as read.");
+  }
+
+  await notifRef.set({ read: true, readAt: FieldValue.serverTimestamp() }, { merge: true });
+
+  return { ok: true };
+});
+
+// ══════════════════════════════════════════════════════════
+// TENANT DATA ARCHIVAL & RESTORATION
+// ══════════════════════════════════════════════════════════
+
+exports.archiveTenantData = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+  await assertAdmin(request.auth.uid);
+
+  const tenantUid = normalizeText(request.data?.tenantUid, 160);
+  if (!tenantUid) {
+    throw new HttpsError("invalid-argument", "tenantUid is required.");
+  }
+
+  // Gather tenant data
+  const tenantProfile = await resolveManagedTenantByUid(tenantUid);
+  if (!tenantProfile) {
+    throw new HttpsError("not-found", "Managed tenant not found.");
+  }
+
+  const tenantName = composeTenantDisplayName(tenantProfile);
+  const tenantEmail = normalizeEmail(tenantProfile.email);
+
+  // Snapshot payments
+  const paymentsSnap = await db.collection(COLLECTIONS.PAYMENTS).where("tenantUid", "==", tenantUid).get();
+  const previousPayments = paymentsSnap.docs.map((doc) => {
+    const data = doc.data() || {};
+    // Convert Timestamps to ISO strings for serialization
+    const serialized = {};
+    Object.entries(data).forEach(([key, val]) => {
+      if (val && typeof val.toDate === "function") {
+        serialized[key] = val.toDate().toISOString();
+      } else {
+        serialized[key] = val;
+      }
+    });
+    return { _docId: doc.id, ...serialized };
+  });
+
+  // Snapshot charges
+  const chargesSnap = await db.collection(COLLECTIONS.CHARGES).where("tenantUid", "==", tenantUid).get();
+  const previousCharges = chargesSnap.docs.map((doc) => {
+    const data = doc.data() || {};
+    const serialized = {};
+    Object.entries(data).forEach(([key, val]) => {
+      if (val && typeof val.toDate === "function") {
+        serialized[key] = val.toDate().toISOString();
+      } else {
+        serialized[key] = val;
+      }
+    });
+    return { _docId: doc.id, ...serialized };
+  });
+
+  // Save archive
+  const archiveRef = db.collection(COLLECTIONS.ARCHIVED_TENANT_DATA).doc(tenantUid);
+  await archiveRef.set({
+    tenantUid,
+    tenantEmail,
+    tenantName,
+    previousRoom: normalizeText(tenantProfile.room, 80),
+    previousRent: normalizeNumber(tenantProfile.rent, 0),
+    previousPayments,
+    previousCharges,
+    previousProfile: {
+      firstName: normalizeText(tenantProfile.firstName, 80),
+      lastName: normalizeText(tenantProfile.lastName, 80),
+      phone: normalizeText(tenantProfile.phone, 40),
+      checkin: normalizeText(tenantProfile.checkin, 40),
+      leaseEnd: normalizeText(tenantProfile.leaseEnd, 40),
+    },
+    archivedAt: FieldValue.serverTimestamp(),
+    archivedBy: request.auth.uid,
+    restoredAt: null,
+    status: "archived",
+  });
+
+  // Set tenant status to inactive
+  const managedSnap = await db.collection(COLLECTIONS.MANAGED_TENANTS).where("uid", "==", tenantUid).limit(5).get();
+  const batch = db.batch();
+  managedSnap.docs.forEach((doc) => {
+    batch.set(doc.ref, {
+      status: "Past",
+      paymentStatus: "Archived",
+      archivedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: request.auth.uid,
+    }, { merge: true });
+  });
+  await batch.commit();
+
+  logger.info("Tenant data archived.", {
+    tenantUid,
+    tenantName,
+    paymentsArchived: previousPayments.length,
+    chargesArchived: previousCharges.length,
+    adminUid: request.auth.uid,
+  });
+
+  return {
+    ok: true,
+    tenantUid,
+    tenantName,
+    paymentsArchived: previousPayments.length,
+    chargesArchived: previousCharges.length,
+  };
+});
+
+exports.restoreTenantData = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+  await assertAdmin(request.auth.uid);
+
+  const tenantUid = normalizeText(request.data?.tenantUid, 160);
+  const restorePayments = request.data?.restorePayments !== false;
+
+  if (!tenantUid) {
+    throw new HttpsError("invalid-argument", "tenantUid is required.");
+  }
+
+  const archiveRef = db.collection(COLLECTIONS.ARCHIVED_TENANT_DATA).doc(tenantUid);
+  const archiveSnap = await archiveRef.get();
+
+  if (!archiveSnap.exists) {
+    throw new HttpsError("not-found", "No archived data found for this tenant.");
+  }
+
+  const archiveData = archiveSnap.data() || {};
+  if (archiveData.status === "restored") {
+    return {
+      ok: true,
+      alreadyRestored: true,
+      tenantUid,
+    };
+  }
+
+  // Reactivate managed tenant
+  const managedSnap = await db.collection(COLLECTIONS.MANAGED_TENANTS).where("uid", "==", tenantUid).limit(5).get();
+  const batch = db.batch();
+
+  if (managedSnap.empty) {
+    // Recreate managed tenant from archive
+    const managedRef = db.collection(COLLECTIONS.MANAGED_TENANTS).doc(tenantUid);
+    batch.set(managedRef, {
+      uid: tenantUid,
+      email: normalizeEmail(archiveData.tenantEmail),
+      firstName: normalizeText(archiveData.previousProfile?.firstName, 80),
+      lastName: normalizeText(archiveData.previousProfile?.lastName, 80),
+      phone: normalizeText(archiveData.previousProfile?.phone, 40),
+      room: normalizeText(archiveData.previousRoom, 80),
+      rent: normalizeNumber(archiveData.previousRent, 0),
+      status: "Active",
+      paymentStatus: "Pending",
+      restoredAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: request.auth.uid,
+    });
+  } else {
+    managedSnap.docs.forEach((doc) => {
+      batch.set(doc.ref, {
+        status: "Active",
+        paymentStatus: "Pending",
+        restoredAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedBy: request.auth.uid,
+      }, { merge: true });
+    });
+  }
+
+  // Restore charges if requested
+  let chargesRestored = 0;
+  if (restorePayments && Array.isArray(archiveData.previousCharges)) {
+    for (const charge of archiveData.previousCharges) {
+      const chargeId = normalizeText(charge?._docId || charge?.id, 160);
+      if (!chargeId) continue;
+      const chargeRef = db.collection(COLLECTIONS.CHARGES).doc(chargeId);
+      const existingSnap = await chargeRef.get();
+      if (!existingSnap.exists) {
+        const { _docId, ...chargeData } = charge;
+        batch.set(chargeRef, {
+          ...chargeData,
+          restoredAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: request.auth.uid,
+        });
+        chargesRestored += 1;
+      }
+    }
+  }
+
+  // Mark archive as restored
+  batch.set(archiveRef, {
+    status: "restored",
+    restoredAt: FieldValue.serverTimestamp(),
+    restoredBy: request.auth.uid,
+  }, { merge: true });
+
+  await batch.commit();
+
+  // Recompute payment status
+  try {
+    await recomputeTenantPaymentStatusByUid(tenantUid, request.auth.uid);
+  } catch (error) {
+    logger.warn("Could not recompute payment status after restore.", { tenantUid, error: error?.message });
+  }
+
+  logger.info("Tenant data restored.", {
+    tenantUid,
+    restorePayments,
+    chargesRestored,
+    adminUid: request.auth.uid,
+  });
+
+  return {
+    ok: true,
+    tenantUid,
+    alreadyRestored: false,
+    chargesRestored,
+  };
+});
+
+exports.getArchivedTenantData = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+  await assertAdmin(request.auth.uid);
+
+  const tenantUid = normalizeText(request.data?.tenantUid, 160);
+  const tenantEmail = normalizeEmail(request.data?.tenantEmail);
+
+  if (!tenantUid && !tenantEmail) {
+    throw new HttpsError("invalid-argument", "tenantUid or tenantEmail is required.");
+  }
+
+  let archiveData = null;
+
+  if (tenantUid) {
+    const snap = await db.collection(COLLECTIONS.ARCHIVED_TENANT_DATA).doc(tenantUid).get();
+    if (snap.exists) archiveData = snap.data();
+  }
+
+  if (!archiveData && tenantEmail) {
+    const querySnap = await db.collection(COLLECTIONS.ARCHIVED_TENANT_DATA)
+      .where("tenantEmail", "==", tenantEmail)
+      .limit(1)
+      .get();
+    if (!querySnap.empty) archiveData = querySnap.docs[0].data();
+  }
+
+  if (!archiveData) {
+    return { ok: true, found: false };
+  }
+
+  return {
+    ok: true,
+    found: true,
+    tenantUid: normalizeText(archiveData.tenantUid, 160),
+    tenantName: normalizeText(archiveData.tenantName, 160),
+    tenantEmail: normalizeEmail(archiveData.tenantEmail),
+    previousRoom: normalizeText(archiveData.previousRoom, 80),
+    previousRent: normalizeNumber(archiveData.previousRent, 0),
+    paymentsCount: Array.isArray(archiveData.previousPayments) ? archiveData.previousPayments.length : 0,
+    chargesCount: Array.isArray(archiveData.previousCharges) ? archiveData.previousCharges.length : 0,
+    archivedAt: archiveData.archivedAt,
+    status: normalizeText(archiveData.status, 20),
   };
 });

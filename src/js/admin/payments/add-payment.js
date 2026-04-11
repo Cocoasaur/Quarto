@@ -1821,6 +1821,35 @@
                         `Payment posted. Allocated: ${formatMoney(result.allocatedAmount || 0)}${(result.unappliedAmount || 0) > 0 ? `, Unapplied: ${formatMoney(result.unappliedAmount || 0)}` : ''}`,
                         'success'
                     );
+
+                    // Semi-automated payment notification (fire-and-forget)
+                    if (window.functions && result.paymentId) {
+                        try {
+                            const notifSettings = JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}');
+                            if (notifSettings.autoNotifyOnPayment !== false) {
+                                const sendNotif = window.functions.httpsCallable('sendPaymentNotification');
+                                sendNotif({
+                                    tenantUid,
+                                    paymentId: result.paymentId,
+                                    totalAmount: result.allocatedAmount || totalAmount,
+                                    method,
+                                    paidOn,
+                                    remainingBalance: result.unappliedAmount || 0,
+                                    tenantStatus: result.tenantStatus || 'Pending',
+                                    tenantEmail: selectedTenant?.email || '',
+                                }).then((notifResult) => {
+                                    if (notifResult?.data?.emailSent) {
+                                        console.info('Payment notification email sent to tenant.');
+                                    }
+                                }).catch((notifError) => {
+                                    console.warn('Payment notification failed (non-critical):', notifError?.message || notifError);
+                                });
+                            }
+                        } catch (notifError) {
+                            console.warn('Could not send payment notification:', notifError);
+                        }
+                    }
+
                     if (typeof state.refresh === 'function') {
                         await state.refresh();
                     }

@@ -17,6 +17,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (paymentSettingsForm) {
         paymentSettingsForm.addEventListener('submit', handlePaymentSettingsSave);
     }
+
+    const notificationSettingsForm = document.getElementById('notificationSettingsForm');
+    if (notificationSettingsForm) {
+        notificationSettingsForm.addEventListener('submit', handleNotificationSettingsSave);
+    }
 });
 
 function notify(message, type = 'info') {
@@ -163,6 +168,45 @@ async function loadSettings() {
             console.warn('Could not load payment settings from Firestore:', error);
         }
     }
+
+    // Notification Settings
+    const emailEnabledEl = document.getElementById('emailEnabled');
+    const autoNotifyEl = document.getElementById('autoNotifyOnPayment');
+    const dueReminderEnabledEl = document.getElementById('dueReminderEnabled');
+    const dueReminderDaysEl = document.getElementById('dueReminderDays');
+
+    const cachedNotifSettings = (() => {
+        try {
+            return JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {};
+        } catch {
+            return {};
+        }
+    })();
+
+    if (emailEnabledEl) emailEnabledEl.checked = cachedNotifSettings.emailEnabled !== false;
+    if (autoNotifyEl) autoNotifyEl.checked = cachedNotifSettings.autoNotifyOnPayment !== false;
+    if (dueReminderEnabledEl) dueReminderEnabledEl.checked = cachedNotifSettings.dueReminderEnabled !== false;
+    if (dueReminderDaysEl && cachedNotifSettings.dueReminderDays) {
+        dueReminderDaysEl.value = String(cachedNotifSettings.dueReminderDays);
+    }
+
+    if (window.db) {
+        try {
+            const notifSnap = await window.db.collection('settings').doc('notifications').get();
+            if (notifSnap.exists) {
+                const remote = notifSnap.data() || {};
+                if (emailEnabledEl) emailEnabledEl.checked = remote.emailEnabled !== false;
+                if (autoNotifyEl) autoNotifyEl.checked = remote.autoNotifyOnPayment !== false;
+                if (dueReminderEnabledEl) dueReminderEnabledEl.checked = remote.dueReminderEnabled !== false;
+                if (dueReminderDaysEl && remote.dueReminderDays) {
+                    dueReminderDaysEl.value = String(remote.dueReminderDays);
+                }
+                localStorage.setItem('quarto_notification_settings', JSON.stringify(remote));
+            }
+        } catch (error) {
+            console.warn('Could not load notification settings from Firestore:', error);
+        }
+    }
 }
 
 function handlePropertySave(e) {
@@ -238,4 +282,46 @@ function handlePaymentSettingsSave(e) {
         after: paymentSettings,
     });
     notify('Payment settings saved successfully!', 'success');
+}
+
+function handleNotificationSettingsSave(e) {
+    e.preventDefault();
+    const previousNotifSettings = (() => {
+        try {
+            return JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {};
+        } catch {
+            return {};
+        }
+    })();
+
+    const notifSettings = {
+        emailEnabled: document.getElementById('emailEnabled')?.checked ?? true,
+        autoNotifyOnPayment: document.getElementById('autoNotifyOnPayment')?.checked ?? true,
+        dueReminderEnabled: document.getElementById('dueReminderEnabled')?.checked ?? true,
+        dueReminderDays: Number(document.getElementById('dueReminderDays')?.value || 3),
+    };
+
+    localStorage.setItem('quarto_notification_settings', JSON.stringify(notifSettings));
+
+    if (window.db) {
+        window.db.collection('settings').doc('notifications').set({
+            ...notifSettings,
+            updatedAt: new Date().toISOString(),
+        }, { merge: true }).catch((error) => {
+            console.warn('Could not sync notification settings to Firestore:', error);
+        });
+    }
+
+    logRecentActivity({
+        action: 'settings_notifications_saved',
+        icon: '🔔',
+        summaryText: `Updated notification settings`,
+        details: `Updated notification settings: Email ${notifSettings.emailEnabled ? 'enabled' : 'disabled'}, Auto-notify ${notifSettings.autoNotifyOnPayment ? 'on' : 'off'}, Due reminders ${notifSettings.dueReminderEnabled ? 'on' : 'off'} (${notifSettings.dueReminderDays} days).`,
+        targetType: 'settings',
+        targetId: 'notifications',
+        targetLabel: 'Notification Settings',
+        before: previousNotifSettings,
+        after: notifSettings,
+    });
+    notify('Notification settings saved successfully!', 'success');
 }

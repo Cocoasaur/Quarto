@@ -91,6 +91,7 @@ function initTenantDashboard() {
             populateAnnouncements();
 
             await subscribeRealtimeBilling(user, tenantData);
+            subscribeToNotifications(user);
         } catch (error) {
             console.error('Error loading tenant dashboard:', error);
             showEmptyStates();
@@ -203,6 +204,137 @@ function clearBillingSubscriptions() {
         if (typeof unsubscribe === 'function') unsubscribe();
     });
     billingRealtimeUnsubs = [];
+}
+
+// =============================================
+// TENANT NOTIFICATIONS
+// =============================================
+
+let cachedNotifications = [];
+let notifUnsubscribe = null;
+
+function subscribeToNotifications(user) {
+    if (!window.db?.collection || !user?.uid) return;
+
+    if (typeof notifUnsubscribe === 'function') {
+        notifUnsubscribe();
+        notifUnsubscribe = null;
+    }
+
+    const notifRef = window.db.collection('tenant_notifications')
+        .where('tenantUid', '==', user.uid)
+        .orderBy('createdAt', 'desc')
+        .limit(20);
+
+    notifUnsubscribe = notifRef.onSnapshot((snapshot) => {
+        cachedNotifications = snapshot.docs.map((doc) => {
+            const data = doc.data() || {};
+            return {
+                id: doc.id,
+                ...data,
+                createdAt: data.createdAt?.toDate?.() ? data.createdAt.toDate().toISOString() : data.createdAt,
+            };
+        });
+        populateNotifications();
+    }, (error) => {
+        console.warn('Tenant notifications listener failed:', error);
+        cachedNotifications = [];
+        populateNotifications();
+    });
+}
+
+function getNotificationIcon(type) {
+    const icons = {
+        payment_confirmed: '✅',
+        due_reminder: '⏰',
+        overdue_notice: '🚨',
+        general: '📢',
+    };
+    return icons[type] || '🔔';
+}
+
+function getNotificationTypeLabel(type) {
+    const labels = {
+        payment_confirmed: 'Payment Confirmed',
+        due_reminder: 'Due Reminder',
+        overdue_notice: 'Overdue Notice',
+        general: 'General',
+    };
+    return labels[type] || 'Notification';
+}
+
+function getNotificationTypeClass(type) {
+    const classes = {
+        payment_confirmed: 'notif-payment',
+        due_reminder: 'notif-reminder',
+        overdue_notice: 'notif-overdue',
+        general: 'notif-general',
+    };
+    return classes[type] || 'notif-general';
+}
+
+function populateNotifications() {
+    const container = document.getElementById('tenantNotifications');
+    const badge = document.getElementById('tenantNotifBadge');
+    if (!container) return;
+
+    const unreadCount = cachedNotifications.filter((n) => !n.read).length;
+    if (badge) {
+        badge.textContent = String(unreadCount);
+        badge.style.display = unreadCount > 0 ? 'inline-flex' : 'none';
+    }
+
+    if (cachedNotifications.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <span class="empty-icon">🔔</span>
+                <p>No notifications at this time.</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = cachedNotifications.slice(0, 10).map((notif) => {
+        const typeClass = getNotificationTypeClass(notif.type);
+        const icon = getNotificationIcon(notif.type);
+        const typeLabel = getNotificationTypeLabel(notif.type);
+        const readClass = notif.read ? 'notif-read' : 'notif-unread';
+        const date = formatDate(notif.createdAt);
+        const emailBadge = notif.emailSent ? '<span class="notif-email-badge" title="Email sent">📧</span>' : '';
+
+        return `
+            <div class="notification-item ${typeClass} ${readClass}" data-notif-id="${notif.id}" data-notif-read="${notif.read}">
+                <div class="notification-item-icon">${icon}</div>
+                <div class="notification-item-content">
+                    <div class="notification-item-header">
+                        <span class="notification-type-badge ${typeClass}">${typeLabel}</span>
+                        <span class="notification-date">${date}</span>
+                        ${emailBadge}
+                    </div>
+                    <h4 class="notification-title">${notif.title || 'Notification'}</h4>
+                    <p class="notification-message">${notif.message || ''}</p>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    // Mark unread notifications as read on click
+    container.querySelectorAll('.notif-unread').forEach((el) => {
+        el.addEventListener('click', () => {
+            const notifId = el.dataset.notifId;
+            if (!notifId) return;
+            el.classList.remove('notif-unread');
+            el.classList.add('notif-read');
+
+            // Mark read via Firestore directly (tenant has update permission for read/readAt)
+            if (window.db) {
+                window.db.collection('tenant_notifications').doc(notifId).update({
+                    read: true,
+                    readAt: firebase.firestore.FieldValue.serverTimestamp(),
+                }).catch((err) => console.warn('Could not mark notification read:', err));
+            }
+        });
+    });
 }
 
 function renderBillingView(tenantData) {

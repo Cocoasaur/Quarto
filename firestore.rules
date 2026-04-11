@@ -382,6 +382,28 @@ service cloud.firestore {
           && resource.data.status == "pending");
     }
 
+    // TENANT NOTIFICATIONS (payment confirmations, due reminders, etc.)
+    match /tenant_notifications/{docId} {
+      allow read: if isAdmin()
+        || (isApprovedTenant() && resource.data.tenantUid == request.auth.uid);
+      allow update: if isApprovedTenant()
+        && resource.data.tenantUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read", "readAt"]);
+      allow create, delete: if isAdmin();
+    }
+
+    // ARCHIVED TENANT DATA (admin + cloud functions only)
+    match /archived_tenant_data/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // CHARGES
+    match /charges/{docId} {
+      allow read: if isAdmin()
+        || (isApprovedTenant() && resource.data.tenantUid == request.auth.uid);
+      allow write: if isAdmin();
+    }
+
     // DENY EVERYTHING ELSE
     match /{document=**} {
       allow read, write: if false;
