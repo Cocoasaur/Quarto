@@ -17,13 +17,16 @@
 
 <body>
     <main class="main-payments">
-        <div class="page-header">
+            <div class="page-header">
             <div class="title-group">
                 <h1 class="page-title">Payments</h1>
                 <p class="page-subtitle">Monitor whether tenants have paid or missed their bills and record completed
                     transactions.</p>
             </div>
             <div class="header-actions">
+                <div class="history-print-controls admin-history-print-controls" aria-label="Print payment history controls">
+                    <button id="adminPrintPaymentHistoryBtn" class="history-print-button" type="button">Print Payment History</button>
+                </div>
                 <button class="btn-primary" onclick="window.showAddPaymentModal()">+ Add Payment</button>
             </div>
         </div>
@@ -91,6 +94,7 @@
     <script src="../js/firebase-config.js"></script>
     <script src="../js/shared/payment-status-engine.js"></script>
     <script src="../js/shared/room-reassignment-receipts.js"></script>
+    <script src="../js/shared/payment-printing.js"></script>
 
     <script src="../js/admin/payments/payments-simplified.js"></script>
     <script src="../js/admin/payments/search-tenant-payment.js"></script>

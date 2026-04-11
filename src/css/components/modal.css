@@ -224,9 +224,292 @@
     line-height: 1.5;
 }
 
-/* 9. Responsive Adjustments */
+/* 9. Payment History Print Modal */
+.history-print-modal {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+.history-print-modal-grid {
+    display: grid;
+    grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.history-print-form-panel,
+.history-preview-panel {
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 14px;
+    padding: 16px;
+    min-width: 0;
+}
+
+.history-print-panel-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 6px;
+}
+
+.history-print-panel-copy {
+    font-size: 0.85rem;
+    color: #64748b;
+    line-height: 1.5;
+    margin-bottom: 14px;
+}
+
+.history-print-field-stack {
+    display: grid;
+    gap: 12px;
+}
+
+.history-print-field label {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #64748b;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.history-print-field select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 0.95rem;
+    background: #ffffff;
+    color: #1f2937;
+}
+
+.history-print-field select:focus {
+    outline: none;
+    border-color: #0f4c75;
+    box-shadow: 0 0 0 3px rgba(15, 76, 117, 0.12);
+}
+
+.history-print-field.is-hidden {
+    display: none;
+}
+
+.history-print-helper-text {
+    margin-top: 10px;
+    font-size: 0.8rem;
+    color: #64748b;
+    line-height: 1.5;
+}
+
+.history-preview-shell {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.history-preview-meta {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.history-preview-meta-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.history-preview-meta-text {
+    font-size: 0.82rem;
+    color: #64748b;
+    overflow-wrap: anywhere;
+}
+
+.history-preview-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
+}
+
+.history-preview-stat {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 10px;
+    text-align: center;
+    min-width: 0;
+}
+
+.history-preview-stat-value {
+    display: block;
+    font-size: clamp(0.94rem, 1vw + 0.5rem, 1.1rem);
+    font-weight: 800;
+    color: #0f4c81;
+    overflow-wrap: anywhere;
+}
+
+.history-preview-stat-label {
+    display: block;
+    font-size: 0.72rem;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin-top: 4px;
+}
+
+.history-preview-table-wrap {
+    overflow: auto;
+    border: 1px solid #dbe3ee;
+    border-radius: 12px;
+    background: #ffffff;
+    max-width: 100%;
+}
+
+.history-preview-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    min-width: 100%;
+}
+
+.history-preview-table th {
+    background: #1e3a8a;
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 10px 12px;
+    text-align: left;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    overflow-wrap: anywhere;
+}
+
+.history-preview-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #eef2f7;
+    font-size: 0.86rem;
+    color: #334155;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.history-preview-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.history-preview-table tbody tr:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.history-preview-align-right {
+    text-align: right;
+}
+
+.history-preview-head--receipt,
+.history-preview-cell--receipt {
+    width: 20%;
+}
+
+.history-preview-head--tenant,
+.history-preview-cell--tenant {
+    width: 18%;
+}
+
+.history-preview-head--description,
+.history-preview-cell--description {
+    width: auto;
+}
+
+.history-preview-head--amount,
+.history-preview-cell--amount {
+    width: 18%;
+    white-space: nowrap;
+}
+
+.history-preview-head--status,
+.history-preview-cell--status {
+    width: 16%;
+    white-space: nowrap;
+}
+
+.history-preview-cell-value {
+    display: block;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.history-preview-badge {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.history-preview-badge.status-paid {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.history-preview-badge.status-pending {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.history-preview-badge.status-overdue {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.history-preview-badge.status-partially-paid {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.history-preview-empty-cell {
+    text-align: center;
+    color: #94a3b8;
+}
+
+.history-preview-footnote {
+    font-size: 0.8rem;
+    color: #64748b;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+    .history-print-modal-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .history-preview-head--receipt,
+    .history-preview-cell--receipt,
+    .history-preview-head--tenant,
+    .history-preview-cell--tenant,
+    .history-preview-head--amount,
+    .history-preview-cell--amount,
+    .history-preview-head--status,
+    .history-preview-cell--status {
+        width: auto;
+    }
+}
+
+/* 10. Responsive Adjustments */
 @media (max-width: 768px) {
     .modal-content.modal-lg {
+        max-width: 95%;
+        max-height: 95vh;
+    }
+
+    .modal-content.modal-xlarge {
         max-width: 95%;
         max-height: 95vh;
     }
@@ -234,6 +517,16 @@
     .modal-form-row {
         flex-direction: column;
         gap: 0;
+    }
+
+    .history-preview-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .history-preview-table th,
+    .history-preview-table td {
+        padding: 9px 10px;
+        font-size: 0.82rem;
     }
 }
 
@@ -259,5 +552,14 @@
         width: 36px;
         height: 36px;
         font-size: 18px;
+    }
+
+    .history-preview-stats {
+        grid-template-columns: 1fr;
+    }
+
+    .history-print-form-panel,
+    .history-preview-panel {
+        padding: 14px;
     }
 }

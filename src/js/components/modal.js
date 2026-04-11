@@ -10,7 +10,7 @@ class Modal {
             id: 'generic-modal',
             title: 'Modal Title',
             content: '',
-            width: 'medium', // 'small' | 'medium' | 'large'
+            width: 'medium', // 'small' | 'medium' | 'large' | 'xlarge'
             onClose: null,
             onConfirm: null,
             showFooter: true,
@@ -40,15 +40,16 @@ class Modal {
             boxSizing: 'border-box',
         });
 
-        const widths = { small: '380px', medium: '560px', large: '780px' };
-        const maxWidth = widths[this.options.width] || widths.medium;
+        const widths = { small: '380px', medium: '560px', large: '780px', xlarge: '1080px' };
+        const widthKey = widths[this.options.width] ? this.options.width : 'medium';
+        const maxWidth = widths[widthKey];
 
         this.overlay.innerHTML = `
-            <div class="modal-content" style="
+            <div class="modal-content modal-${widthKey}" data-modal-width="${widthKey}" style="
                 background: #fff;
                 border-radius: 12px;
                 width: 100%;
-                max-width: ${maxWidth};
+                max-width: min(${maxWidth}, calc(100vw - 40px));
                 box-shadow: 0 20px 60px rgba(0,0,0,0.2);
                 overflow: hidden;
                 display: flex;
@@ -66,7 +67,7 @@ class Modal {
                     </h2>
                 </div>
 
-                <div class="modal-body" style="padding: 24px; overflow-y: auto; max-height: 60vh;">
+                <div class="modal-body" style="padding: 24px; overflow-y: auto; max-height: 72vh;">
                     ${this.options.content}
                 </div>
 

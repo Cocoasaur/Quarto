@@ -10,6 +10,8 @@
     const MANUAL_PAYMENT_REMINDER_NOTE = 'This is a system-generated payment reminder sent through Quarto after a reminder action by management. If this payment has already been settled, please disregard this message.';
     const MANUAL_PAYMENT_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
     const REMINDER_COOLDOWN_TICK_MS = 30000;
+    const paymentPrinting = window.QuartoPaymentPrinting || null;
+    const PAYMENT_TYPE_OPTIONS = ['Monthly Rent', 'Deposit', 'Utilities', 'Other'];
 
     const pageState = {
         payments: [],
@@ -20,6 +22,23 @@
 
     let reminderCooldownTicker = null;
     const roomReceiptRepairContextCache = new Map();
+
+    function normalizeStoredLineItems(lineItems = []) {
+        if (!Array.isArray(lineItems)) return [];
+
+        return lineItems
+            .map((lineItem, index) => {
+                const label = normalizeText(lineItem?.label || lineItem?.key || `Item ${index + 1}`);
+                const amount = roundMoney(lineItem?.amount);
+                if (!label || amount <= 0) return null;
+                return {
+                    key: normalizeText(lineItem?.key || label).toLowerCase().replace(/[^a-z0-9]+/g, '-') || `item-${index + 1}`,
+                    label,
+                    amount,
+                };
+            })
+            .filter(Boolean);
+    }
 
     /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -106,6 +125,10 @@
     }
 
     function getCurrentYmd() {
+        if (typeof paymentPrinting?.getCurrentYmd === 'function') {
+            return paymentPrinting.getCurrentYmd();
+        }
+
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone: TIME_ZONE,
             year: 'numeric',
@@ -120,6 +143,10 @@
     }
 
     function toYmd(value) {
+        if (typeof paymentPrinting?.toYmd === 'function') {
+            return paymentPrinting.toYmd(value);
+        }
+
         if (!value) return '';
         if (typeof value === 'object' && typeof value.toDate === 'function') {
             const d = value.toDate();
@@ -158,11 +185,90 @@
     }
 
     function formatDate(value) {
+        if (typeof paymentPrinting?.formatDate === 'function') {
+            return paymentPrinting.formatDate(value, { emptyLabel: '-' });
+        }
+
         const ymd = toYmd(value);
         if (!ymd) return '-';
         const d = new Date(ymd + 'T00:00:00');
         if (Number.isNaN(d.getTime())) return ymd;
         return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    }
+
+    function getBillingPeriod(payment = {}) {
+        if (typeof paymentPrinting?.getBillingPeriod === 'function') {
+            return paymentPrinting.getBillingPeriod(payment);
+        }
+
+        const billingYear = toNumber(payment?.billingYear, 0);
+        const billingMonth = toNumber(payment?.billingMonth, 0);
+        if (billingYear > 0 && billingMonth >= 1 && billingMonth <= 12) {
+            return { year: billingYear, month: billingMonth };
+        }
+
+        const ymd = toYmd(payment?.dueDate || payment?.paidOn || payment?.createdAt || payment?.updatedAt);
+        const match = ymd.match(/^(\d{4})-(\d{2})-/);
+        return {
+            year: match ? Number(match[1]) : 0,
+            month: match ? Number(match[2]) : 0,
+        };
+    }
+
+    function buildSingleLineItem(label, amount) {
+        const safeLabel = normalizeText(label) || 'Payment';
+        const safeAmount = roundMoney(amount);
+        if (safeAmount <= 0) return [];
+
+        return [{
+            key: safeLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'payment',
+            label: safeLabel,
+            amount: safeAmount,
+        }];
+    }
+
+    function buildPaymentMetadataForCreate(payload = {}) {
+        const type = normalizeText(payload?.type) || 'Monthly Rent';
+        const normalizedType = type.toLowerCase();
+        let lineItems = normalizeStoredLineItems(payload?.lineItems);
+        let amount = roundMoney(payload?.amount);
+        const otherLabel = normalizeText(payload?.otherLabel);
+
+        if (!lineItems.length) {
+            if (normalizedType === 'other') {
+                lineItems = buildSingleLineItem(otherLabel || 'Other', amount);
+            } else {
+                lineItems = buildSingleLineItem(type, amount);
+            }
+        }
+
+        if (amount <= 0) {
+            amount = roundMoney(lineItems.reduce((sum, item) => sum + roundMoney(item.amount), 0));
+        }
+
+        const billingPeriod = getBillingPeriod({
+            billingYear: payload?.billingYear,
+            billingMonth: payload?.billingMonth,
+            dueDate: payload?.dueDate,
+            paidOn: payload?.paidOn,
+        });
+
+        return {
+            amount,
+            lineItems,
+            otherLabel,
+            billingYear: billingPeriod.year,
+            billingMonth: billingPeriod.month,
+        };
+    }
+
+    function getPaymentDescription(payment = {}) {
+        if (typeof paymentPrinting?.getPaymentDescription === 'function') {
+            return paymentPrinting.getPaymentDescription(payment);
+        }
+
+        const items = Array.isArray(payment?.lineItems) ? payment.lineItems : [];
+        return normalizeText(items[0]?.label || payment?.otherLabel || payment?.type) || 'Payment';
     }
 
     function toMillis(value) {
@@ -671,7 +777,7 @@
 
     function normalizePaymentDoc(raw, docId = '') {
         const amount = roundMoney(raw?.amount);
-        return {
+        const payment = {
             id: normalizeText(raw?.id || docId),
             tenantUid: normalizeText(raw?.tenantUid),
             tenantName: normalizeText(raw?.tenantName || raw?.tenant),
@@ -687,6 +793,12 @@
             method: normalizeText(raw?.method),
             referenceNumber: normalizeText(raw?.referenceNumber),
             notes: normalizeText(raw?.notes),
+            lineItems: normalizeStoredLineItems(raw?.lineItems),
+            otherLabel: normalizeText(raw?.otherLabel),
+            billingYear: toNumber(raw?.billingYear, 0),
+            billingMonth: toNumber(raw?.billingMonth, 0),
+            receivedByUid: normalizeText(raw?.receivedByUid),
+            receivedByName: normalizeText(raw?.receivedByName),
             createdAt: raw?.createdAt || null,
             updatedAt: raw?.updatedAt || null,
             manualReminderLastSentAtMs: toNumber(raw?.manualReminderLastSentAtMs, 0),
@@ -695,6 +807,11 @@
             manualReminderLastSentByName: normalizeText(raw?.manualReminderLastSentByName),
             manualReminderLastAnnouncementId: normalizeText(raw?.manualReminderLastAnnouncementId),
         };
+
+        const billingPeriod = getBillingPeriod(payment);
+        payment.billingYear = billingPeriod.year;
+        payment.billingMonth = billingPeriod.month;
+        return payment;
     }
 
     function hydratePaymentDoc(raw, docId = '') {
@@ -808,7 +925,9 @@
                 payment.tenantEmail,
                 payment.displayRoom,
                 payment.room,
+                getPaymentDescription(payment),
                 payment.type,
+                payment.otherLabel,
                 payment.status,
                 payment.method,
                 payment.dueDate,
@@ -820,14 +939,17 @@
             row.innerHTML = `
                 <td>${escapeHtml(payment.displayTenantName || payment.tenantName || '-')}</td>
                 <td>${escapeHtml(payment.displayRoom || payment.room || '-')}</td>
-                <td>${escapeHtml(payment.type || '-')}</td>
+                <td>${escapeHtml(getPaymentDescription(payment) || payment.type || '-')}</td>
                 <td>${formatCurrency(payment.amount)}</td>
                 <td>${payment.dueDate || '-'}</td>
                 <td>${payment.paidOn || '-'}</td>
                 <td><span class="payment-status ${sc}">${escapeHtml(payment.status)}</span></td>
                 <td class="actions">
                     <button class="btn btn-sm btn-info" onclick="window.viewPaymentDetails('${payment.id}')" title="View">View</button>
-                    <button class="btn btn-sm btn-secondary" onclick="window.printPaymentReceipt('${payment.id}')" title="Print">Print</button>
+                    ${isPaid
+                    ? `<button class="btn btn-sm btn-secondary" onclick="window.printPaymentReceipt('${payment.id}')" title="Print Receipt">Print Receipt</button>`
+                    : '<button class="btn btn-sm btn-secondary" disabled title="Available after payment is marked as paid">Print Receipt</button>'
+                }
                     ${buildManualReminderButtonHtml(payment)}
                     ${isPaid
                     ? '<button class="btn btn-sm btn-success" disabled title="Already Paid">✓</button>'
@@ -848,6 +970,248 @@
             window.filterPayments();
         }
     }
+
+    function bindAdminHistoryControls() {
+        const printButton = document.getElementById('adminPrintPaymentHistoryBtn');
+
+        if (printButton && !printButton.dataset.bound) {
+            printButton.addEventListener('click', window.showAdminPaymentHistoryModal);
+            printButton.dataset.bound = 'true';
+        }
+    }
+
+    function getAdminHistoryTenantOptions() {
+        return [...new Map(pageState.payments
+            .map((payment) => [
+                normalizeText(payment?.tenantUid),
+                {
+                    uid: normalizeText(payment?.tenantUid),
+                    name: normalizeText(payment?.displayTenantName || payment?.tenantName) || 'Tenant',
+                },
+            ])
+            .filter(([uid]) => uid)
+        ).values()]
+            .sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    function getAdminHistoryDefaultSelection() {
+        const currentYear = Number(getCurrentYmd().slice(0, 4));
+        const currentMonth = String(Number(getCurrentYmd().slice(5, 7)));
+        const availableYears = typeof paymentPrinting?.collectAvailableBillingYears === 'function'
+            ? paymentPrinting.collectAvailableBillingYears(pageState.payments, currentYear)
+            : [currentYear];
+
+        return {
+            scope: 'all',
+            tenantUid: '',
+            year: String(availableYears[0] || currentYear),
+            month: currentMonth,
+        };
+    }
+
+    function getAdminHistoryPayments(selection = {}) {
+        const filteredByPeriod = typeof paymentPrinting?.filterPaymentsByBillingPeriod === 'function'
+            ? paymentPrinting.filterPaymentsByBillingPeriod(pageState.payments, selection)
+            : [...pageState.payments];
+
+        if (normalizeText(selection?.scope).toLowerCase() !== 'tenant') {
+            return filteredByPeriod;
+        }
+
+        const tenantUid = normalizeText(selection?.tenantUid);
+        return filteredByPeriod.filter((payment) => normalizeText(payment?.tenantUid) === tenantUid);
+    }
+
+    function buildAdminHistoryPreview(selection = {}) {
+        const payments = getAdminHistoryPayments(selection).sort(comparePaymentRows);
+        const selectedTenant = normalizeText(selection?.scope).toLowerCase() === 'tenant'
+            ? getAdminHistoryTenantOptions().find((tenant) => tenant.uid === normalizeText(selection?.tenantUid)) || null
+            : null;
+
+        return {
+            payments,
+            periodLabel: paymentPrinting?.formatHistoryPeriodLabel
+                ? paymentPrinting.formatHistoryPeriodLabel(selection.year, selection.month)
+                : 'Selected Period',
+            scopeLabel: normalizeText(selection?.scope).toLowerCase() === 'tenant' ? 'Selected Tenant' : 'All Tenants',
+            selectedTenantName: selectedTenant?.name || '',
+        };
+    }
+
+    window.showAdminPaymentHistoryModal = function () {
+        if (!paymentPrinting) {
+            notify('Payment printing helper is not available.', 'error');
+            return;
+        }
+        if (typeof window.Modal !== 'function') {
+            window.printAdminPaymentHistory();
+            return;
+        }
+
+        const defaultSelection = getAdminHistoryDefaultSelection();
+        const tenantOptions = getAdminHistoryTenantOptions();
+        const currentYear = Number(getCurrentYmd().slice(0, 4));
+        const availableYears = typeof paymentPrinting.collectAvailableBillingYears === 'function'
+            ? paymentPrinting.collectAvailableBillingYears(pageState.payments, currentYear)
+            : [currentYear];
+
+        const modal = new Modal({
+            title: 'Print Payment History',
+            width: 'xlarge',
+            confirmText: 'Print Payment History',
+            cancelText: 'Cancel',
+            content: `
+                <div class="history-print-modal">
+                    <div class="history-print-modal-grid">
+                        <div class="history-print-form-panel">
+                            <div class="history-print-panel-title">Filter Printed History</div>
+                            <div class="history-print-panel-copy">Choose the billing scope and period, then review the preview before printing the payment history.</div>
+                            <div class="history-print-field-stack">
+                                <div class="history-print-field">
+                                    <label for="adminHistoryModalScope">Scope</label>
+                                    <select id="adminHistoryModalScope" class="history-filter-select">
+                                        <option value="all">All Tenants</option>
+                                        <option value="tenant">Selected Tenant</option>
+                                    </select>
+                                </div>
+                                <div class="history-print-field" id="adminHistoryModalTenantField">
+                                    <label for="adminHistoryModalTenant">Tenant</label>
+                                    <select id="adminHistoryModalTenant" class="history-filter-select"></select>
+                                </div>
+                                <div class="history-print-field">
+                                    <label for="adminHistoryModalYear">Billing Year</label>
+                                    <select id="adminHistoryModalYear" class="history-filter-select"></select>
+                                </div>
+                                <div class="history-print-field">
+                                    <label for="adminHistoryModalMonth">Billing Month</label>
+                                    <select id="adminHistoryModalMonth" class="history-filter-select"></select>
+                                </div>
+                            </div>
+                            <div class="history-print-helper-text">The preview updates automatically and shows the records that will be included in the printed history document.</div>
+                        </div>
+                        <div class="history-preview-panel">
+                            <div id="adminHistoryPreviewBox"></div>
+                        </div>
+                    </div>
+                </div>
+            `,
+            onConfirm: async () => {
+                const selection = {
+                    scope: normalizeText(document.getElementById('adminHistoryModalScope')?.value).toLowerCase() || 'all',
+                    tenantUid: normalizeText(document.getElementById('adminHistoryModalTenant')?.value),
+                    year: normalizeText(document.getElementById('adminHistoryModalYear')?.value) || defaultSelection.year,
+                    month: normalizeText(document.getElementById('adminHistoryModalMonth')?.value) || 'all',
+                };
+                const preview = buildAdminHistoryPreview(selection);
+                if (selection.scope === 'tenant' && !selection.tenantUid) {
+                    notify('Please select a tenant before printing payment history.', 'warning');
+                    return;
+                }
+                if (!preview.payments.length) {
+                    notify('No payment history found for the selected filters.', 'warning');
+                    return;
+                }
+
+                modal.close();
+                await window.printAdminPaymentHistory(selection);
+            },
+        });
+
+        modal.open();
+
+        const scopeSelect = document.getElementById('adminHistoryModalScope');
+        const tenantSelect = document.getElementById('adminHistoryModalTenant');
+        const tenantField = document.getElementById('adminHistoryModalTenantField');
+        const yearSelect = document.getElementById('adminHistoryModalYear');
+        const monthSelect = document.getElementById('adminHistoryModalMonth');
+        const previewBox = document.getElementById('adminHistoryPreviewBox');
+        if (!scopeSelect || !tenantSelect || !tenantField || !yearSelect || !monthSelect || !previewBox) return;
+
+        scopeSelect.value = defaultSelection.scope;
+        yearSelect.innerHTML = availableYears
+            .map((year) => `<option value="${escapeHtml(String(year))}">${escapeHtml(String(year))}</option>`)
+            .join('');
+        yearSelect.value = defaultSelection.year;
+
+        monthSelect.innerHTML = `
+            <option value="all">All Months</option>
+            ${(paymentPrinting.MONTHS || []).map((month) =>
+                `<option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>`
+            ).join('')}
+        `;
+        monthSelect.value = defaultSelection.month;
+
+        tenantSelect.innerHTML = `
+            <option value="">Select tenant</option>
+            ${tenantOptions.map((tenant) =>
+                `<option value="${escapeHtml(tenant.uid)}">${escapeHtml(tenant.name)}</option>`
+            ).join('')}
+        `;
+
+        const renderPreview = () => {
+            const selection = {
+                scope: normalizeText(scopeSelect.value).toLowerCase() || 'all',
+                tenantUid: normalizeText(tenantSelect.value),
+                year: normalizeText(yearSelect.value) || defaultSelection.year,
+                month: normalizeText(monthSelect.value) || 'all',
+            };
+            tenantField.classList.toggle('is-hidden', selection.scope !== 'tenant');
+
+            const preview = buildAdminHistoryPreview(selection);
+            previewBox.innerHTML = paymentPrinting.buildPaymentHistoryPreviewHtml({
+                payments: preview.payments,
+                periodLabel: preview.periodLabel,
+                scopeLabel: preview.scopeLabel,
+                selectedTenantName: preview.selectedTenantName,
+                showTenantColumn: selection.scope !== 'tenant',
+                maxRows: 6,
+            });
+        };
+
+        scopeSelect.addEventListener('change', renderPreview);
+        tenantSelect.addEventListener('change', renderPreview);
+        yearSelect.addEventListener('change', renderPreview);
+        monthSelect.addEventListener('change', renderPreview);
+        renderPreview();
+    };
+
+    window.printAdminPaymentHistory = async function (selection = getAdminHistoryDefaultSelection()) {
+        if (!paymentPrinting) {
+            notify('Payment printing helper is not available.', 'error');
+            return;
+        }
+
+        if (selection.scope === 'tenant' && !selection.tenantUid) {
+            notify('Please select a tenant before printing payment history.', 'warning');
+            return;
+        }
+
+        const paymentsToPrint = getAdminHistoryPayments(selection).sort(comparePaymentRows);
+        if (!paymentsToPrint.length) {
+            notify('No payment history found for the selected filters.', 'warning');
+            return;
+        }
+
+        const propertyInfo = await getPropertyInfoForReceipt();
+        const preview = buildAdminHistoryPreview(selection);
+
+        const html = paymentPrinting.buildPaymentHistoryHtml({
+            payments: paymentsToPrint,
+            propertyInfo,
+            documentTitle: 'Payment History',
+            periodLabel: preview.periodLabel,
+            scopeLabel: preview.scopeLabel,
+            selectedTenantName: preview.selectedTenantName,
+            showTenantColumn: selection.scope !== 'tenant',
+        });
+
+        paymentPrinting.printHtmlDocument({
+            title: 'Payment History',
+            html,
+            width: 980,
+            height: 920,
+        });
+    };
 
     /* ── Refresh ─────────────────────────────────────────────────── */
 
@@ -1376,6 +1740,7 @@
 
         const paymentRef = window.db.collection('managed_payments').doc();
         const batch = window.db.batch();
+        const paymentMetadata = buildPaymentMetadataForCreate(payload);
 
         batch.set(paymentRef, {
             id: paymentRef.id,
@@ -1386,13 +1751,17 @@
             roomReassignmentFrom: normalizeText(roomSnapshot.roomReassignmentFrom),
             roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
             type: normalizeText(payload?.type) || 'Monthly Rent',
-            amount: roundMoney(payload?.amount),
+            amount: paymentMetadata.amount,
             dueDate: normalizeText(payload?.dueDate),
             paidOn: normalizeText(payload?.paidOn),
             status: normalizeText(payload?.status) || 'Pending',
             method: normalizeText(payload?.method),
             referenceNumber: normalizeText(payload?.referenceNumber),
             notes: normalizeText(payload?.notes),
+            lineItems: paymentMetadata.lineItems,
+            otherLabel: paymentMetadata.otherLabel,
+            billingYear: paymentMetadata.billingYear,
+            billingMonth: paymentMetadata.billingMonth,
             createdAt: getServerTimestamp(),
             updatedAt: getServerTimestamp(),
         }, { merge: false });
@@ -1417,6 +1786,7 @@
             id: paymentRef.id,
             room: normalizeText(roomSnapshot.room),
             roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
+            amount: paymentMetadata.amount,
         };
     }
 
@@ -1441,6 +1811,158 @@
             `<option value="${escapeHtml(t.uid)}" data-room="${escapeHtml(t.room)}">${escapeHtml(t.name)} — Room ${escapeHtml(t.room || 'N/A')}</option>`
         ).join('');
 
+        function buildDynamicFieldsHtml(typeValue) {
+            const normalizedType = normalizeText(typeValue).toLowerCase() || 'monthly rent';
+
+            if (normalizedType === 'utilities') {
+                return `
+                    <div style="display:grid; gap:12px;">
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                            <div>
+                                <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Room Rent</label>
+                                <input type="number" id="addPaymentUtilityRoomRent" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Water Service</label>
+                                <input type="number" id="addPaymentUtilityWater" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            </div>
+                        </div>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                            <div>
+                                <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Electricity Service</label>
+                                <input type="number" id="addPaymentUtilityElectricity" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Miscellaneous (Optional)</label>
+                                <input type="number" id="addPaymentUtilityMisc" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            </div>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Total Amount</label>
+                            <input type="text" id="addPaymentComputedAmount" readonly value="${formatCurrency(0)}" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px; background:#f8fafc; font-weight:700; color:#0f4c75;" />
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (normalizedType === 'other') {
+                return `
+                    <div style="display:grid; grid-template-columns:1.3fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Description Label</label>
+                            <input type="text" id="addPaymentOtherLabel" placeholder="e.g. Appliance Fee" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
+                            <input type="number" id="addPaymentTypeAmount" min="0.01" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                    </div>
+                `;
+            }
+
+            const label = normalizedType === 'deposit' ? 'Deposit Amount' : 'Amount';
+            return `
+                <div>
+                    <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">${escapeHtml(label)}</label>
+                    <input type="number" id="addPaymentTypeAmount" min="0.01" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                </div>
+            `;
+        }
+
+        function syncUtilityTotal() {
+            const total = roundMoney(
+                toNumber(document.getElementById('addPaymentUtilityRoomRent')?.value, 0)
+                + toNumber(document.getElementById('addPaymentUtilityWater')?.value, 0)
+                + toNumber(document.getElementById('addPaymentUtilityElectricity')?.value, 0)
+                + toNumber(document.getElementById('addPaymentUtilityMisc')?.value, 0)
+            );
+            const totalInput = document.getElementById('addPaymentComputedAmount');
+            if (totalInput) totalInput.value = formatCurrency(total);
+            return total;
+        }
+
+        function renderDynamicFields(typeValue) {
+            const container = document.getElementById('addPaymentDynamicFields');
+            if (!container) return;
+
+            container.innerHTML = buildDynamicFieldsHtml(typeValue);
+            if (normalizeText(typeValue).toLowerCase() === 'utilities') {
+                [
+                    'addPaymentUtilityRoomRent',
+                    'addPaymentUtilityWater',
+                    'addPaymentUtilityElectricity',
+                    'addPaymentUtilityMisc',
+                ].forEach((fieldId) => {
+                    document.getElementById(fieldId)?.addEventListener('input', syncUtilityTotal);
+                });
+                syncUtilityTotal();
+            }
+        }
+
+        function buildPaymentDraft() {
+            const type = normalizeText(document.getElementById('addPaymentType')?.value) || 'Monthly Rent';
+            const normalizedType = type.toLowerCase();
+
+            if (normalizedType === 'utilities') {
+                const roomRent = roundMoney(document.getElementById('addPaymentUtilityRoomRent')?.value);
+                const water = roundMoney(document.getElementById('addPaymentUtilityWater')?.value);
+                const electricity = roundMoney(document.getElementById('addPaymentUtilityElectricity')?.value);
+                const misc = roundMoney(document.getElementById('addPaymentUtilityMisc')?.value);
+                const lineItems = [
+                    { key: 'room-rent', label: 'Room Rent', amount: roomRent },
+                    { key: 'water-service', label: 'Water Service', amount: water },
+                    { key: 'electricity-service', label: 'Electricity Service', amount: electricity },
+                    { key: 'miscellaneous', label: 'Miscellaneous', amount: misc },
+                ].filter((lineItem) => lineItem.amount > 0);
+
+                if (!lineItems.length) {
+                    notify('Enter at least one utility amount greater than zero.', 'error');
+                    return null;
+                }
+
+                return {
+                    type,
+                    amount: roundMoney(lineItems.reduce((sum, item) => sum + item.amount, 0)),
+                    lineItems,
+                    otherLabel: '',
+                };
+            }
+
+            if (normalizedType === 'other') {
+                const otherLabel = normalizeText(document.getElementById('addPaymentOtherLabel')?.value);
+                const amount = roundMoney(document.getElementById('addPaymentTypeAmount')?.value);
+
+                if (!otherLabel) {
+                    notify('Please enter a description label for Other payments.', 'error');
+                    return null;
+                }
+                if (amount <= 0) {
+                    notify('Amount must be greater than zero.', 'error');
+                    return null;
+                }
+
+                return {
+                    type,
+                    amount,
+                    lineItems: [{ key: 'other', label: otherLabel, amount }],
+                    otherLabel,
+                };
+            }
+
+            const amount = roundMoney(document.getElementById('addPaymentTypeAmount')?.value);
+            if (amount <= 0) {
+                notify('Amount must be greater than zero.', 'error');
+                return null;
+            }
+
+            return {
+                type,
+                amount,
+                lineItems: [{ key: type.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'payment', label: type, amount }],
+                otherLabel: '',
+            };
+        }
+
         const modal = new Modal({
             title: '+ Add Payment',
             width: 'medium',
@@ -1461,26 +1983,20 @@
                         <div>
                             <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Type</label>
                             <select id="addPaymentType" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
-                                <option value="Monthly Rent">Monthly Rent</option>
-                                <option value="Deposit">Deposit</option>
-                                <option value="Utilities">Utilities</option>
-                                <option value="Other">Other</option>
+                                ${PAYMENT_TYPE_OPTIONS.map((type) => `<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}
                             </select>
                         </div>
                     </div>
+                    <div id="addPaymentDynamicFields" style="display:grid; gap:12px;"></div>
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                        <div>
-                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
-                            <input type="number" id="addPaymentAmount" min="0.01" step="0.01" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
-                        </div>
                         <div>
                             <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>
                             <input type="date" id="addPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
-                        <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
+                            <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
@@ -1495,15 +2011,14 @@
                 const tenantUid = normalizeText(tenantSelect?.value);
                 const tenantName = tenantSelect?.selectedOptions?.[0]?.textContent?.split(' — ')[0] || '';
                 const room = normalizeText(document.getElementById('addPaymentRoom')?.value);
-                const type = normalizeText(document.getElementById('addPaymentType')?.value) || 'Monthly Rent';
-                const amount = toNumber(document.getElementById('addPaymentAmount')?.value, 0);
                 const dueDate = normalizeText(document.getElementById('addPaymentDueDate')?.value);
                 const referenceNumber = normalizeText(document.getElementById('addPaymentReference')?.value);
                 const notes = normalizeText(document.getElementById('addPaymentNotes')?.value);
+                const paymentDraft = buildPaymentDraft();
 
                 if (!tenantUid) { notify('Please select a tenant.', 'error'); return; }
-                if (amount <= 0) { notify('Amount must be greater than zero.', 'error'); return; }
                 if (!dueDate) { notify('Due date is required.', 'error'); return; }
+                if (!paymentDraft) return;
 
                 const confirmBtn = modal.overlay?.querySelector('.confirm-action');
                 if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Saving...'; }
@@ -1512,25 +2027,27 @@
                     const today = getCurrentYmd();
                     const status = dueDate < today ? 'Overdue' : 'Pending';
 
-                    await createManagedPaymentEntry({
+                    const createdPayment = await createManagedPaymentEntry({
                         tenantUid,
                         tenantName: normalizeText(tenantName),
                         tenantEmail: '',
                         room,
-                        type,
-                        amount,
+                        type: paymentDraft.type,
+                        amount: paymentDraft.amount,
                         dueDate,
                         paidOn: '',
                         status,
                         method: '',
                         referenceNumber,
                         notes,
+                        lineItems: paymentDraft.lineItems,
+                        otherLabel: paymentDraft.otherLabel,
                     });
 
                     window.QuartoState?.pushAdminRecentActivity?.({
                         type: 'payment_entry_added',
                         icon: '🧾',
-                        text: `Added payment entry for ${normalizeText(tenantName || 'Tenant')} (${formatCurrency(roundMoney(amount))})`,
+                        text: `Added payment entry for ${normalizeText(tenantName || 'Tenant')} (${formatCurrency(roundMoney(createdPayment?.amount ?? paymentDraft.amount))})`,
                     });
 
                     await updateTenantPaymentStatus(tenantUid);
@@ -1547,18 +2064,24 @@
         });
 
         modal.open();
+        renderDynamicFields('Monthly Rent');
 
-        // Auto-fill room when tenant is selected
-        setTimeout(() => {
-            const tenantSelect = document.getElementById('addPaymentTenant');
-            const roomInput = document.getElementById('addPaymentRoom');
-            if (tenantSelect && roomInput) {
-                tenantSelect.addEventListener('change', () => {
-                    const selected = tenantSelect.selectedOptions?.[0];
-                    roomInput.value = selected?.dataset?.room || '';
-                });
-            }
-        }, 100);
+        const tenantSelect = document.getElementById('addPaymentTenant');
+        const roomInput = document.getElementById('addPaymentRoom');
+        const typeSelect = document.getElementById('addPaymentType');
+
+        if (tenantSelect && roomInput) {
+            tenantSelect.addEventListener('change', () => {
+                const selected = tenantSelect.selectedOptions?.[0];
+                roomInput.value = selected?.dataset?.room || '';
+            });
+        }
+
+        if (typeSelect) {
+            typeSelect.addEventListener('change', () => {
+                renderDynamicFields(typeSelect.value);
+            });
+        }
     };
 
     /* ── View Payment ────────────────────────────────────────────── */
@@ -1607,185 +2130,41 @@
     /* ── Print Receipt ───────────────────────────────────────────── */
 
     window.printPaymentReceipt = async function (paymentId) {
+        if (!paymentPrinting) {
+            notify('Payment printing helper is not available.', 'error');
+            return;
+        }
+
         const ensuredReceipt = await ensurePaymentRoomReceiptSnapshot(paymentId);
         const payment = ensuredReceipt?.payment || pageState.payments.find((p) => p.id === paymentId);
         if (!payment) { notify('Payment record not found.', 'error'); return; }
+        if (payment.status !== 'Paid') {
+            notify('Receipt printing is only available for paid transactions.', 'warning');
+            return;
+        }
 
-        const tenantLookups = buildReminderTenantLookups();
-        const tenant = getReminderTenantRecord(payment, tenantLookups);
-        const tenantName = payment.displayTenantName || payment.tenantName || 'Unknown Tenant';
-        const tenantEmail = payment.displayTenantEmail || payment.tenantEmail || tenant.email || 'N/A';
         const resolvedReceipt = ensuredReceipt?.receipt || resolvePaymentReceiptPresentation(payment);
-        const tenantRoom = normalizeText(resolvedReceipt?.room || payment.room) || 'N/A';
-        const roomReassignmentNote = normalizeText(
-            resolvedReceipt?.roomReassignmentNote || payment.roomReassignmentNote
-        );
-        const printedOn = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
         const propertyInfo = await getPropertyInfoForReceipt();
-        const propertyName = normalizeText(propertyInfo?.propertyName) || 'Boarding House';
-        const propertyAddress = normalizeText(propertyInfo?.address);
+        const actor = payment.receivedByName
+            ? { name: payment.receivedByName }
+            : await getAdminActorInfo().catch(() => ({ name: '' }));
+        const tenantName = payment.displayTenantName || payment.tenantName || 'Unknown Tenant';
+        const html = paymentPrinting.buildPaymentReceiptHtml({
+            payment,
+            propertyInfo,
+            tenantName,
+            room: normalizeText(resolvedReceipt?.room || payment.room) || 'N/A',
+            roomReassignmentNote: normalizeText(resolvedReceipt?.roomReassignmentNote || payment.roomReassignmentNote),
+            receivedByName: normalizeText(payment.receivedByName || actor?.name),
+            documentTitle: 'Payment Receipt',
+        });
 
-        // Get ALL payments for this tenant
-        const tenantPayments = pageState.payments
-            .filter((p) => p.tenantUid === payment.tenantUid)
-            .sort((a, b) => String(a.dueDate || '9999-12-31').localeCompare(String(b.dueDate || '9999-12-31')));
-
-        // Build table rows
-        const tableRows = tenantPayments.map((p, i) => `
-            <tr>
-                <td>${i + 1}</td>
-                <td>${escapeHtml(p.type || 'N/A')}</td>
-                <td>${formatCurrency(p.amount)}</td>
-                <td>${escapeHtml(formatDate(p.dueDate))}</td>
-                <td>${escapeHtml(p.paidOn ? formatDate(p.paidOn) : '—')}</td>
-                <td>${escapeHtml(p.method || 'N/A')}</td>
-                <td class="status-${(p.status || '').toLowerCase()}">${escapeHtml(p.status)}</td>
-            </tr>`).join('');
-
-        const totalPaid = tenantPayments.filter((p) => p.status === 'Paid').reduce((s, p) => s + p.amount, 0);
-
-        const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Payment Record — ${escapeHtml(tenantName)}</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<style>
-body { font-family: 'Inter', sans-serif; color: #1e293b; padding: 40px; max-width: 850px; margin: 0 auto; line-height: 1.5; }
-.header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 50px; }
-.header-left { display: flex; flex-direction: column; gap: 4px; }
-.logo { font-size: 28px; font-weight: 800; display: flex; align-items: center; letter-spacing: -0.5px; }
-.q-dark { color: #1e3a8a; }
-.q-light { color: #3b82f6; }
-.q-sub { font-size: 15px; font-weight: 500; color: #64748b; margin-left: 10px; letter-spacing: 0; position: relative; top: 1px; }
-.property-address { font-size: 12px; color: #94a3b8; max-width: 360px; }
-
-.header-right { text-align: right; }
-.doc-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
-.printed-date { font-size: 13px; color: #64748b; }
-
-.section-title { font-size: 12px; font-weight: 700; color: #64748b; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 16px; }
-.info-box { background: #f8fafc; border-radius: 12px; padding: 24px 30px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px 16px; margin-bottom: 40px; }
-.info-group { display: flex; flex-direction: column; gap: 4px; }
-.info-label { font-size: 10px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; }
-.info-value { font-size: 14px; font-weight: 700; color: #0f172a; }
-.info-note { font-size: 12px; color: #64748b; line-height: 1.4; margin-top: 4px; }
-
-.table-container { margin-bottom: 24px; }
-table { width: 100%; border-collapse: collapse; text-align: left; }
-th, td { padding: 14px 16px; font-size: 14px; }
-th { background: #1e3a8a; color: white; font-size: 13px; font-weight: 600; }
-th:first-child { border-top-left-radius: 8px; border-bottom-left-radius: 8px; width: 40px; }
-th:last-child { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
-td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
-
-.status-paid { color: #059669 !important; font-weight: 600; }
-.status-pending { color: #ea580c !important; font-weight: 600; }
-.status-overdue { color: #dc2626 !important; font-weight: 600; }
-
-.totals-wrapper { display: flex; justify-content: flex-end; margin-bottom: 60px; }
-.totals-box { background: #f0fdf4; border-radius: 8px; padding: 16px 24px; min-width: 220px; text-align: center; }
-.totals-label { font-size: 12px; font-weight: 500; color: #64748b; margin-bottom: 4px; }
-.totals-amount { font-size: 24px; font-weight: 800; color: #059669; }
-
-.footer { border-top: 1px solid #e2e8f0; padding-top: 24px; font-size: 12px; color: #94a3b8; text-align: center; }
-
-@media print {
-    body { padding: 0; margin: 0; }
-    .info-box { background: #f8fafc !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    th { background: #1e3a8a !important; color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .totals-box { background: #f0fdf4 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .q-dark { color: #1e3a8a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .q-light { color: #3b82f6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .status-paid { color: #059669 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .status-pending { color: #ea580c !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-}
-</style>
-</head>
-<body>
-
-<div class="header">
-    <div class="header-left">
-        <div class="logo">
-            <span class="q-dark">Quar</span><span class="q-light">to</span>
-            <span class="q-sub">${escapeHtml(propertyName)}</span>
-        </div>
-        ${propertyAddress ? `<div class="property-address">${escapeHtml(propertyAddress)}</div>` : ''}
-    </div>
-    <div class="header-right">
-        <div class="doc-title">Payment Record</div>
-        <div class="printed-date">Printed: ${escapeHtml(printedOn)}</div>
-    </div>
-</div>
-
-<div class="section-title">TENANT INFORMATION</div>
-<div class="info-box">
-    <div class="info-group">
-        <span class="info-label">FULL NAME</span>
-        <span class="info-value">${escapeHtml(tenantName)}</span>
-    </div>
-    <div class="info-group">
-        <span class="info-label">ROOM</span>
-        <span class="info-value">${escapeHtml(tenantRoom)}</span>
-        ${roomReassignmentNote ? `<span class="info-note">${escapeHtml(roomReassignmentNote)}</span>` : ''}
-    </div>
-    <div class="info-group">
-        <span class="info-label">EMAIL</span>
-        <span class="info-value">${escapeHtml(tenantEmail)}</span>
-    </div>
-    <div class="info-group">
-        <span class="info-label">PHONE</span>
-        <span class="info-value">${escapeHtml(payment.displayPhone || tenant.phone || tenant.contactNumber || 'N/A')}</span>
-    </div>
-    <div class="info-group">
-        <span class="info-label">CHECK-IN DATE</span>
-        <span class="info-value">${escapeHtml(payment.displayCheckInDate ? formatDate(payment.displayCheckInDate) : 'N/A')}</span>
-    </div>
-    <div class="info-group">
-        <span class="info-label">MONTHLY RENT</span>
-        <span class="info-value">${payment.displayMonthlyRent ? formatCurrency(payment.displayMonthlyRent) : 'N/A'}</span>
-    </div>
-</div>
-
-<div class="section-title">PAYMENT HISTORY</div>
-<div class="table-container">
-    <table>
-        <thead>
-            <tr>
-                <th>#</th>
-                <th>Type</th>
-                <th>Amount</th>
-                <th>Due Date</th>
-                <th>Paid On</th>
-                <th>Method</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody>
-            ${tableRows}
-        </tbody>
-    </table>
-</div>
-
-<div class="totals-wrapper">
-    <div class="totals-box">
-        <div class="totals-label">Total Amount Paid</div>
-        <div class="totals-amount">${formatCurrency(totalPaid)}</div>
-    </div>
-</div>
-
-<div class="footer">
-    This is an auto-generated payment record from the Quarto Boarding House Management System. For inquiries, please contact the management office.
-</div>
-
-<script>window.onload = function() { window.print(); };</script>
-</body>
-</html>`;
-
-        const printWindow = window.open('', '_blank', 'width=900,height=800');
-        if (!printWindow) return;
-        printWindow.document.write(html);
-        printWindow.document.close();
+        paymentPrinting.printHtmlDocument({
+            title: `Payment Receipt - ${tenantName}`,
+            html,
+            width: 920,
+            height: 900,
+        });
     };
 
     /* ── Mark as Paid ────────────────────────────────────────────── */
@@ -1825,6 +2204,7 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
             onConfirm: async () => {
                 const paidOn = normalizeText(document.getElementById('markPaidDate')?.value) || getCurrentYmd();
                 const method = normalizeText(document.getElementById('markPaidMethod')?.value) || 'Cash';
+                const actor = await getAdminActorInfo().catch(() => ({ uid: '', name: '' }));
 
                 const confirmBtn = modal.overlay?.querySelector('.confirm-action');
                 if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Saving...'; }
@@ -1834,6 +2214,8 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
                         status: 'Paid',
                         paidOn,
                         method,
+                        receivedByUid: normalizeText(actor?.uid),
+                        receivedByName: normalizeText(actor?.name),
                         updatedAt: getServerTimestamp(),
                     }, { merge: true });
 
@@ -1906,6 +2288,8 @@ td { border-bottom: 1px solid #e2e8f0; font-weight: 500; color: #334155; }
         const hasPaymentsSurface = Boolean(document.getElementById('paymentsTableBody'));
         if (!hasPaymentsSurface) return;
         startReminderCooldownTicker();
+        bindAdminHistoryControls();
+        await getAdminActorInfo().catch(() => null);
         await refresh();
     });
 

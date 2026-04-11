@@ -9,7 +9,7 @@
 
 .data-table .actions {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     justify-content: flex-start;
     min-width: max-content;
@@ -21,6 +21,11 @@
     line-height: 1.2;
     flex: 0 0 auto;
     text-align: center;
+}
+
+.data-table .actions .btn-sm[disabled] {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 /* ─── Payment View Modal ─────────────────────────────────────── */
