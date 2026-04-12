@@ -276,15 +276,29 @@
 
     async function fetchV2Charges() {
         if (!window.db) return [];
-        const snap = await window.db.collection('charges').get();
-        return sortCharges(snap.docs.map((doc) => normalizeChargeDoc(doc.data(), doc.id)));
+        const ds = window.QuartoDataStore;
+        let rows;
+        if (ds) {
+            rows = await ds.fetchWithTTL('charges');
+        } else {
+            const snap = await window.db.collection('charges').get();
+            rows = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+        }
+        return sortCharges((rows || []).map((r) => normalizeChargeDoc(r, r.id)));
     }
 
     async function fetchV2PaymentEvents() {
         if (!window.db) return [];
-        const snap = await window.db.collection('payments').get();
-        const events = snap.docs
-            .map((doc) => normalizePaymentEventDoc(doc.data(), doc.id))
+        const ds = window.QuartoDataStore;
+        let rows;
+        if (ds) {
+            rows = await ds.fetchWithTTL('payments');
+        } else {
+            const snap = await window.db.collection('payments').get();
+            rows = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
+        }
+        const events = (rows || [])
+            .map((r) => normalizePaymentEventDoc(r, r.id))
             .filter((row) => {
                 const status = String(row.status || '').trim().toLowerCase();
                 return status === 'posted' || status === 'voided' || row.totalAmount > 0;
@@ -294,15 +308,22 @@
 
     async function fetchLegacyCollections() {
         if (!window.db) return { primaryRows: [], legacyRows: [] };
-
-        const [primarySnap, legacySnap] = await Promise.all([
-            window.db.collection('payments').get().catch(() => null),
-            window.db.collection('managed_payments').get().catch(() => null),
-        ]);
-
-        const primaryRows = primarySnap ? primarySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
-        const legacyRows = legacySnap ? legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
-        return { primaryRows, legacyRows };
+        const ds = window.QuartoDataStore;
+        let primaryRows, legacyRows;
+        if (ds) {
+            [primaryRows, legacyRows] = await Promise.all([
+                ds.fetchWithTTL('payments'),
+                ds.fetchWithTTL('managed_payments'),
+            ]);
+        } else {
+            const [primarySnap, legacySnap] = await Promise.all([
+                window.db.collection('payments').get().catch(() => null),
+                window.db.collection('managed_payments').get().catch(() => null),
+            ]);
+            primaryRows = primarySnap ? primarySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
+            legacyRows = legacySnap ? legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
+        }
+        return { primaryRows: primaryRows || [], legacyRows: legacyRows || [] };
     }
 
     function syncCompatibilityCache(charges, paymentEvents) {

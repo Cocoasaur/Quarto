@@ -114,17 +114,10 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
     }
 
-    function setLocalArrayStorage(key, rows) {
-        try {
-            localStorage.setItem(key, JSON.stringify(Array.isArray(rows) ? rows : []));
-        } catch (error) {
-            console.warn(`Could not write ${key} cache:`, error);
-        }
-    }
-
-    function normalizeEmail(value) {
-        return String(value || '').trim().toLowerCase();
-    }
+    // ── Data Store Bridge ──────────────────────────────────────
+    // All Firestore listeners are now managed by QuartoDataStore (data-store.js).
+    // These bridge functions subscribe to data-store events and update the
+    // existing announcement cache system so downstream consumers keep working.
 
     function notifyAnnouncementCacheUpdated(detail = {}) {
         window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
@@ -135,70 +128,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         }));
     }
 
-    function normalizeFirestoreValue(value) {
-        if (value && typeof value.toDate === 'function') {
-            const dateObj = value.toDate();
-            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
-        }
-
-        if (Array.isArray(value)) {
-            return value.map((entry) => normalizeFirestoreValue(entry));
-        }
-
-        if (value && typeof value === 'object') {
-            const next = {};
-            Object.keys(value).forEach((key) => {
-                next[key] = normalizeFirestoreValue(value[key]);
-            });
-            return next;
-        }
-
-        return value;
-    }
-
-    function serializeSnapshotRows(snapshot) {
-        return snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...normalizeFirestoreValue(doc.data() || {})
-        }));
-    }
-
-    function bindAdminInboxCollectionSync() {
-        if (!window.db) return;
-
-        const unsubscribers = [];
-
-        unsubscribers.push(
-            window.db.collection('supportTickets').onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage('quarto_tickets', serializeSnapshotRows(snapshot));
-                },
-                (error) => {
-                    console.warn('Could not sync supportTickets into local cache:', error);
-                }
-            )
-        );
-
-        unsubscribers.push(
-            window.db.collection('promissory_request').onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage('quarto_promissory_requests', serializeSnapshotRows(snapshot));
-                },
-                (error) => {
-                    console.warn('Could not sync promissory_request into local cache:', error);
-                }
-            )
-        );
-
-        window.addEventListener('beforeunload', () => {
-            unsubscribers.forEach((unsubscribe) => {
-                if (typeof unsubscribe === 'function') unsubscribe();
-            });
-        });
-    }
-
-    function bindAnnouncementCollectionSync() {
-        if (!window.db) return;
+    function bridgeAnnouncementsFromDataStore() {
+        const ds = window.QuartoDataStore;
+        if (!ds) return;
 
         const persistRows = (rows, detail = {}) => {
             const normalizedRows = window.QuartoAnnouncements?.mergeAnnouncementRowsById
@@ -210,201 +142,85 @@ document.addEventListener("DOMContentLoaded", async () => {
                 return;
             }
 
-            setLocalArrayStorage('quarto_announcements', normalizedRows);
+            try {
+                localStorage.setItem('quarto_announcements', JSON.stringify(normalizedRows));
+            } catch (_) { /* quota */ }
             notifyAnnouncementCacheUpdated({
                 count: Array.isArray(normalizedRows) ? normalizedRows.length : 0,
                 ...detail,
             });
         };
 
-        if (isAdmin) {
-            const unsubscribe = window.db.collection('managed_announcements').onSnapshot(
-                (snapshot) => {
-                    persistRows(serializeSnapshotRows(snapshot), { source: 'firestore-sync' });
-                },
-                (error) => {
-                    console.warn('Could not sync managed_announcements into local cache:', error);
-                }
-            );
+        ds.subscribe('managed_announcements', (rows) => {
+            if (isAdmin) {
+                persistRows(rows, { source: 'datastore-sync' });
+            } else if (isTenant) {
+                const user = window.auth?.currentUser || null;
+                const filtered = ds.getAnnouncementsForTenant(user);
+                persistRows(filtered, { source: 'datastore-tenant-sync' });
+            }
+        });
 
-            window.addEventListener('beforeunload', () => {
-                if (typeof unsubscribe === 'function') unsubscribe();
-            });
-            return;
+        // Initial sync from whatever data-store already has
+        const initial = isAdmin
+            ? ds.getData('managed_announcements')
+            : ds.getAnnouncementsForTenant(window.auth?.currentUser || null);
+        if (initial.length > 0) {
+            persistRows(initial, { source: 'datastore-init' });
         }
-
-        if (!isTenant || !window.auth) return;
-
-        let unsubscribeAuth = null;
-        let unsubscribePublic = null;
-        let unsubscribeLegacyPublic = null;
-        let unsubscribePrivateUid = null;
-        let unsubscribePrivateEmail = null;
-
-        let publicRows = [];
-        let legacyPublicRows = [];
-        let privateUidRows = [];
-        let privateEmailRows = [];
-
-        const clearAnnouncementUnsubs = () => {
-            [unsubscribePublic, unsubscribeLegacyPublic, unsubscribePrivateUid, unsubscribePrivateEmail].forEach((unsubscribe) => {
-                if (typeof unsubscribe === 'function') unsubscribe();
-            });
-            unsubscribePublic = null;
-            unsubscribeLegacyPublic = null;
-            unsubscribePrivateUid = null;
-            unsubscribePrivateEmail = null;
-        };
-
-        const syncTenantAnnouncementCache = (source) => {
-            const mergedRows = window.QuartoAnnouncements?.mergeAnnouncementRowsById
-                ? window.QuartoAnnouncements.mergeAnnouncementRowsById(
-                    publicRows,
-                    legacyPublicRows,
-                    privateUidRows,
-                    privateEmailRows
-                )
-                : [...publicRows, ...legacyPublicRows, ...privateUidRows, ...privateEmailRows];
-
-            persistRows(mergedRows, { source });
-        };
-
-        const attachAnnouncementListeners = (user) => {
-            clearAnnouncementUnsubs();
-            publicRows = [];
-            legacyPublicRows = [];
-            privateUidRows = [];
-            privateEmailRows = [];
-
-            if (!user?.uid) {
-                persistRows([], { source: 'tenant-auth-cleared' });
-                return;
-            }
-
-            const userEmail = normalizeEmail(user.email);
-
-            unsubscribePublic = window.db.collection('managed_announcements')
-                .where('visibility', '==', 'public')
-                .onSnapshot(
-                    (snapshot) => {
-                        publicRows = serializeSnapshotRows(snapshot);
-                        syncTenantAnnouncementCache('tenant-public-sync');
-                    },
-                    (error) => {
-                        console.warn('Could not sync public announcements into tenant cache:', error);
-                    }
-                );
-
-            unsubscribeLegacyPublic = window.db.collection('managed_announcements')
-                .where('recipient', '==', '@all')
-                .onSnapshot(
-                    (snapshot) => {
-                        legacyPublicRows = serializeSnapshotRows(snapshot);
-                        syncTenantAnnouncementCache('tenant-legacy-public-sync');
-                    },
-                    (error) => {
-                        console.warn('Could not sync legacy public announcements into tenant cache:', error);
-                    }
-                );
-
-            unsubscribePrivateUid = window.db.collection('managed_announcements')
-                .where('recipientTenantUid', '==', user.uid)
-                .onSnapshot(
-                    (snapshot) => {
-                        privateUidRows = serializeSnapshotRows(snapshot);
-                        syncTenantAnnouncementCache('tenant-private-uid-sync');
-                    },
-                    (error) => {
-                        console.warn('Could not sync tenant-targeted announcements by UID:', error);
-                    }
-                );
-
-            if (userEmail) {
-                unsubscribePrivateEmail = window.db.collection('managed_announcements')
-                    .where('recipientTenantEmail', '==', userEmail)
-                    .onSnapshot(
-                        (snapshot) => {
-                            privateEmailRows = serializeSnapshotRows(snapshot);
-                            syncTenantAnnouncementCache('tenant-private-email-sync');
-                        },
-                        (error) => {
-                            console.warn('Could not sync tenant-targeted announcements by email:', error);
-                        }
-                    );
-            }
-        };
-
-        unsubscribeAuth = window.auth.onAuthStateChanged((user) => {
-            attachAnnouncementListeners(user || null);
-        });
-
-        attachAnnouncementListeners(window.auth.currentUser || null);
-
-        window.addEventListener('beforeunload', () => {
-            clearAnnouncementUnsubs();
-            if (typeof unsubscribeAuth === 'function') unsubscribeAuth();
-        });
     }
 
-    function bindTenantRequestCollectionSync() {
-        if (!window.db || !window.auth) return;
+    function bridgePendingApprovalsFromDataStore() {
+        const ds = window.QuartoDataStore;
+        if (!ds || !isAdmin) return;
 
-        let unsubscribeTickets = null;
-        let unsubscribePromissory = null;
-
-        const detach = () => {
-            if (typeof unsubscribeTickets === 'function') {
-                unsubscribeTickets();
-                unsubscribeTickets = null;
+        const toIsoDate = (value) => {
+            if (value && typeof value.toDate === 'function') {
+                return value.toDate().toISOString();
             }
-
-            if (typeof unsubscribePromissory === 'function') {
-                unsubscribePromissory();
-                unsubscribePromissory = null;
-            }
+            const dateObj = new Date(value || 0);
+            if (Number.isNaN(dateObj.getTime())) return new Date().toISOString();
+            return dateObj.toISOString();
         };
 
-        const attachForUser = (user) => {
-            detach();
-
-            if (!user?.uid) {
-                setLocalArrayStorage('quarto_tickets', []);
-                setLocalArrayStorage('quarto_promissory_requests', []);
-                return;
-            }
-
-            unsubscribeTickets = window.db
-                .collection('supportTickets')
-                .where('tenantID', '==', user.uid)
-                .onSnapshot(
-                    (snapshot) => {
-                        setLocalArrayStorage('quarto_tickets', serializeSnapshotRows(snapshot));
-                    },
-                    (error) => {
-                        console.warn('Could not sync tenant supportTickets into local cache:', error);
-                    }
-                );
-
-            unsubscribePromissory = window.db
-                .collection('promissory_request')
-                .where('tenantID', '==', user.uid)
-                .onSnapshot(
-                    (snapshot) => {
-                        setLocalArrayStorage('quarto_promissory_requests', serializeSnapshotRows(snapshot));
-                    },
-                    (error) => {
-                        console.warn('Could not sync tenant promissory_request into local cache:', error);
-                    }
-                );
+        const syncPending = (rows) => {
+            const pendingMap = new Map();
+            rows.forEach((data) => {
+                const uid = String(data.uid || data.id || '').trim();
+                const email = String(data.email || '').trim();
+                const mapKey = `${uid.toLowerCase()}::${email.toLowerCase()}`;
+                const nextItem = {
+                    uid,
+                    firstName: String(data.firstName || '').trim(),
+                    lastName: String(data.lastName || '').trim(),
+                    email,
+                    phone: String(data.phone || '').trim(),
+                    gender: String(data.gender || '').trim(),
+                    registrationDate: toIsoDate(data.createdAt || data.updatedAt),
+                };
+                const currentItem = pendingMap.get(mapKey);
+                if (!currentItem) {
+                    pendingMap.set(mapKey, nextItem);
+                    return;
+                }
+                const currentMillis = new Date(currentItem.registrationDate || 0).getTime();
+                const nextMillis = new Date(nextItem.registrationDate || 0).getTime();
+                if (nextMillis > currentMillis) {
+                    pendingMap.set(mapKey, { ...currentItem, ...nextItem });
+                } else {
+                    pendingMap.set(mapKey, { ...nextItem, ...currentItem });
+                }
+            });
+            const pendingList = Array.from(pendingMap.values());
+            pendingList.sort((a, b) => new Date(b.registrationDate).getTime() - new Date(a.registrationDate).getTime());
+            localStorage.setItem('quarto_pending_approvals', JSON.stringify(pendingList));
         };
 
-        window.auth.onAuthStateChanged((user) => {
-            attachForUser(user);
-        });
+        ds.subscribe('pendingApproval', syncPending);
 
-        attachForUser(window.auth.currentUser || null);
-
-        window.addEventListener('beforeunload', detach);
+        // Initial sync
+        const initial = ds.getData('pendingApproval');
+        if (initial.length > 0) syncPending(initial);
     }
 
     function bindTenantRealtimeAccessGuard() {
@@ -539,89 +355,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         // Atomic replace/prepend
         document.body.prepend(container);
 
-        // Synchronize pending approvals for Admin
-        if (isAdmin && window.db) {
-            try {
-                const pendingCollections = ['pendingApproval'];
-                const pendingSnaps = [];
-                for (const collectionName of pendingCollections) {
-                    try {
-                        const snap = await window.db.collection(collectionName).get();
-                        pendingSnaps.push(snap);
-                    } catch (error) {
-                        console.warn(`Could not read ${collectionName}:`, error);
-                    }
-                }
-
-                const toIsoDate = (value) => {
-                    if (value && typeof value.toDate === 'function') {
-                        return value.toDate().toISOString();
-                    }
-                    const dateObj = new Date(value || 0);
-                    if (Number.isNaN(dateObj.getTime())) return new Date().toISOString();
-                    return dateObj.toISOString();
-                };
-
-                const pendingMap = new Map();
-
-                pendingSnaps.forEach((snap) => {
-                    snap.docs.forEach((doc) => {
-                        const data = doc.data() || {};
-                        const uid = String(data.uid || doc.id || '').trim();
-                        const email = String(data.email || '').trim();
-                        const firstName = String(data.firstName || '').trim();
-                        const lastName = String(data.lastName || '').trim();
-                        const phone = String(data.phone || '').trim();
-                        const gender = String(data.gender || '').trim();
-                        const registrationDate = toIsoDate(data.createdAt || data.updatedAt);
-
-                        const mapKey = `${uid.toLowerCase()}::${email.toLowerCase()}`;
-                        const nextItem = {
-                            uid,
-                            firstName,
-                            lastName,
-                            email,
-                            phone,
-                            gender,
-                            registrationDate
-                        };
-
-                        const currentItem = pendingMap.get(mapKey);
-                        if (!currentItem) {
-                            pendingMap.set(mapKey, nextItem);
-                            return;
-                        }
-
-                        const currentMillis = new Date(currentItem.registrationDate || 0).getTime();
-                        const nextMillis = new Date(nextItem.registrationDate || 0).getTime();
-
-                        if (nextMillis > currentMillis) {
-                            pendingMap.set(mapKey, { ...currentItem, ...nextItem });
-                            return;
-                        }
-
-                        pendingMap.set(mapKey, { ...nextItem, ...currentItem });
-                    });
-                });
-
-                const pendingList = Array.from(pendingMap.values());
-                pendingList.sort((a, b) => new Date(b.registrationDate).getTime() - new Date(a.registrationDate).getTime());
-                localStorage.setItem('quarto_pending_approvals', JSON.stringify(pendingList));
-            } catch (err) {
-                console.warn('Could not sync pending approvals from Firestore:', err);
-            }
-        }
-
-        if (isAdmin || isTenant) {
-            bindAnnouncementCollectionSync();
-        }
-
-        if (isAdmin) {
-            bindAdminInboxCollectionSync();
-        }
+        // ── Data Store Bridges ─────────────────────────────────
+        // Pending approvals and announcements are now managed by QuartoDataStore.
+        // These bridges keep the existing localStorage-based systems in sync.
+        bridgeAnnouncementsFromDataStore();
+        bridgePendingApprovalsFromDataStore();
 
         if (isTenant) {
-            bindTenantRequestCollectionSync();
             bindTenantRealtimeAccessGuard();
         }
 

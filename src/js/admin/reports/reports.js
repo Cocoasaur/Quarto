@@ -1502,8 +1502,17 @@
 
     async function loadSupportTicketsForReports() {
         const merged = new Map();
+        const ds = window.QuartoDataStore;
 
-        if (window.db?.collection) {
+        // Use data-store TTL cache first to avoid redundant Firestore reads
+        if (ds) {
+            try {
+                const rows = await ds.fetchWithTTL('supportTickets');
+                mergeTicketCollectionRows(merged, rows || []);
+            } catch (error) {
+                console.warn('Could not load supportTickets via data-store:', error);
+            }
+        } else if (window.db?.collection) {
             try {
                 const canonicalSnap = await window.db.collection('supportTickets').get();
                 mergeTicketCollectionRows(
@@ -1512,18 +1521,6 @@
                 );
             } catch (error) {
                 console.warn('Could not load supportTickets for reports:', error);
-            }
-
-            if (merged.size === 0) {
-                try {
-                    const legacySnap = await window.db.collection('support_tickets').get();
-                    mergeTicketCollectionRows(
-                        merged,
-                        legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
-                    );
-                } catch (error) {
-                    console.warn('Could not load legacy support_tickets for reports:', error);
-                }
             }
         }
 
@@ -1546,11 +1543,25 @@
             };
         }
 
-        const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
-            window.db.collection('managed_tenants').get(),
-            window.db.collection('rooms').get(),
-            window.db.collection('managed_payments').get(),
-        ]);
+        const ds = window.QuartoDataStore;
+        let tenantRows, roomRows, paymentRows;
+
+        if (ds) {
+            [tenantRows, roomRows, paymentRows] = await Promise.all([
+                ds.fetchWithTTL('managed_tenants'),
+                ds.fetchWithTTL('rooms'),
+                ds.fetchWithTTL('managed_payments'),
+            ]);
+        } else {
+            const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
+                window.db.collection('managed_tenants').get(),
+                window.db.collection('rooms').get(),
+                window.db.collection('managed_payments').get(),
+            ]);
+            tenantRows = tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
+            roomRows = roomSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
+            paymentRows = paymentSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
+        }
 
         let tickets = [];
         try {
@@ -1558,9 +1569,9 @@
         } catch (_) { }
 
         cachedData = {
-            tenants: tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
-            rooms: roomSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
-            payments: paymentSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) })),
+            tenants: (tenantRows || []).map((r) => ({ _id: r._id || r.id, ...r })),
+            rooms: (roomRows || []).map((r) => ({ _id: r._id || r.id, ...r })),
+            payments: (paymentRows || []).map((r) => ({ _id: r._id || r.id, ...r })),
             tickets,
         };
         return cachedData;

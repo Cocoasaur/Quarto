@@ -395,16 +395,34 @@
 
         await waitForAuthReady();
 
-        const [tenantsSnap, roomsSnap, managedPaymentsSnap] = await Promise.all([
-            window.db.collection('managed_tenants').get(),
-            window.db.collection('rooms').get(),
-            window.db.collection('managed_payments').get(),
-        ]);
+        // Use QuartoDataStore TTL cache to avoid redundant full-collection reads.
+        // If data was fetched within the last 30 seconds (e.g., from navigating
+        // between dashboard → another page → back), the cached version is returned.
+        const ds = window.QuartoDataStore;
+        let tenantsRows, roomsRows, paymentsRows;
+
+        if (ds) {
+            [tenantsRows, roomsRows, paymentsRows] = await Promise.all([
+                ds.fetchWithTTL('managed_tenants'),
+                ds.fetchWithTTL('rooms'),
+                ds.fetchWithTTL('managed_payments'),
+            ]);
+        } else {
+            // Fallback to direct reads if data-store not available
+            const [tenantsSnap, roomsSnap, managedPaymentsSnap] = await Promise.all([
+                window.db.collection('managed_tenants').get(),
+                window.db.collection('rooms').get(),
+                window.db.collection('managed_payments').get(),
+            ]);
+            tenantsRows = tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+            roomsRows = roomsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+            paymentsRows = managedPaymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+        }
 
         const snapshot = normalizeSnapshot({
-            tenants: tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
-            rooms: roomsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
-            managedPayments: managedPaymentsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) })),
+            tenants: (tenantsRows || []).map((r) => ({ _docId: r._docId || r.id, ...r })),
+            rooms: (roomsRows || []).map((r) => ({ _docId: r._docId || r.id, ...r })),
+            managedPayments: (paymentsRows || []).map((r) => ({ _docId: r._docId || r.id, ...r })),
             fetchedAt: new Date().toISOString(),
         });
         snapshot.managedPayments.sort((a, b) => {

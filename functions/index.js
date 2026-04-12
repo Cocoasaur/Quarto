@@ -2458,7 +2458,7 @@ exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => 
 
 exports.checkDueReminders = onSchedule(
   {
-    schedule: "0 8 * * *",
+    schedule: "59 23 * * *",
     timeZone: DEFAULT_TIMEZONE,
     region: REGION,
   },
@@ -2516,7 +2516,7 @@ exports.checkDueReminders = onSchedule(
 
       if (!chargeUid || !dueDate || balance <= 0) return;
       if (isVoidStatus(charge.status)) return;
-      if (dueDate !== targetYmd) return;
+      if (dueDate <= todayYmd || dueDate > targetYmd) return; // modified to range match for continuous daily reminders
       if (processedIds.has(doc.id)) return;
       if (!tenantsByUid.has(chargeUid)) return;
 
@@ -2552,7 +2552,15 @@ exports.checkDueReminders = onSchedule(
       const totalDue = charges.reduce((sum, c) => sum + Math.max(0, normalizeNumber(c.balance, 0)), 0);
       const dueDate = normalizeYmd(charges[0]?.dueDate);
 
-      const notifTitle = `Payment Due in ${reminderDays} Day${reminderDays > 1 ? "s" : ""}`;
+      // Calculate actual days left based on the charge due date vs today
+      const dueParts = dueDate.split("-").map(Number);
+      const dueDt = new Date(Date.UTC(dueParts[0], dueParts[1] - 1, dueParts[2]));
+      const todayPartsLocal = todayYmd.split("-").map(Number);
+      const todayDt = new Date(Date.UTC(todayPartsLocal[0], todayPartsLocal[1] - 1, todayPartsLocal[2]));
+      const diffMs = dueDt.getTime() - todayDt.getTime();
+      const actualDays = Math.max(0, Math.round(diffMs / (1000 * 60 * 60 * 24)));
+
+      const notifTitle = actualDays === 0 ? "Payment Due Today" : `Payment Due in ${actualDays} Day${actualDays > 1 ? "s" : ""}`;
       const notifMessage = `You have ${charges.length} charge${charges.length > 1 ? "s" : ""} totaling ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}. Please prepare your payment to avoid late fees.`;
 
       let emailResult = { sent: false, error: "" };

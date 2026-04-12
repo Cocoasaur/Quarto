@@ -228,119 +228,24 @@
     }
 
     function startRealtimeDataSync({ isTenant, user, render }) {
-        if (!window.db) return;
+        // All Firestore listeners are now managed by QuartoDataStore (data-store.js).
+        // We simply subscribe to data-store events and call render() when data changes.
+        // This eliminates the duplicate onSnapshot listeners that were here before.
 
         stopRealtimeDataSync();
 
-        const activeUser = user || window.auth?.currentUser || null;
-        if (window.auth && !activeUser) {
-            setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
-            setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
-            if (!isTenant) {
-                setLocalArrayStorage(PROFILE_UPDATES_STORAGE_KEY, []);
-                setLocalArrayStorage(PENDING_APPROVALS_STORAGE_KEY, []);
-            }
-            return;
+        const ds = window.QuartoDataStore;
+        if (!ds) return;
+
+        // Subscribe to the collections we care about — data-store handles
+        // the actual Firestore listener; we just re-render on updates.
+        pushRealtimeUnsubscriber(ds.subscribe('supportTickets', render));
+        pushRealtimeUnsubscriber(ds.subscribe('promissory_request', render));
+
+        if (!isTenant) {
+            pushRealtimeUnsubscriber(ds.subscribe('admin_notifications', render));
+            pushRealtimeUnsubscriber(ds.subscribe('pendingApproval', render));
         }
-
-        const tenantUid = String(activeUser?.uid || getCurrentTenantUid()).trim();
-
-        if (isTenant) {
-            if (!tenantUid) {
-                setLocalArrayStorage(TICKETS_STORAGE_KEY, []);
-                setLocalArrayStorage(PROMISSORY_STORAGE_KEY, []);
-                render();
-                return;
-            }
-
-            pushRealtimeUnsubscriber(
-                window.db.collection(SUPPORT_TICKETS_COLLECTION)
-                    .where('tenantID', '==', tenantUid)
-                    .onSnapshot(
-                    (snapshot) => {
-                        const rows = serializeSnapshotRows(snapshot);
-                        setLocalArrayStorage(TICKETS_STORAGE_KEY, rows);
-                        render();
-                    },
-                    (error) => {
-                        console.warn('Failed to sync tenant tickets for mini notifications:', error);
-                    }
-                )
-            );
-
-            pushRealtimeUnsubscriber(
-                window.db.collection(PROMISSORY_COLLECTION)
-                    .where('tenantID', '==', tenantUid)
-                    .onSnapshot(
-                    (snapshot) => {
-                        const rows = serializeSnapshotRows(snapshot);
-                        setLocalArrayStorage(PROMISSORY_STORAGE_KEY, rows);
-                        render();
-                    },
-                    (error) => {
-                        console.warn('Failed to sync tenant promissory requests for mini notifications:', error);
-                    }
-                )
-            );
-
-            return;
-        }
-
-        pushRealtimeUnsubscriber(
-            window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage(TICKETS_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                    render();
-                },
-                (error) => {
-                    console.warn('Failed to sync admin tickets for mini notifications:', error);
-                }
-            )
-        );
-
-        pushRealtimeUnsubscriber(
-            window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
-                (snapshot) => {
-                    setLocalArrayStorage(PROMISSORY_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                    render();
-                },
-                (error) => {
-                    console.warn('Failed to sync admin promissory requests for mini notifications:', error);
-                }
-            )
-        );
-
-        pushRealtimeUnsubscriber(
-            window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
-                .where('type', '==', 'tenant_profile_updated')
-                .onSnapshot(
-                    (snapshot) => {
-                        setLocalArrayStorage(PROFILE_UPDATES_STORAGE_KEY, serializeSnapshotRows(snapshot));
-                        render();
-                    },
-                    (error) => {
-                        console.warn('Failed to sync admin profile updates for mini notifications:', error);
-                    }
-                )
-        );
-
-        PENDING_APPROVAL_COLLECTIONS.forEach((collectionName) => {
-            pushRealtimeUnsubscriber(
-                window.db.collection(collectionName).onSnapshot(
-                    (snapshot) => {
-                        pendingSnapshotsByCollection.set(collectionName, serializeSnapshotRows(snapshot));
-                        syncPendingApprovalsStorageFromSnapshots();
-                        render();
-                    },
-                    (error) => {
-                        console.warn(`Failed to sync ${collectionName} for mini notifications:`, error);
-                        pendingSnapshotsByCollection.delete(collectionName);
-                        syncPendingApprovalsStorageFromSnapshots();
-                        render();
-                    }
-                )
-            );
-        });
     }
 
     function closePopup(popup) {

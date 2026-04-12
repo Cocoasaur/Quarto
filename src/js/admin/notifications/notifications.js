@@ -569,62 +569,85 @@
     }
 
     function startFirestoreInboxListeners() {
-        if (!window.db) return;
+        // All Firestore listeners are now managed centrally by QuartoDataStore.
+        // We subscribe to data-store events instead of creating our own onSnapshot listeners.
+        const ds = window.QuartoDataStore;
+        if (!ds) {
+            // Fallback: if data-store isn't loaded yet, skip — data will come from localStorage
+            return;
+        }
 
         stopFirestoreInboxListeners();
 
-        state.unsubscribeProfileUpdates = window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
-            .where('type', '==', 'tenant_profile_updated')
-            .onSnapshot(
+        state.unsubscribeProfileUpdates = ds.subscribe('admin_notifications', (rows) => {
+            state.firestoreProfileUpdates = rows.filter((r) => r.type === 'tenant_profile_updated');
+            state.hasLoadedFirestoreProfileUpdates = true;
+            setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
+            refreshInboxData();
+        });
+
+        state.unsubscribeTenants = ds.subscribe('tenants', (rows) => {
+            // data-store doesn't manage 'tenants' for admin by default,
+            // so we also accept direct Firestore snapshot if needed
+            const snapshot = { docs: rows.map((r) => ({ id: r.id, data: () => r })) };
+            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+            state.firestoreTenantMap = idMap;
+            state.firestoreTenantEmailMap = emailMap;
+            state.hasLoadedFirestoreTenants = true;
+            refreshInboxData();
+            void maybeBackfillAnnouncementAudience();
+        });
+
+        state.unsubscribeSupportTickets = ds.subscribe('supportTickets', (rows) => {
+            state.firestoreTickets = rows;
+            state.hasLoadedFirestoreTickets = true;
+            refreshInboxData();
+        });
+
+        state.unsubscribePromissory = ds.subscribe('promissory_request', (rows) => {
+            state.firestorePromissory = rows;
+            state.hasLoadedFirestorePromissory = true;
+            refreshInboxData();
+        });
+
+        // Seed with whatever data-store already has cached
+        const adminNotifs = ds.getData('admin_notifications');
+        if (adminNotifs.length > 0) {
+            state.firestoreProfileUpdates = adminNotifs.filter((r) => r.type === 'tenant_profile_updated');
+            state.hasLoadedFirestoreProfileUpdates = true;
+            setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
+        }
+
+        const tickets = ds.getData('supportTickets');
+        if (tickets.length > 0) {
+            state.firestoreTickets = tickets;
+            state.hasLoadedFirestoreTickets = true;
+        }
+
+        const promissory = ds.getData('promissory_request');
+        if (promissory.length > 0) {
+            state.firestorePromissory = promissory;
+            state.hasLoadedFirestorePromissory = true;
+        }
+
+        // For tenants collection, attach a direct listener since data-store
+        // only manages 'tenants' for tenant-side access guard, not admin enrichment.
+        // This is the ONE remaining direct listener needed here.
+        if (window.db) {
+            state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
                 (snapshot) => {
-                    state.firestoreProfileUpdates = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                    state.hasLoadedFirestoreProfileUpdates = true;
-                    setAllProfileUpdatesToStorage(snapshot.docs.map((doc) => ({
-                        id: doc.id,
-                        ...normalizeFirestoreValue(doc.data() || {}),
-                    })));
+                    const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+                    state.firestoreTenantMap = idMap;
+                    state.firestoreTenantEmailMap = emailMap;
+                    state.hasLoadedFirestoreTenants = true;
                     refreshInboxData();
+                    void maybeBackfillAnnouncementAudience();
                 },
                 (error) => {
-                    console.error('Failed to listen profile updates for inbox:', error);
+                    console.error('Failed to listen tenants for inbox enrichment:', error);
                 }
             );
-
-        state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
-            (snapshot) => {
-                const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
-                state.firestoreTenantMap = idMap;
-                state.firestoreTenantEmailMap = emailMap;
-                state.hasLoadedFirestoreTenants = true;
-                refreshInboxData();
-                void maybeBackfillAnnouncementAudience();
-            },
-            (error) => {
-                console.error('Failed to listen tenants for inbox enrichment:', error);
-            }
-        );
-
-        state.unsubscribeSupportTickets = window.db.collection(SUPPORT_TICKETS_COLLECTION).onSnapshot(
-            (snapshot) => {
-                state.firestoreTickets = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                state.hasLoadedFirestoreTickets = true;
-                refreshInboxData();
-            },
-            (error) => {
-                console.error('Failed to listen support tickets for inbox:', error);
-            }
-        );
-
-        state.unsubscribePromissory = window.db.collection(PROMISSORY_COLLECTION).onSnapshot(
-            (snapshot) => {
-                state.firestorePromissory = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                state.hasLoadedFirestorePromissory = true;
-                refreshInboxData();
-            },
-            (error) => {
-                console.error('Failed to listen promissory requests for inbox:', error);
-            }
-        );
+        }
     }
 
     function resolveTicketStatus(ticket) {
