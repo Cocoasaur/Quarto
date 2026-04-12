@@ -142,6 +142,10 @@
         attachListener('admin_notifications');
         attachListener('pendingApproval');
         attachListener('managed_announcements');
+        // Previously duplicated across render-tenants.js and notifications.js
+        attachListener('managed_tenants');
+        attachListener('tenants');
+        attachListener('managed_payments');
     }
 
     // ── Tenant Listeners ──────────────────────────────────────

@@ -343,11 +343,19 @@ function subscribeTenantStatusRealtime(user) {
     };
 
     const tenantRef = window.db.collection('managed_tenants').doc(uid);
-    const baseTenantRef = window.db.collection('tenants').doc(uid);
     const chargesByUidRef = window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(200);
 
     let managedData = {};
     let baseData = {};
+
+    // One-shot read for base tenant profile (layout.js already has a real-time listener on tenants/{uid})
+    window.db.collection('tenants').doc(uid).get().then((snapshot) => {
+        baseData = snapshot.exists ? (snapshot.data() || {}) : {};
+        liveState.tenantProfile = { ...baseData, ...managedData };
+        void renderLiveState();
+    }).catch((error) => {
+        console.warn('Base tenant profile one-shot read failed:', error);
+    });
 
     const unsubTenant = tenantRef.onSnapshot((snapshot) => {
         liveState.tenantExists = snapshot.exists;
@@ -359,14 +367,6 @@ function subscribeTenantStatusRealtime(user) {
         renderFallbackFromCache(user);
     });
 
-    const unsubBaseTenant = baseTenantRef.onSnapshot((snapshot) => {
-        baseData = snapshot.exists ? (snapshot.data() || {}) : {};
-        liveState.tenantProfile = { ...baseData, ...managedData };
-        void renderLiveState();
-    }, (error) => {
-        console.error('Base tenant profile realtime listener failed:', error);
-    });
-
     const unsubCharges = chargesByUidRef.onSnapshot((snapshot) => {
         liveState.charges = (snapshot.docs || []).map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         void renderLiveState();
@@ -375,7 +375,7 @@ function subscribeTenantStatusRealtime(user) {
         renderFallbackFromCache(user);
     });
 
-    statusRealtimeUnsubs = [unsubTenant, unsubCharges, unsubBaseTenant];
+    statusRealtimeUnsubs = [unsubTenant, unsubCharges];
 }
 
 async function initStatusPage() {

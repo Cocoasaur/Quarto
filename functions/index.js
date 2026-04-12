@@ -2518,10 +2518,11 @@ exports.checkDueReminders = onSchedule(
     });
 
     // Query charges from both V2 (charges) and legacy (managed_payments, payments) collections
+    // Filter at the DB level to reduce reads: only fetch non-paid records
     const [chargesSnap, managedPaymentsSnap, paymentsSnap] = await Promise.all([
-      db.collection(COLLECTIONS.CHARGES).get(),
-      db.collection(COLLECTIONS.MANAGED_PAYMENTS).get().catch(() => ({ docs: [], size: 0 })),
-      db.collection(COLLECTIONS.PAYMENTS).get().catch(() => ({ docs: [], size: 0 })),
+      db.collection(COLLECTIONS.CHARGES).where("status", "!=", "Paid").get().catch(() => ({ docs: [], size: 0 })),
+      db.collection(COLLECTIONS.MANAGED_PAYMENTS).where("status", "!=", "Paid").get().catch(() => ({ docs: [], size: 0 })),
+      db.collection(COLLECTIONS.PAYMENTS).where("status", "!=", "Paid").get().catch(() => ({ docs: [], size: 0 })),
     ]);
     const chargesToNotify = [];
 

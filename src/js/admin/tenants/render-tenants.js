@@ -478,6 +478,50 @@ function loadCacheFallback(reason = '') {
 }
 
 function subscribeRealtimeTenantsTable() {
+    const ds = window.QuartoDataStore;
+
+    detachRealtimeListeners();
+    setFallbackIndicator(false);
+
+    // If data-store is available, subscribe to centralized listeners (no duplicate onSnapshot)
+    if (ds) {
+        // Seed with cached data immediately
+        const cachedManagedTenants = ds.getData('managed_tenants');
+        if (cachedManagedTenants.length > 0) {
+            tenantsRealtimeState.rawTenants = cachedManagedTenants.map((row) => normalizeTenantDoc(row, row.id));
+        }
+        const cachedTenantProfiles = ds.getData('tenants');
+        if (cachedTenantProfiles.length > 0) {
+            tenantsRealtimeState.rawTenantProfiles = cachedTenantProfiles.map((row) => normalizeTenantDoc(row, row.id));
+        }
+        const cachedPayments = ds.getData('managed_payments');
+        if (cachedPayments.length > 0) {
+            tenantsRealtimeState.charges = cachedPayments;
+        }
+        rerenderFromRealtimeState();
+
+        tenantsRealtimeState.unsubTenants = ds.subscribe('managed_tenants', (rows) => {
+            tenantsRealtimeState.rawTenants = rows.map((row) => normalizeTenantDoc(row, row.id));
+            setFallbackIndicator(false);
+            rerenderFromRealtimeState();
+        });
+
+        tenantsRealtimeState.unsubTenantProfiles = ds.subscribe('tenants', (rows) => {
+            tenantsRealtimeState.rawTenantProfiles = rows.map((row) => normalizeTenantDoc(row, row.id));
+            setFallbackIndicator(false);
+            rerenderFromRealtimeState();
+        });
+
+        tenantsRealtimeState.unsubCharges = ds.subscribe('managed_payments', (rows) => {
+            tenantsRealtimeState.charges = rows;
+            setFallbackIndicator(false);
+            rerenderFromRealtimeState();
+        });
+
+        return;
+    }
+
+    // Fallback: direct Firestore listeners if data-store is unavailable
     if (!window.db?.collection) {
         loadCacheFallback('Firestore unavailable');
         return;
@@ -486,9 +530,6 @@ function subscribeRealtimeTenantsTable() {
     const tenantsRef = window.db.collection('managed_tenants');
     const tenantProfilesRef = window.db.collection('tenants');
     const chargesRef = window.db.collection('managed_payments');
-
-    detachRealtimeListeners();
-    setFallbackIndicator(false);
 
     tenantsRealtimeState.unsubTenants = tenantsRef.onSnapshot((snapshot) => {
         tenantsRealtimeState.rawTenants = snapshot.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
@@ -510,8 +551,6 @@ function subscribeRealtimeTenantsTable() {
     });
 
     tenantsRealtimeState.unsubCharges = chargesRef.onSnapshot((snapshot) => {
-        // normalizePaymentDoc should ideally be used, but since render-tenants accepts standard charges
-        // we'll pass them in. The engine `payment-status-engine.js` natively supports the flat payment model.
         tenantsRealtimeState.charges = snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         setFallbackIndicator(false);
         rerenderFromRealtimeState();

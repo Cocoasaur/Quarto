@@ -630,23 +630,16 @@
             state.hasLoadedFirestorePromissory = true;
         }
 
-        // For tenants collection, attach a direct listener since data-store
-        // only manages 'tenants' for tenant-side access guard, not admin enrichment.
-        // This is the ONE remaining direct listener needed here.
-        if (window.db) {
-            state.unsubscribeTenants = window.db.collection(TENANTS_COLLECTION).onSnapshot(
-                (snapshot) => {
-                    const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
-                    state.firestoreTenantMap = idMap;
-                    state.firestoreTenantEmailMap = emailMap;
-                    state.hasLoadedFirestoreTenants = true;
-                    refreshInboxData();
-                    void maybeBackfillAnnouncementAudience();
-                },
-                (error) => {
-                    console.error('Failed to listen tenants for inbox enrichment:', error);
-                }
-            );
+        // Tenants collection is now managed centrally by data-store.
+        // The ds.subscribe('tenants', ...) above (line 589) handles all updates.
+        // Seed initial tenants data from data-store cache if available.
+        const cachedTenants = ds.getData('tenants');
+        if (cachedTenants.length > 0) {
+            const snapshot = { docs: cachedTenants.map((r) => ({ id: r.id, data: () => r })) };
+            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+            state.firestoreTenantMap = idMap;
+            state.firestoreTenantEmailMap = emailMap;
+            state.hasLoadedFirestoreTenants = true;
         }
     }
 
