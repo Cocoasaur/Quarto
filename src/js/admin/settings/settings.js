@@ -174,6 +174,7 @@ async function loadSettings() {
     const autoNotifyEl = document.getElementById('autoNotifyOnPayment');
     const dueReminderEnabledEl = document.getElementById('dueReminderEnabled');
     const dueReminderDaysEl = document.getElementById('dueReminderDays');
+    const dueReminderTimeEl = document.getElementById('dueReminderTime');
 
     const cachedNotifSettings = (() => {
         try {
@@ -189,6 +190,9 @@ async function loadSettings() {
     if (dueReminderDaysEl && cachedNotifSettings.dueReminderDays) {
         dueReminderDaysEl.value = String(cachedNotifSettings.dueReminderDays);
     }
+    if (dueReminderTimeEl && cachedNotifSettings.dueReminderTime !== undefined) {
+        dueReminderTimeEl.value = String(cachedNotifSettings.dueReminderTime);
+    }
 
     if (window.db) {
         try {
@@ -200,6 +204,9 @@ async function loadSettings() {
                 if (dueReminderEnabledEl) dueReminderEnabledEl.checked = remote.dueReminderEnabled !== false;
                 if (dueReminderDaysEl && remote.dueReminderDays) {
                     dueReminderDaysEl.value = String(remote.dueReminderDays);
+                }
+                if (dueReminderTimeEl && remote.dueReminderTime !== undefined) {
+                    dueReminderTimeEl.value = String(remote.dueReminderTime);
                 }
                 localStorage.setItem('quarto_notification_settings', JSON.stringify(remote));
             }
@@ -299,6 +306,7 @@ function handleNotificationSettingsSave(e) {
         autoNotifyOnPayment: document.getElementById('autoNotifyOnPayment')?.checked ?? true,
         dueReminderEnabled: document.getElementById('dueReminderEnabled')?.checked ?? true,
         dueReminderDays: Number(document.getElementById('dueReminderDays')?.value || 3),
+        dueReminderTime: Number(document.getElementById('dueReminderTime')?.value ?? 23),
     };
 
     localStorage.setItem('quarto_notification_settings', JSON.stringify(notifSettings));
@@ -316,7 +324,7 @@ function handleNotificationSettingsSave(e) {
         action: 'settings_notifications_saved',
         icon: '🔔',
         summaryText: `Updated notification settings`,
-        details: `Updated notification settings: Email ${notifSettings.emailEnabled ? 'enabled' : 'disabled'}, Auto-notify ${notifSettings.autoNotifyOnPayment ? 'on' : 'off'}, Due reminders ${notifSettings.dueReminderEnabled ? 'on' : 'off'} (${notifSettings.dueReminderDays} days).`,
+        details: `Updated notification settings: Email ${notifSettings.emailEnabled ? 'enabled' : 'disabled'}, Auto-notify ${notifSettings.autoNotifyOnPayment ? 'on' : 'off'}, Due reminders ${notifSettings.dueReminderEnabled ? 'on' : 'off'} (${notifSettings.dueReminderDays} days, hour ${notifSettings.dueReminderTime}).`,
         targetType: 'settings',
         targetId: 'notifications',
         targetLabel: 'Notification Settings',

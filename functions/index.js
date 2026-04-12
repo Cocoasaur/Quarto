@@ -2458,7 +2458,7 @@ exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => 
 
 exports.checkDueReminders = onSchedule(
   {
-    schedule: "59 23 * * *",
+    schedule: "0 * * * *",
     timeZone: DEFAULT_TIMEZONE,
     region: REGION,
   },
@@ -2466,6 +2466,15 @@ exports.checkDueReminders = onSchedule(
     const settings = await getNotificationSettings();
     if (settings.dueReminderEnabled === false) {
       logger.info("Due date reminders are disabled. Skipping.");
+      return;
+    }
+
+    const targetHour = normalizeNumber(settings.dueReminderTime, 23);
+    const nowLocalStr = new Date().toLocaleString("en-US", { timeZone: DEFAULT_TIMEZONE, hour: "numeric", hour12: false });
+    const currentHour = parseInt(nowLocalStr, 10) % 24;
+
+    if (currentHour !== targetHour) {
+      logger.info(`Not preferred time. Current hour: ${currentHour}, Target hour: ${targetHour}. Skipping.`);
       return;
     }
 
@@ -2495,32 +2504,97 @@ exports.checkDueReminders = onSchedule(
     // Single query for all active managed tenants
     const tenantsSnap = await db.collection(COLLECTIONS.MANAGED_TENANTS).get();
     const tenantsByUid = new Map();
+    const tenantsById = new Map();
     tenantsSnap.docs.forEach((doc) => {
       const data = doc.data() || {};
       const uid = normalizeText(data.uid, 160);
-      if (!uid) return;
+      const id = normalizeText(data.id, 160);
       const status = String(data.status || data.paymentStatus || "").trim().toLowerCase();
       if (status === "past" || status === "inactive" || status === "deleted") return;
-      tenantsByUid.set(uid, { _docId: doc.id, ...data });
+      
+      const payload = { _docId: doc.id, ...data };
+      if (uid) tenantsByUid.set(uid, payload);
+      if (id) tenantsById.set(id, payload);
     });
 
-    // Single query for all charges
-    const chargesSnap = await db.collection(COLLECTIONS.CHARGES).get();
+    // Query charges from both V2 (charges) and legacy (managed_payments, payments) collections
+    const [chargesSnap, managedPaymentsSnap, paymentsSnap] = await Promise.all([
+      db.collection(COLLECTIONS.CHARGES).get(),
+      db.collection(COLLECTIONS.MANAGED_PAYMENTS).get().catch(() => ({ docs: [], size: 0 })),
+      db.collection(COLLECTIONS.PAYMENTS).get().catch(() => ({ docs: [], size: 0 })),
+    ]);
     const chargesToNotify = [];
 
-    chargesSnap.docs.forEach((doc) => {
-      const charge = { id: doc.id, ...(doc.data() || {}) };
-      const chargeUid = normalizeText(charge.tenantUid, 160);
+    logger.info("Scanning charges from all collections.", {
+      v2Charges: chargesSnap.size,
+      legacyManagedPayments: managedPaymentsSnap.size,
+      legacyPayments: paymentsSnap.size,
+      activeTenants: tenantsSnap.size,
+    });
+
+    // Helper to process a charge-like document
+    const processChargeDoc = (doc, source) => {
+      const raw = doc.data() || {};
+      const charge = { id: doc.id, ...raw, _source: source };
+      const rawTenantUid = normalizeText(charge.tenantUid, 160);
+      const rawTenantId = normalizeText(charge.tenantId, 160);
       const dueDate = normalizeYmd(charge.dueDate);
-      const balance = Math.max(0, normalizeNumber(charge.balance, normalizeNumber(charge.amountDue, 0) - normalizeNumber(charge.amountPaid, 0)));
 
-      if (!chargeUid || !dueDate || balance <= 0) return;
+      // For V2 charges, use balance field; for legacy, compute from amount/status
+      let balance;
+      if (source === "charges") {
+        balance = Math.max(0, normalizeNumber(charge.balance, normalizeNumber(charge.amountDue, 0) - normalizeNumber(charge.amountPaid, 0)));
+      } else {
+        // Legacy records: if status is paid, balance is 0; otherwise balance = amount
+        const legacyStatus = String(charge.status || "").trim().toLowerCase();
+        if (legacyStatus === "paid") return; // already paid, skip
+        balance = Math.max(0, normalizeNumber(charge.amount, normalizeNumber(charge.amountDue, 0)));
+      }
+
+      if (!dueDate || balance <= 0) return;
       if (isVoidStatus(charge.status)) return;
-      if (dueDate <= todayYmd || dueDate > targetYmd) return; // modified to range match for continuous daily reminders
+      if (dueDate > targetYmd) return; // skip charges due beyond the reminder window; include overdue + today + upcoming
       if (processedIds.has(doc.id)) return;
-      if (!tenantsByUid.has(chargeUid)) return;
 
-      chargesToNotify.push({ charge, tenant: tenantsByUid.get(chargeUid) });
+      let tenant = tenantsByUid.get(rawTenantUid);
+      if (!tenant && rawTenantId) {
+        tenant = tenantsById.get(rawTenantId);
+      }
+      // For legacy records, also try matching by tenant name
+      if (!tenant && charge.tenant) {
+        for (const [, t] of tenantsByUid) {
+          const tName = composeTenantDisplayName(t).toLowerCase();
+          if (tName && tName === String(charge.tenant || "").trim().toLowerCase()) {
+            tenant = t;
+            break;
+          }
+        }
+      }
+
+      if (!tenant) return;
+
+      chargesToNotify.push({ charge: { ...charge, balance, dueDate }, tenant });
+    };
+
+    // Scan V2 charges
+    chargesSnap.docs.forEach((doc) => processChargeDoc(doc, "charges"));
+
+    // Scan legacy managed_payments (skip V2-style payment events)
+    const seenLegacyIds = new Set();
+    managedPaymentsSnap.docs.forEach((doc) => {
+      const raw = doc.data() || {};
+      // Skip V2 payment events (they have allocations array or totalAmount)
+      if (Array.isArray(raw.allocations) || raw.totalAmount != null) return;
+      seenLegacyIds.add(doc.id);
+      processChargeDoc(doc, "managed_payments");
+    });
+
+    // Scan legacy payments (skip duplicates already seen in managed_payments)
+    paymentsSnap.docs.forEach((doc) => {
+      const raw = doc.data() || {};
+      if (Array.isArray(raw.allocations) || raw.totalAmount != null) return;
+      if (seenLegacyIds.has(doc.id)) return;
+      processChargeDoc(doc, "payments");
     });
 
     if (chargesToNotify.length === 0) {
@@ -2558,10 +2632,21 @@ exports.checkDueReminders = onSchedule(
       const todayPartsLocal = todayYmd.split("-").map(Number);
       const todayDt = new Date(Date.UTC(todayPartsLocal[0], todayPartsLocal[1] - 1, todayPartsLocal[2]));
       const diffMs = dueDt.getTime() - todayDt.getTime();
-      const actualDays = Math.max(0, Math.round(diffMs / (1000 * 60 * 60 * 24)));
+      const actualDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
 
-      const notifTitle = actualDays === 0 ? "Payment Due Today" : `Payment Due in ${actualDays} Day${actualDays > 1 ? "s" : ""}`;
-      const notifMessage = `You have ${charges.length} charge${charges.length > 1 ? "s" : ""} totaling ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}. Please prepare your payment to avoid late fees.`;
+      let notifTitle;
+      if (actualDays < 0) {
+        const overdueDays = Math.abs(actualDays);
+        notifTitle = `Payment Overdue by ${overdueDays} Day${overdueDays > 1 ? "s" : ""}`;
+      } else if (actualDays === 0) {
+        notifTitle = "Payment Due Today";
+      } else {
+        notifTitle = `Payment Due in ${actualDays} Day${actualDays > 1 ? "s" : ""}`;
+      }
+
+      const notifMessage = actualDays < 0
+        ? `You have ${charges.length} overdue charge${charges.length > 1 ? "s" : ""} totaling ${formatCurrencyPHP(totalDue)}. The due date was ${formatDateReadable(dueDate)}. Please settle your balance immediately.`
+        : `You have ${charges.length} charge${charges.length > 1 ? "s" : ""} totaling ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}. Please prepare your payment to avoid late fees.`;
 
       let emailResult = { sent: false, error: "" };
 
