@@ -1054,8 +1054,11 @@
         const seenIds = new Set();
         let lastVisible = null;
         let hasMore = true;
+        let pageCount = 0;
+        const MAX_PAGES = 4; // Hard cap at ~400 logs to prevent runaway read billing
 
-        while (hasMore) {
+        while (hasMore && pageCount < MAX_PAGES) {
+            pageCount++;
             const result = await auditState.fetchAuditLogPage({
                 limit: 100,
                 startAfterDoc: lastVisible,

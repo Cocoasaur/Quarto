@@ -375,8 +375,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const confirmPasswordError = document.getElementById('confirmPasswordError');
 
         /* ---------------- PHONE INPUT AUTO-FORMAT (improved) ---------------- */
-        const prefix = "+63-";
-        const maxDigits = 10; // local number digits (without country code)
+        const prefix = "+63-9";
+        const maxDigits = 9; // local number digits (after the initial 9)
         const phoneInput = document.getElementById('regPhone');
 
         if (phoneInput) {
@@ -395,28 +395,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 let raw = phoneInput.value.replace(/[^0-9]/g, "");
 
                 // If user removed all digits, clear the field so placeholder shows again
-                if (raw.length === 0) {
+                if (raw.length === 0 || raw === "63") {
                     phoneInput.value = "";
                     return;
                 }
 
-                // If user pasted or typed leading "63", strip it
-                if (raw.startsWith("63")) raw = raw.slice(2);
+                // If user pasted or typed leading country codes, strip them to get the local part
+                if (raw.startsWith("639")) raw = raw.slice(3);
+                else if (raw.startsWith("63")) raw = raw.slice(2);
+                else if (raw.startsWith("9")) raw = raw.slice(1);
+
                 if (raw.length > maxDigits) raw = raw.slice(0, maxDigits);
 
-                // Build formatted string: XXX-XXX-XXXX
+                // Build formatted string: XX-XXX-XXXX
                 let formatted = "";
-                if (raw.length > 0) formatted += raw.slice(0, 3);
-                if (raw.length > 3) formatted += "-" + raw.slice(3, 6);
-                if (raw.length > 6) formatted += "-" + raw.slice(6, 10);
+                if (raw.length > 0) formatted += raw.slice(0, 2);
+                if (raw.length > 2) formatted += "-" + raw.slice(2, 5);
+                if (raw.length > 5) formatted += "-" + raw.slice(5, 9);
 
                 phoneInput.value = prefix + formatted;
             });
 
             phoneInput.addEventListener('keydown', (e) => {
                 const selStart = phoneInput.selectionStart;
-                // Prevent deleting the prefix with Backspace/Delete when caret is inside prefix
-                if ((e.key === "Backspace" || e.key === "Delete") && selStart <= prefix.length) {
+                const selEnd = phoneInput.selectionEnd;
+                // Prevent deleting the prefix with Backspace/Delete when caret is inside prefix (unless text is highlighted)
+                if ((e.key === "Backspace" || e.key === "Delete") && selStart <= prefix.length && selStart === selEnd) {
                     e.preventDefault();
                     phoneInput.setSelectionRange(prefix.length, prefix.length);
                 }
@@ -428,22 +432,25 @@ document.addEventListener('DOMContentLoaded', () => {
                         phoneInput.value = prefix;
                         phoneInput.setSelectionRange(prefix.length, prefix.length);
                     }
-                    // If after cut there are no digits, clear to show placeholder
+                    // If after cut there are no remaining local digits, clear entirely
                     const rawAfterCut = phoneInput.value.replace(/[^0-9]/g, "");
-                    if (rawAfterCut.length === 0) phoneInput.value = "";
+                    if (rawAfterCut.length <= 3) phoneInput.value = ""; // 3 because '639' length is 3
                 }, 0);
             });
 
             phoneInput.addEventListener('blur', () => {
                 // If only prefix remains, clear value so placeholder shows again
                 const rawOnBlur = phoneInput.value.replace(/[^0-9]/g, "");
-                if (rawOnBlur.length === 0) phoneInput.value = "";
+                if (rawOnBlur.length <= 3) phoneInput.value = "";
             });
         }
 
         /* ---------------- LIVE VALIDATION ---------------- */
         if (firstNameInput) {
             firstNameInput.addEventListener('input', () => {
+                // Strip out any character that is not a letter, space, hyphen, or ñ
+                firstNameInput.value = firstNameInput.value.replace(/[^a-zA-Z\s\-ñÑ]/g, '');
+
                 if (!firstNameInput.value.trim()) {
                     showError(firstNameInput, firstNameError, 'First name is required.');
                 } else {
@@ -455,6 +462,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (lastNameInput) {
             lastNameInput.addEventListener('input', () => {
+                // Strip out any character that is not a letter, space, hyphen, or ñ
+                lastNameInput.value = lastNameInput.value.replace(/[^a-zA-Z\s\-ñÑ]/g, '');
+
                 if (!lastNameInput.value.trim()) {
                     showError(lastNameInput, lastNameError, 'Last name is required.');
                 } else {
@@ -466,9 +476,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (emailInput) {
             emailInput.addEventListener('input', () => {
-                const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                // Strip spaces
+                emailInput.value = emailInput.value.replace(/\s/g, '');
+
+                const emailPattern = /^[^\s@]+@gmail\.com$/i;
                 if (!emailPattern.test(emailInput.value.trim())) {
-                    showError(emailInput, emailError, 'Please enter a valid email address.');
+                    showError(emailInput, emailError, 'Please enter a valid @gmail.com address.');
                 } else {
                     clearError(emailInput, emailError);
                     setFieldSuccess(emailInput);
@@ -478,9 +491,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (phoneInput) {
             phoneInput.addEventListener('input', () => {
-                const phonePattern = /^\+63-\d{3}-\d{3}-\d{4}$/;
+                const phonePattern = /^\+63-9\d{2}-\d{3}-\d{4}$/;
                 if (!phonePattern.test(phoneInput.value.trim())) {
-                    showError(phoneInput, phoneError, 'Phone number must be in format +63-123-456-7890');
+                    showError(phoneInput, phoneError, 'Phone number must be in format +63-9XX-XXX-XXXX');
                 } else {
                     clearError(phoneInput, phoneError);
                     setFieldSuccess(phoneInput);

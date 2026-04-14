@@ -10,6 +10,9 @@
   },
   "hosting": {
     "public": "src",
+    "predeploy": [
+      "python3 build_config.py"
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",

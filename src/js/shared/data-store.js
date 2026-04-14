@@ -112,6 +112,29 @@
 
         listeners[collectionName] = ref.onSnapshot(
             function (snapshot) {
+                var readCount = 0;
+                var isFromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
+
+                if (typeof snapshot.docChanges === 'function') {
+                    var changes = snapshot.docChanges();
+                    readCount = changes.reduce(function(acc, change) {
+                        return (change.type === 'added' || change.type === 'modified') ? acc + 1 : acc;
+                    }, 0);
+                } else if (snapshot.docs) {
+                    readCount = snapshot.docs.length;
+                }
+                
+                if (isFromCache) {
+                    if (readCount > 0) {
+                        console.log('%c[Local Cache] %cResolved ' + readCount + ' docs from memory (0 cost) %col: ' + collectionName, 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;');
+                    }
+                } else {
+                    window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + readCount;
+                    if (readCount > 0) {
+                        console.log('%c[Firestore Read] %c+' + readCount + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[onSnapshot]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
+                    }
+                }
+
                 var rows = serializeSnapshotRows(snapshot);
                 setCacheAndEmit(collectionName, rows);
             },
@@ -312,6 +335,20 @@
         }
 
         return window.db.collection(collectionName).get().then(function (snapshot) {
+            var readCount = snapshot.empty ? 0 : (snapshot.docs ? snapshot.docs.length : 0);
+            var isFromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
+
+            if (isFromCache) {
+                if (readCount > 0) {
+                    console.log('%c[Local Cache] %cResolved ' + readCount + ' docs from memory (0 cost) %col: ' + collectionName, 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;');
+                }
+            } else {
+                window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + readCount;
+                if (readCount > 0) {
+                    console.log('%c[Firestore Read] %c+' + readCount + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
+                }
+            }
+
             var rows = serializeSnapshotRows(snapshot);
             setCacheAndEmit(collectionName, rows);
             return rows;

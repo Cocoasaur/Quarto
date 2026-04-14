@@ -147,8 +147,11 @@ window.showAddRoomModal = function () {
 
 
     // 6. Form Submission
+    let isSubmitting = false;
     overlay.querySelector('#addRoomForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
+        isSubmitting = true;
         const formData = new FormData(e.target);
 
         // Collect checked amenities
@@ -163,6 +166,7 @@ window.showAddRoomModal = function () {
 
         if (!Number.isFinite(roomNumber) || roomNumber <= 0) {
             if (window.showNotification) window.showNotification('Room number must be a valid number.', 'error');
+            isSubmitting = false;
             return;
         }
 
@@ -192,6 +196,7 @@ window.showAddRoomModal = function () {
                 if (msg) msg.remove();
             }, { once: true });
 
+            isSubmitting = false;
             return; // Stop submission
         }
 
@@ -245,6 +250,7 @@ window.showAddRoomModal = function () {
         } catch (error) {
             console.error('Failed to add room:', error);
             if (window.showNotification) window.showNotification('Failed to add room. Check Firestore rules.', 'error');
+            isSubmitting = false;
         }
     });
 };

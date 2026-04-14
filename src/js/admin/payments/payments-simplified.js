@@ -1136,16 +1136,16 @@
         monthSelect.innerHTML = `
             <option value="all">All Months</option>
             ${(paymentPrinting.MONTHS || []).map((month) =>
-                `<option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>`
-            ).join('')}
+            `<option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>`
+        ).join('')}
         `;
         monthSelect.value = defaultSelection.month;
 
         tenantSelect.innerHTML = `
             <option value="">Select tenant</option>
             ${tenantOptions.map((tenant) =>
-                `<option value="${escapeHtml(tenant.uid)}">${escapeHtml(tenant.name)}</option>`
-            ).join('')}
+            `<option value="${escapeHtml(tenant.uid)}">${escapeHtml(tenant.name)}</option>`
+        ).join('')}
         `;
 
         const renderPreview = () => {
@@ -2000,7 +2000,7 @@
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
-                        <textarea id="addPaymentNotes" rows="3" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                        <textarea id="addPaymentNotes" rows="3" placeholder="Optional" style="width:100%; min-width:100%; max-width:100%; resize:vertical; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
                     </div>
                 </form>
             `,

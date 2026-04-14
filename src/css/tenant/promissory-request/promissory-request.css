@@ -170,6 +170,7 @@
 }
 
 .form-group {
+    margin-bottom: 20px;
     display: flex;
     flex-direction: column;
 }
@@ -197,6 +198,7 @@
     transition: border-color 0.2s, box-shadow 0.2s;
     background: white;
     color: #1e293b;
+    resize: vertical;
 }
 
 .form-group input:focus,
@@ -262,6 +264,7 @@
 .btn-secondary {
     background: #e2e8f0;
     color: #1e293b;
+    resize: vertical;
 }
 
 .btn-secondary:hover {
@@ -327,6 +330,7 @@
     border-radius: 8px;
     font-size: 14px;
     color: #1e293b;
+    resize: vertical;
     background: #fff;
 }
 
@@ -384,6 +388,7 @@
 
 .request-meta strong {
     color: #1e293b;
+    resize: vertical;
 }
 
 .request-description-preview {
@@ -431,6 +436,7 @@
     border: 1px solid #cbd5e1;
     background: #ffffff;
     color: #1e293b;
+    resize: vertical;
     border-radius: 8px;
     padding: 9px 14px;
     font-size: 13px;

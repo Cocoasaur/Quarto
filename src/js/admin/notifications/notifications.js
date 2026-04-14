@@ -1,4 +1,5 @@
 (function () {
+    const ADMIN_CACHE_UPDATE_EVENT = 'quarto_admin_cache_update';
     const VALID_TABS = new Set(['announcements', 'profile-updates', 'tickets', 'promissory-notes']);
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';

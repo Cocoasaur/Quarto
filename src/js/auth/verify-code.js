@@ -33,6 +33,21 @@ document.addEventListener('DOMContentLoaded', () => {
         return '';
     }
 
+    function translateAuthError(error) {
+        if (!error || !error.code) return String(error?.message || 'An unexpected error occurred.');
+        switch (error.code) {
+            case 'auth/user-token-expired':
+                return 'Your session has expired for security reasons. Please click "Back to Sign In" to log in again.';
+            case 'auth/too-many-requests':
+                return 'You have requested too many emails recently. Please check your inbox or wait a few minutes before trying again.';
+            case 'auth/network-request-failed':
+                return 'Network error. Please check your internet connection.';
+            default:
+                let msg = error.message;
+                return msg.replace(/^Firebase:\s*/i, '').replace(/\s*\([^)]+\)\.?$/, '');
+        }
+    }
+
     function isTerminalApprovalState(value) {
         const normalized = normalizeApprovalState(value);
         return normalized === 'approved' || normalized === 'rejected';
@@ -420,11 +435,15 @@ document.addEventListener('DOMContentLoaded', () => {
     verifiedBtn.addEventListener('click', async () => {
         const user = auth.currentUser;
         if (user) {
-            await user.reload(); // Refresh user state from Firebase
-            if (user.emailVerified) {
-                await redirectUser(user);
-            } else {
-                notifyUser('Email not yet verified. Please check your inbox.', 'warning');
+            try {
+                await user.reload(); // Refresh user state from Firebase
+                if (user.emailVerified) {
+                    await redirectUser(user);
+                } else {
+                    notifyUser('Email not yet verified. Please check your inbox.', 'warning');
+                }
+            } catch (error) {
+                notifyUser(translateAuthError(error), 'error');
             }
         }
     });
@@ -448,7 +467,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             } catch (error) {
                 resendMessage.style.color = 'var(--error)';
-                resendMessage.textContent = error.message;
+                resendMessage.textContent = translateAuthError(error);
                 resendMessage.classList.add('show');
             }
         }

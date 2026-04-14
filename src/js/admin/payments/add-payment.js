@@ -1522,7 +1522,7 @@
                         </div>
                         <div>
                             <label for="initialPaymentNotes" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
-                            <textarea id="initialPaymentNotes" rows="2" placeholder="Optional note" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                            <textarea id="initialPaymentNotes" rows="2" placeholder="Optional note" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px; resize: vertical; min-width:100%; max-width:100%;"></textarea>
                         </div>
                     </div>
 
@@ -1765,7 +1765,7 @@
 
                     <div>
                         <label for="paymentNotes" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
-                        <textarea id="paymentNotes" rows="3" placeholder="Optional note" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                        <textarea id="paymentNotes" rows="3" placeholder="Optional note" style="resize: vertical; width:100%; min-width:100%; max-width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
                     </div>
 
                     <div id="tenantHint" style="font-size:12px; color:#64748b;"></div>
