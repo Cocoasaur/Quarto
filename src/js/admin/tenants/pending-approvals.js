@@ -3,14 +3,11 @@
     const TENANTS_COLLECTION = 'tenants';
     const MANAGED_TENANTS_COLLECTION = 'managed_tenants';
     const PENDING_STORAGE_KEY = 'quarto_pending_approvals';
+    const PENDING_CACHE_UPDATED_EVENT = 'quarto:pending-approvals-updated';
     const state = window.QuartoState || null;
 
-    const realtimeSnapshotDocsByCollection = new Map();
-    const realtimeListenerErrors = new Set();
-    const realtimeUnsubscribers = [];
     const pendingRecordSubscribers = new Set();
 
-    let hasAnyRealtimeListener = false;
     let pendingRecords = [];
 
     function notify(message, type = 'success') {
@@ -50,12 +47,10 @@
         return new Date(millis).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
     }
 
-    function normalizePendingRecord(doc, sourceCollection = '') {
-        const data = doc.data() || {};
-
+    function normalizePendingData(data = {}, docId = '', sourceCollection = '') {
         return {
-            id: String(doc.id || '').trim(),
-            uid: String(data.uid || doc.id || '').trim(),
+            id: String(docId || data.id || '').trim(),
+            uid: String(data.uid || docId || data.id || '').trim(),
             firstName: String(data.firstName || '').trim(),
             lastName: String(data.lastName || '').trim(),
             email: String(data.email || '').trim(),
@@ -64,6 +59,10 @@
             createdAt: data.createdAt || data.updatedAt || null,
             sourceCollection: String(sourceCollection || '').trim()
         };
+    }
+
+    function normalizePendingRecord(doc, sourceCollection = '') {
+        return normalizePendingData(doc.data() || {}, doc.id || '', sourceCollection);
     }
 
     function getPendingKey(record) {
@@ -266,77 +265,15 @@
         };
     }
 
-    function getRealtimeSourceEntries() {
-        const entries = [];
-
-        realtimeSnapshotDocsByCollection.forEach((docs, collectionName) => {
-            entries.push({ collectionName, docs });
-        });
-
-        return entries;
-    }
-
-    function hasUsableRealtimeSource() {
-        if (!hasAnyRealtimeListener) return false;
-
-        if (realtimeSnapshotDocsByCollection.size > 0) {
-            return true;
-        }
-
-        return realtimeListenerErrors.size < PENDING_APPLICATION_COLLECTIONS.length;
-    }
-
-    function refreshPendingRecordsFromRealtimeSnapshots() {
-        const records = mergePendingRecordsFromSources(getRealtimeSourceEntries());
-        setPendingRecords(records);
-    }
-
-    function startPendingRealtimeSync() {
-        if (!window.db) {
-            return false;
-        }
-
-        PENDING_APPLICATION_COLLECTIONS.forEach((collectionName) => {
-            try {
-                const unsubscribe = window.db.collection(collectionName).onSnapshot(
-                    (snapshot) => {
-                        realtimeListenerErrors.delete(collectionName);
-                        realtimeSnapshotDocsByCollection.set(collectionName, snapshot.docs || []);
-                        refreshPendingRecordsFromRealtimeSnapshots();
-                    },
-                    (error) => {
-                        realtimeListenerErrors.add(collectionName);
-                        realtimeSnapshotDocsByCollection.delete(collectionName);
-                        console.warn(`Realtime pending listener failed for ${collectionName}:`, error);
-                        refreshPendingRecordsFromRealtimeSnapshots();
-                    }
-                );
-
-                hasAnyRealtimeListener = true;
-                realtimeUnsubscribers.push(unsubscribe);
-            } catch (error) {
-                realtimeListenerErrors.add(collectionName);
-                console.warn(`Could not attach realtime pending listener for ${collectionName}:`, error);
-            }
-        });
-
-        return hasAnyRealtimeListener;
-    }
-
-    function stopPendingRealtimeSync() {
-        while (realtimeUnsubscribers.length > 0) {
-            const unsubscribe = realtimeUnsubscribers.pop();
-            if (typeof unsubscribe !== 'function') continue;
-
-            try {
-                unsubscribe();
-            } catch (error) {
-                console.warn('Error while unsubscribing pending listener:', error);
-            }
-        }
-    }
-
     async function fetchPendingApplications() {
+        const ds = window.QuartoDataStore;
+        if (ds?.fetchWithTTL) {
+            const rows = await ds.fetchWithTTL('pendingApproval');
+            return (Array.isArray(rows) ? rows : [])
+                .map((row) => normalizePendingData(row, row?.id || '', 'pendingApproval'))
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+        }
+
         if (!window.db) {
             throw new Error('Firestore is not initialized.');
         }
@@ -806,11 +743,18 @@
             modal.setContent(buildModalContent(records));
         });
 
-        if (!hasUsableRealtimeSource() && records.length === 0) {
-            modal.setContent('<div class="pending-approvals-empty"><p>Loading pending applications...</p></div>');
+        const shouldRefreshOnOpen = records.length === 0
+            || Boolean(window.QuartoDataStore?.isFresh && !window.QuartoDataStore.isFresh('pendingApproval'));
+
+        if (shouldRefreshOnOpen) {
+            if (records.length === 0) {
+                modal.setContent('<div class="pending-approvals-empty"><p>Loading pending applications...</p></div>');
+            }
             refreshPendingApplicationsOnce().catch((error) => {
                 console.error('Failed to load pending applications:', error);
-                modal.setContent('<div class="pending-approvals-empty"><p>Could not load pending applications.</p></div>');
+                if (records.length === 0) {
+                    modal.setContent('<div class="pending-approvals-empty"><p>Could not load pending applications.</p></div>');
+                }
             });
         }
 
@@ -839,10 +783,6 @@
                 } else if (action === 'reject') {
                     await rejectPending(record);
                 }
-
-                if (!hasUsableRealtimeSource()) {
-                    await refreshPendingApplicationsOnce();
-                }
             } catch (error) {
                 console.error('Pending approval action failed:', error);
                 notify(String(error?.message || 'Action failed. Check console for details.'), 'error');
@@ -856,18 +796,12 @@
         const button = document.getElementById('pendingApprovalsBtn');
         button?.addEventListener('click', openPendingApprovalsModal);
 
-        const cachedRecords = getCachedPendingRecords();
-        setPendingRecords(cachedRecords, { skipCacheSync: true });
+        const syncPendingRecordsFromCache = () => {
+            const cachedRecords = getCachedPendingRecords();
+            setPendingRecords(cachedRecords, { skipCacheSync: true });
+        };
 
-        const realtimeStarted = startPendingRealtimeSync();
-        if (!realtimeStarted) {
-            try {
-                await refreshPendingApplicationsOnce();
-            } catch (error) {
-                console.warn('Could not initialize pending approvals from Firestore:', error);
-            }
-        }
-
-        window.addEventListener('beforeunload', stopPendingRealtimeSync);
+        syncPendingRecordsFromCache();
+        window.addEventListener(PENDING_CACHE_UPDATED_EVENT, syncPendingRecordsFromCache);
     });
 })();

@@ -16,7 +16,7 @@ let allRequests = [];
 let filteredRequests = [];
 let activeRequestId = null;
 let pendingActionConfirm = null;
-let unsubscribePromissory = null;
+const tenantInfoCache = new Map();
 
 /* --------------------------
    Helpers
@@ -34,6 +34,18 @@ function formatDateFromAny(value) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "N/A";
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+}
+
+function toMillis(value) {
+  if (!value) return 0;
+
+  if (value && typeof value.toDate === "function") {
+    const dateObj = value.toDate();
+    return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
+  }
+
+  const dateObj = new Date(value);
+  return Number.isNaN(dateObj.getTime()) ? 0 : dateObj.getTime();
 }
 
 function formatStatusLabel(status) {
@@ -93,25 +105,23 @@ function formatTermsAcknowledgement(termsCondition) {
 
 async function attachTenantInfoToRequests(requests) {
   // collect unique tenantIDs
-  const ids = [...new Set(requests.map(r => r.tenantID).filter(Boolean))];
+  const ids = [...new Set(requests.map(r => String(r.tenantID || "").trim()).filter(Boolean))];
   if (ids.length === 0) return requests;
 
-  const tenantMap = new Map();
+  const missingIds = ids.filter((uid) => !tenantInfoCache.has(uid));
 
-  // fetch in parallel (simple approach)
-  await Promise.all(ids.map(async (uid) => {
+  await Promise.all(missingIds.map(async (uid) => {
     try {
       const snap = await window.db.collection("tenants").doc(uid).get();
-      if (snap.exists) {
-        tenantMap.set(uid, snap.data());
-      }
+      tenantInfoCache.set(uid, snap.exists ? (snap.data() || {}) : {});
     } catch (e) {
       console.warn("Tenant fetch failed for uid:", uid, e);
+      tenantInfoCache.set(uid, {});
     }
   }));
 
   return requests.map(r => {
-    const t = tenantMap.get(r.tenantID) || {};
+    const t = tenantInfoCache.get(String(r.tenantID || "").trim()) || {};
     // adapt to your tenant field names
     const fullName =
       t.fullName ||
@@ -125,6 +135,76 @@ async function attachTenantInfoToRequests(requests) {
       tenantEmail: t.email || r.tenantEmail || "N/A",
     };
   });
+}
+
+function normalizeRequestRow(row = {}, fallbackId = "") {
+  return {
+    ...row,
+    id: String(row.id || fallbackId || "").trim(),
+    status: String(row.status || "pending").trim().toLowerCase(),
+  };
+}
+
+function sortRequestsNewestFirst(requests) {
+  return [...requests].sort((left, right) => {
+    const leftMillis = toMillis(left.createdAt || left.timestamp);
+    const rightMillis = toMillis(right.createdAt || right.timestamp);
+    return rightMillis - leftMillis;
+  });
+}
+
+async function setPromissoryRequests(requests) {
+  const normalized = sortRequestsNewestFirst(
+    (Array.isArray(requests) ? requests : []).map((row) => normalizeRequestRow(row, row?.id))
+  );
+  const withTenants = await attachTenantInfoToRequests(normalized);
+
+  allRequests = withTenants;
+
+  if (activeRequestId && !getRequestById(activeRequestId)) {
+    closeDetailsModal();
+  }
+
+  updateStats();
+  applyFilters();
+}
+
+function updateRequestLocally(requestId, patch = {}) {
+  let found = false;
+
+  const nextRequests = allRequests.map((request) => {
+    if (String(request.id) !== String(requestId)) {
+      return request;
+    }
+
+    found = true;
+    return normalizeRequestRow({
+      ...request,
+      ...patch,
+    }, requestId);
+  });
+
+  if (!found) return false;
+
+  allRequests = sortRequestsNewestFirst(nextRequests);
+  updateStats();
+  applyFilters();
+  return true;
+}
+
+function removeRequestLocally(requestId) {
+  const nextRequests = allRequests.filter((request) => String(request.id) !== String(requestId));
+  if (nextRequests.length === allRequests.length) {
+    return false;
+  }
+
+  allRequests = nextRequests;
+  if (activeRequestId === requestId) {
+    closeDetailsModal();
+  }
+  updateStats();
+  applyFilters();
+  return true;
 }
 
 /* --------------------------
@@ -349,35 +429,29 @@ async function finalizeActionConfirm() {
 }
 
 /* --------------------------
-   Listener
+   Snapshot Loading
 -------------------------- */
 
-function startPromissoryListener() {
-  if (typeof unsubscribePromissory === "function") unsubscribePromissory();
+async function loadPromissoryRequests() {
+  try {
+    const ds = window.QuartoDataStore;
+    let rows = [];
 
-  // order by createdAt if present; fallback if some docs missing createdAt:
-  const ref = window.db.collection("promissory_request").orderBy("createdAt", "desc");
+    if (ds?.fetchWithTTL) {
+      rows = await ds.fetchWithTTL("promissory_request");
+    } else {
+      const snap = await window.db.collection("promissory_request").orderBy("createdAt", "desc").get();
+      rows = snap.docs.map((doc) => ({
+        id: doc.id,
+        ...(doc.data() || {}),
+      }));
+    }
 
-  unsubscribePromissory = ref.onSnapshot(async (snap) => {
-    const base = snap.docs.map(d => {
-      const data = d.data() || {};
-      return {
-        id: d.id,
-        ...data,
-        status: (data.status || "pending").toLowerCase(),
-      };
-    });
-
-    // attach tenant names/emails
-    const withTenants = await attachTenantInfoToRequests(base);
-
-    allRequests = withTenants;
-    updateStats();
-    applyFilters();
-  }, (err) => {
-    console.error("onSnapshot error:", err);
+    await setPromissoryRequests(rows);
+  } catch (err) {
+    console.error("Promissory snapshot load failed:", err);
     notifyUser("Failed to load promissory requests. Check console + Firestore rules.", "error");
-  });
+  }
 }
 
 /* --------------------------
@@ -403,7 +477,9 @@ function bindEvents() {
           confirmText: "Delete Request",
           onConfirm: async () => {
             await deleteRequestFirestore(requestId);
-            if (activeRequestId === requestId) closeDetailsModal();
+            if (!removeRequestLocally(requestId)) {
+              await loadPromissoryRequests();
+            }
           }
         });
       }
@@ -429,6 +505,12 @@ function bindEvents() {
       confirmText: "Reject",
       onConfirm: async () => {
         await updateRequestStatusFirestore(id, "rejected");
+        if (!updateRequestLocally(id, {
+          status: "rejected",
+          reviewedAt: new Date().toISOString(),
+        })) {
+          await loadPromissoryRequests();
+        }
         openDetailsModal(id);
       }
     });
@@ -444,6 +526,12 @@ function bindEvents() {
       confirmText: "Approve",
       onConfirm: async () => {
         await updateRequestStatusFirestore(id, "approved");
+        if (!updateRequestLocally(id, {
+          status: "approved",
+          reviewedAt: new Date().toISOString(),
+        })) {
+          await loadPromissoryRequests();
+        }
         closeDetailsModal();
       }
     });
@@ -459,7 +547,9 @@ function bindEvents() {
       confirmText: "Delete Request",
       onConfirm: async () => {
         await deleteRequestFirestore(id);
-        closeDetailsModal();
+        if (!removeRequestLocally(id)) {
+          await loadPromissoryRequests();
+        }
       }
     });
   });
@@ -493,8 +583,7 @@ function init() {
   filteredRequests = [];
   renderRequests();
 
-  // Start listening immediately (admin page)
-  startPromissoryListener();
+  void loadPromissoryRequests();
 }
 
 document.addEventListener("DOMContentLoaded", init);

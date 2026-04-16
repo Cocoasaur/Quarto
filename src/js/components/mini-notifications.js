@@ -1,11 +1,11 @@
 (function () {
     let initialized = false;
-    let popupRefreshInterval = null;
     let authStateChangeUnsubscribe = null;
+    let adminPopupRefreshPromise = null;
     const realtimeDataUnsubscribers = [];
     const pendingSnapshotsByCollection = new Map();
 
-    const POPUP_REFRESH_INTERVAL_MS = 3000;
+    const ADMIN_POPUP_TTL_MS = 60000;
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const ANNOUNCEMENTS_STORAGE_KEY = 'quarto_announcements';
@@ -227,12 +227,135 @@
         pendingSnapshotsByCollection.clear();
     }
 
+    function notifyPendingApprovalsCacheUpdated(detail = {}) {
+        window.dispatchEvent(new CustomEvent('quarto:pending-approvals-updated', {
+            detail: {
+                storageKey: PENDING_APPROVALS_STORAGE_KEY,
+                ...detail,
+            }
+        }));
+    }
+
+    async function refreshCollectionCacheViaDataStore({
+        collectionName,
+        storageKey,
+        ttlMs = ADMIN_POPUP_TTL_MS,
+        label = collectionName,
+        transformRows = null,
+    }) {
+        const ds = window.QuartoDataStore;
+        if (!ds?.fetchWithTTL) {
+            return parseJSONArray(localStorage.getItem(storageKey));
+        }
+
+        try {
+            const rows = await ds.fetchWithTTL(collectionName, ttlMs);
+            const nextRows = typeof transformRows === 'function'
+                ? transformRows(Array.isArray(rows) ? rows : [])
+                : (Array.isArray(rows) ? rows : []);
+            setLocalArrayStorage(storageKey, nextRows);
+            return nextRows;
+        } catch (error) {
+            console.warn(`Could not refresh ${label} for admin popup:`, error);
+            return parseJSONArray(localStorage.getItem(storageKey));
+        }
+    }
+
+    async function refreshAdminAnnouncementsCache({ ttlMs = ADMIN_POPUP_TTL_MS } = {}) {
+        const bridge = window.QuartoAdminCacheBridge;
+        if (typeof bridge?.refreshAnnouncementsCache === 'function') {
+            return bridge.refreshAnnouncementsCache({
+                ttlMs,
+                source: 'admin-popup-refresh',
+            });
+        }
+
+        const ds = window.QuartoDataStore;
+        if (!ds?.fetchWithTTL) {
+            return announcementState?.getCachedAnnouncements
+                ? announcementState.getCachedAnnouncements()
+                : parseJSONArray(localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY));
+        }
+
+        try {
+            const rows = await ds.fetchWithTTL('managed_announcements', ttlMs);
+            if (announcementState?.setCachedAnnouncements) {
+                announcementState.setCachedAnnouncements(rows || [], { source: 'admin-popup-refresh' });
+            } else {
+                setLocalArrayStorage(ANNOUNCEMENTS_STORAGE_KEY, rows || []);
+            }
+            return Array.isArray(rows) ? rows : [];
+        } catch (error) {
+            console.warn('Could not refresh admin announcements cache for popup:', error);
+            return announcementState?.getCachedAnnouncements
+                ? announcementState.getCachedAnnouncements()
+                : parseJSONArray(localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY));
+        }
+    }
+
+    async function refreshAdminPendingApprovalsCache({ ttlMs = ADMIN_POPUP_TTL_MS } = {}) {
+        const bridge = window.QuartoAdminCacheBridge;
+        if (typeof bridge?.refreshPendingApprovalsCache === 'function') {
+            return bridge.refreshPendingApprovalsCache({
+                ttlMs,
+                source: 'admin-popup-refresh',
+            });
+        }
+
+        const rows = await refreshCollectionCacheViaDataStore({
+            collectionName: 'pendingApproval',
+            storageKey: PENDING_APPROVALS_STORAGE_KEY,
+            ttlMs,
+            label: 'pending approvals',
+        });
+        notifyPendingApprovalsCacheUpdated({
+            count: Array.isArray(rows) ? rows.length : 0,
+            source: 'admin-popup-refresh',
+        });
+        return rows;
+    }
+
+    function refreshAdminPopupData({ ttlMs = ADMIN_POPUP_TTL_MS } = {}) {
+        if (adminPopupRefreshPromise) {
+            return adminPopupRefreshPromise;
+        }
+
+        adminPopupRefreshPromise = Promise.all([
+            refreshCollectionCacheViaDataStore({
+                collectionName: SUPPORT_TICKETS_COLLECTION,
+                storageKey: TICKETS_STORAGE_KEY,
+                ttlMs,
+                label: 'support tickets',
+            }),
+            refreshCollectionCacheViaDataStore({
+                collectionName: PROMISSORY_COLLECTION,
+                storageKey: PROMISSORY_STORAGE_KEY,
+                ttlMs,
+                label: 'promissory requests',
+            }),
+            refreshCollectionCacheViaDataStore({
+                collectionName: ADMIN_NOTIFICATIONS_COLLECTION,
+                storageKey: PROFILE_UPDATES_STORAGE_KEY,
+                ttlMs,
+                label: 'admin notifications',
+                transformRows: (rows) => rows.filter((row) => String(row?.type || '').trim() === 'tenant_profile_updated'),
+            }),
+            refreshAdminPendingApprovalsCache({ ttlMs }),
+            refreshAdminAnnouncementsCache({ ttlMs }),
+        ]).finally(() => {
+            adminPopupRefreshPromise = null;
+        });
+
+        return adminPopupRefreshPromise;
+    }
+
     function startRealtimeDataSync({ isTenant, user, render }) {
         // All Firestore listeners are now managed by QuartoDataStore (data-store.js).
         // We simply subscribe to data-store events and call render() when data changes.
         // This eliminates the duplicate onSnapshot listeners that were here before.
 
         stopRealtimeDataSync();
+        if (!isTenant) return;
 
         const ds = window.QuartoDataStore;
         if (!ds) return;
@@ -241,11 +364,6 @@
         // the actual Firestore listener; we just re-render on updates.
         pushRealtimeUnsubscriber(ds.subscribe('supportTickets', render));
         pushRealtimeUnsubscriber(ds.subscribe('promissory_request', render));
-
-        if (!isTenant) {
-            pushRealtimeUnsubscriber(ds.subscribe('admin_notifications', render));
-            pushRealtimeUnsubscriber(ds.subscribe('pendingApproval', render));
-        }
     }
 
     function closePopup(popup) {
@@ -687,6 +805,11 @@
         notificationBtn.addEventListener('click', (event) => {
             event.stopPropagation();
             popup.classList.toggle('show');
+            render();
+
+            if (!isTenant && popup.classList.contains('show')) {
+                void refreshAdminPopupData().then(render);
+            }
 
             const userProfile = document.querySelector('.user-profile');
             if (userProfile) userProfile.classList.remove('expanded');
@@ -715,6 +838,12 @@
         window.addEventListener('focus', render);
 
         const syncRealtimeAndRender = (user) => {
+            if (!isTenant) {
+                stopRealtimeDataSync();
+                render();
+                return;
+            }
+
             startRealtimeDataSync({ isTenant, user, render });
             if (isTenant && announcementState?.ensureTenantContextLoaded) {
                 announcementState.ensureTenantContextLoaded({ user }).finally(render);
@@ -725,24 +854,13 @@
 
         syncRealtimeAndRender(window.auth?.currentUser || null);
 
-        if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
+        if (isTenant && window.auth && typeof window.auth.onAuthStateChanged === 'function') {
             authStateChangeUnsubscribe = window.auth.onAuthStateChanged((user) => {
                 syncRealtimeAndRender(user || null);
             });
         }
 
-        if (popupRefreshInterval) {
-            clearInterval(popupRefreshInterval);
-        }
-
-        popupRefreshInterval = window.setInterval(render, POPUP_REFRESH_INTERVAL_MS);
-
         window.addEventListener('beforeunload', () => {
-            if (popupRefreshInterval) {
-                clearInterval(popupRefreshInterval);
-                popupRefreshInterval = null;
-            }
-
             if (typeof authStateChangeUnsubscribe === 'function') {
                 authStateChangeUnsubscribe();
                 authStateChangeUnsubscribe = null;

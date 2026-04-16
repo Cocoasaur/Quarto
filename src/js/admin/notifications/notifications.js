@@ -1,6 +1,7 @@
 (function () {
     const ADMIN_CACHE_UPDATE_EVENT = 'quarto_admin_cache_update';
     const VALID_TABS = new Set(['announcements', 'profile-updates', 'tickets', 'promissory-notes']);
+    const ADMIN_ANNOUNCEMENTS_TTL_MS = 60000;
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const PROFILE_UPDATES_STORAGE_KEY = 'quarto_admin_notifications';
@@ -8,7 +9,6 @@
     const PROMISSORY_COLLECTION = 'promissory_request';
     const TENANTS_COLLECTION = 'tenants';
     const ADMIN_NOTIFICATIONS_COLLECTION = 'admin_notifications';
-    const INBOX_REFRESH_INTERVAL_MS = 3000;
     const INBOX_PRIORITY_ORDER = {
         high: 0,
         medium: 1,
@@ -44,7 +44,6 @@
         activeAnnouncementId: null,
         activeTicketId: null,
         pendingActionConfirm: null,
-        refreshIntervalId: null,
         announcementBackfillInFlightIds: new Set(),
     };
 
@@ -783,6 +782,34 @@
 
         return decorateInboxItems('announcements', announcements
             .filter((item) => shouldShowAnnouncementInAdminInbox(item)));
+    }
+
+    async function refreshAdminAnnouncementsCache({ ttlMs = ADMIN_ANNOUNCEMENTS_TTL_MS, rerender = true } = {}) {
+        try {
+            const bridge = window.QuartoAdminCacheBridge;
+            if (typeof bridge?.refreshAnnouncementsCache === 'function') {
+                await bridge.refreshAnnouncementsCache({
+                    ttlMs,
+                    source: 'admin-inbox-refresh',
+                });
+            } else {
+                const ds = window.QuartoDataStore;
+                if (ds?.fetchWithTTL) {
+                    const rows = await ds.fetchWithTTL('managed_announcements', ttlMs);
+                    if (announcementState?.setCachedAnnouncements) {
+                        announcementState.setCachedAnnouncements(rows || [], { source: 'admin-inbox-refresh' });
+                    } else {
+                        localStorage.setItem('quarto_announcements', JSON.stringify(Array.isArray(rows) ? rows : []));
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn('Could not refresh admin announcements cache:', error);
+        }
+
+        if (rerender) {
+            renderAnnouncementsTab();
+        }
     }
 
     function getAnnouncementRows() {
@@ -1701,6 +1728,9 @@
                 state.activeTab = hash;
                 setActiveTabClasses();
                 renderActiveTab();
+                if (hash === 'announcements') {
+                    void refreshAdminAnnouncementsCache();
+                }
             }
         });
 
@@ -1724,6 +1754,10 @@
 
         window.addEventListener('focus', () => {
             refreshInboxData();
+            if (state.activeTab === 'announcements') {
+                void refreshAdminAnnouncementsCache();
+                return;
+            }
             renderAnnouncementsTab();
         });
 
@@ -1747,31 +1781,17 @@
         });
     }
 
-    function initPeriodicRefresh() {
-        if (state.refreshIntervalId) {
-            window.clearInterval(state.refreshIntervalId);
-        }
-
-        state.refreshIntervalId = window.setInterval(() => {
-            refreshInboxData({ rerender: state.activeTab !== 'announcements' });
-        }, INBOX_REFRESH_INTERVAL_MS);
-
-        window.addEventListener('beforeunload', () => {
-            if (state.refreshIntervalId) {
-                window.clearInterval(state.refreshIntervalId);
-                state.refreshIntervalId = null;
-            }
-            stopFirestoreInboxListeners();
-        });
-    }
-
     function init() {
         initTabFromHash();
         bindEvents();
         startFirestoreInboxListeners();
-        initPeriodicRefresh();
 
-        void maybeBackfillAnnouncementAudience();
+        window.addEventListener('beforeunload', stopFirestoreInboxListeners);
+
+        void refreshAdminAnnouncementsCache({ rerender: false }).then(() => {
+            void maybeBackfillAnnouncementAudience();
+            renderAnnouncementsTab();
+        });
         renderAnnouncementsTab();
         refreshInboxData({ rerender: false });
         renderActiveTab();

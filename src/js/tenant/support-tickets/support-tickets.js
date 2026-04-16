@@ -13,6 +13,7 @@ let unsubscribeMyTickets = null;
 let activeTicketId = null;
 let usingFallbackMyTicketsQuery = false;
 let cachedAssignedRoomNumber = "";
+let authStateUnsubscribe = null;
 
 /* -----------------------
    Helpers
@@ -221,6 +222,22 @@ function startMyTicketsListener(user) {
   if (typeof unsubscribeMyTickets === "function") {
     unsubscribeMyTickets();
     unsubscribeMyTickets = null;
+  }
+
+  const dataStore = window.QuartoDataStore;
+  const applyTicketRows = (rows) => {
+    myTickets = (Array.isArray(rows) ? rows : [])
+      .map((row) => ({ id: row.id, ...row }))
+      .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+    updateTicketCount();
+    renderMyTickets();
+  };
+
+  if (dataStore?.subscribe && dataStore?.getData) {
+    usingFallbackMyTicketsQuery = false;
+    applyTicketRows(dataStore.getData(SUPPORT_TICKETS_COLLECTION));
+    unsubscribeMyTickets = dataStore.subscribe(SUPPORT_TICKETS_COLLECTION, applyTicketRows);
+    return;
   }
 
   const bindSortedQuery = () =>
@@ -622,7 +639,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initContactNumberInput();
 
   if (window.auth && window.db) {
-    window.auth.onAuthStateChanged((user) => {
+    authStateUnsubscribe = window.auth.onAuthStateChanged((user) => {
       if (user) {
         const emailInput = document.getElementById("ticketEmailAddress");
         if (emailInput && !emailInput.value.trim()) {
@@ -631,6 +648,10 @@ document.addEventListener("DOMContentLoaded", () => {
         populateAssignedRoomForTicket(user);
         startMyTicketsListener(user);
       } else {
+        if (typeof unsubscribeMyTickets === "function") {
+          unsubscribeMyTickets();
+          unsubscribeMyTickets = null;
+        }
         myTickets = [];
         updateTicketCount();
         renderMyTickets();
@@ -641,4 +662,15 @@ document.addEventListener("DOMContentLoaded", () => {
   } else {
     console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
   }
+
+  window.addEventListener("beforeunload", () => {
+    if (typeof unsubscribeMyTickets === "function") {
+      unsubscribeMyTickets();
+      unsubscribeMyTickets = null;
+    }
+    if (typeof authStateUnsubscribe === "function") {
+      authStateUnsubscribe();
+      authStateUnsubscribe = null;
+    }
+  });
 });

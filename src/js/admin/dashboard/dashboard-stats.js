@@ -14,7 +14,6 @@
     const RECENT_ACTIVITY_LIMIT = 20;
     const DUE_SOON_LIMIT = 12;
     const DUE_SOON_DAYS = 30;
-    const REFRESH_INTERVAL_MS = 60000;
     const recentActivityState = window.QuartoState || null;
     const ADMIN_RECENT_ACTIVITY_KEY = recentActivityState?.KEYS?.ADMIN_RECENT_ACTIVITY || 'quarto_admin_recent_activity';
     const HIDDEN_AUDIT_LOGS_KEY = recentActivityState?.KEYS?.ADMIN_HIDDEN_AUDIT_LOGS || 'quarto_admin_hidden_audit_logs';
@@ -129,6 +128,24 @@
                 }
             });
         });
+    }
+
+    function waitForTimeout(ms) {
+        return new Promise((resolve) => {
+            window.setTimeout(resolve, ms);
+        });
+    }
+
+    async function waitForSharedDashboardCache(timeoutMs = 1200) {
+        const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+
+        while (Date.now() < deadline) {
+            const ds = window.QuartoDataStore;
+            if (ds?.isFresh && ds.isFresh('managed_tenants') && ds.isFresh('managed_payments')) {
+                return;
+            }
+            await waitForTimeout(100);
+        }
     }
 
     function toMillis(value) {
@@ -402,6 +419,7 @@
         let tenantsRows, roomsRows, paymentsRows;
 
         if (ds) {
+            await waitForSharedDashboardCache();
             [tenantsRows, roomsRows, paymentsRows] = await Promise.all([
                 ds.fetchWithTTL('managed_tenants'),
                 ds.fetchWithTTL('rooms'),
@@ -856,17 +874,9 @@
     function refreshDashboard() {
         if (refreshPromise) return refreshPromise;
 
-        const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => reject(new Error('TIMEOUT: updateDashboardStats took longer than 5 seconds! (Likely Firebase Auth or Firestore hung indefinitely)')), 5000);
-        });
-
-        refreshPromise = Promise.race([updateDashboardStats(), timeoutPromise])
+        refreshPromise = updateDashboardStats()
             .catch((error) => {
                 console.error('Failed to refresh dashboard stats:', error);
-                const msg = document.createElement('div');
-                msg.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(255,0,0,0.9);color:white;z-index:99999;padding:50px;font-size:18px;overflow:auto;';
-                msg.innerHTML = `<h2>Dashboard Error Intercepted!</h2><p>${error.message}</p><pre>${error.stack}</pre>`;
-                document.body.appendChild(msg);
             })
             .finally(() => {
                 refreshPromise = null;
@@ -895,11 +905,7 @@
             renderRecentActivity();
         });
 
-        refreshDashboard();
-
-        window.addEventListener('focus', () => {
-            refreshDashboard();
-        });
+        void refreshDashboard();
 
         window.addEventListener('storage', (event) => {
             if (event.key === ADMIN_RECENT_ACTIVITY_KEY || event.key === HIDDEN_AUDIT_LOGS_KEY) {
@@ -908,7 +914,7 @@
             }
 
             if (event.key === DASHBOARD_CACHE_KEY || event.key === 'quarto_managed_payments' || event.key === 'quarto_payments') {
-                refreshDashboard();
+                void refreshDashboard();
             }
         });
 
@@ -922,9 +928,5 @@
                 unsubscribeRecentActivity = null;
             }
         });
-
-        window.setInterval(() => {
-            refreshDashboard();
-        }, REFRESH_INTERVAL_MS);
     });
 })();

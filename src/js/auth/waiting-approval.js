@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let tenantUnsubscribe = null;
     let pendingUnsubscribe = null;
+    let authUnsubscribe = null;
     let isNavigating = false;
     let pendingSubmitInFlight = null;
     let pendingSubmitLastFailureAt = 0;
@@ -66,15 +67,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function cleanupPageListeners() {
+        cleanupListeners();
+        if (typeof authUnsubscribe === 'function') {
+            authUnsubscribe();
+            authUnsubscribe = null;
+        }
+    }
+
     function navigateTo(path) {
         if (isNavigating) return;
         isNavigating = true;
-        cleanupListeners();
+        cleanupPageListeners();
         window.location.href = path;
     }
 
     async function signOutToSignIn() {
-        cleanupListeners();
+        cleanupPageListeners();
         state?.clearActiveSession?.();
 
         if (window.auth && typeof window.auth.signOut === 'function') {
@@ -597,7 +606,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
     }
 
-    window.auth.onAuthStateChanged(async (user) => {
+    authUnsubscribe = window.auth.onAuthStateChanged(async (user) => {
         if (!user) {
             navigateTo('./sign-in.html');
             return;
@@ -607,7 +616,7 @@ document.addEventListener('DOMContentLoaded', () => {
         startApprovalWatchers(user);
     });
 
-    window.addEventListener('beforeunload', cleanupListeners);
+    window.addEventListener('beforeunload', cleanupPageListeners);
     window.addEventListener('pageshow', (event) => {
         if (event.persisted && window.auth?.currentUser) {
             evaluateApprovalState(window.auth.currentUser);

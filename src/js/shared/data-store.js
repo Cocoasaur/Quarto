@@ -23,11 +23,31 @@
         promissory_request: 'quarto_promissory_requests',
         admin_notifications: 'quarto_admin_notifications',
         pendingApproval: 'quarto_pending_approvals',
-        managed_announcements: 'quarto_announcements',
+        managed_announcements: 'quarto_managed_announcements_ds',
         managed_tenants: 'quarto_managed_tenants_ds',
         tenants: 'quarto_tenant_profiles_ds',
         managed_payments: 'quarto_managed_payments_ds',
         rooms: 'quarto_rooms_ds',
+    };
+    const LIVE_QUERY_BUILDERS = {
+        admin: {
+            supportTickets: null,
+            promissory_request: null,
+            admin_notifications: null,
+            pendingApproval: null,
+            managed_announcements: null,
+            managed_tenants: null,
+            tenants: null,
+            managed_payments: null,
+        },
+        tenant: {
+            supportTickets: function (ref, context) {
+                return ref.where('tenantID', '==', context.uid);
+            },
+            promissory_request: function (ref, context) {
+                return ref.where('tenantID', '==', context.uid);
+            },
+        },
     };
 
     // TTL cache for one-shot .get() reads (30 seconds)
@@ -39,6 +59,7 @@
     const subscriberCount = {};  // collectionName → number of active subscribers
     let currentUser = null;
     let authUnsubscribe = null;
+    let authInitialized = false;
     let isTenant = false;
     let isAdmin = false;
     let initialized = false;
@@ -100,6 +121,84 @@
         emitEvent(collectionName, rows);
     }
 
+    function getUserContext(user) {
+        return {
+            uid: String(user && user.uid ? user.uid : '').trim(),
+            email: String(user && user.email ? user.email : '').trim().toLowerCase(),
+        };
+    }
+
+    function getRoleLiveMap() {
+        if (isAdmin) return LIVE_QUERY_BUILDERS.admin;
+        if (isTenant) return LIVE_QUERY_BUILDERS.tenant;
+        return null;
+    }
+
+    function canAttachLiveListeners() {
+        if (!window.auth || typeof window.auth.onAuthStateChanged !== 'function') {
+            return true;
+        }
+
+        return authInitialized && Boolean(currentUser);
+    }
+
+    function getLiveQueryBuilder(collectionName) {
+        var roleLiveMap = getRoleLiveMap();
+        if (!roleLiveMap || !Object.prototype.hasOwnProperty.call(roleLiveMap, collectionName)) {
+            return undefined;
+        }
+
+        if (!canAttachLiveListeners()) {
+            return undefined;
+        }
+
+        var builder = roleLiveMap[collectionName];
+        if (!isTenant) {
+            return builder;
+        }
+
+        var context = getUserContext(currentUser);
+        if (!context.uid) {
+            return undefined;
+        }
+
+        if (typeof builder !== 'function') {
+            return builder;
+        }
+
+        return function (ref) {
+            return builder(ref, context);
+        };
+    }
+
+    function syncLiveListener(collectionName) {
+        if ((subscriberCount[collectionName] || 0) <= 0) {
+            detachListener(collectionName);
+            return;
+        }
+
+        var queryBuilder = getLiveQueryBuilder(collectionName);
+        if (typeof queryBuilder === 'undefined') {
+            detachListener(collectionName);
+            return;
+        }
+
+        attachListener(collectionName, queryBuilder);
+    }
+
+    function syncLiveListeners() {
+        var collectionMap = {};
+
+        Object.keys(subscriberCount).forEach(function (collectionName) {
+            collectionMap[collectionName] = true;
+        });
+        Object.keys(listeners).forEach(function (collectionName) {
+            collectionMap[collectionName] = true;
+        });
+
+        Object.keys(collectionMap).forEach(syncLiveListener);
+    }
+
     // ── Listener Management ───────────────────────────────────
 
     function attachListener(collectionName, queryBuilder) {
@@ -156,43 +255,9 @@
         Object.keys(listeners).forEach(detachListener);
     }
 
-    // ── Admin Listeners ───────────────────────────────────────
-    function attachAdminListeners() {
-        // These were previously duplicated across layout.js, mini-notifications.js,
-        // and notifications.js — now only ONE listener each.
-        attachListener('supportTickets');
-        attachListener('promissory_request');
-        attachListener('admin_notifications');
-        attachListener('pendingApproval');
-        attachListener('managed_announcements');
-        // Previously duplicated across render-tenants.js and notifications.js
-        attachListener('managed_tenants');
-        attachListener('tenants');
-        attachListener('managed_payments');
-    }
-
-    // ── Tenant Listeners ──────────────────────────────────────
-    function attachTenantListeners(user) {
-        if (!user || !user.uid) return;
-
-        var uid = String(user.uid).trim();
-        var email = String(user.email || '').trim().toLowerCase();
-
-        // Filtered by tenant UID — replaces 2 duplicates each
-        attachListener('supportTickets', function (ref) {
-            return ref.where('tenantID', '==', uid);
-        });
-        attachListener('promissory_request', function (ref) {
-            return ref.where('tenantID', '==', uid);
-        });
-
-        // Single listener for ALL announcements — replaces 4 separate queries.
-        // Client-side filtering applied on read via getAnnouncementsForTenant().
-        attachListener('managed_announcements');
-    }
-
     // ── Lifecycle ─────────────────────────────────────────────
     function onAuthStateChange(user) {
+        authInitialized = true;
         currentUser = user || null;
 
         if (!user) {
@@ -204,11 +269,7 @@
             return;
         }
 
-        if (isAdmin) {
-            attachAdminListeners();
-        } else if (isTenant) {
-            attachTenantListeners(user);
-        }
+        syncLiveListeners();
     }
 
     function init() {
@@ -229,8 +290,8 @@
         if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
             authUnsubscribe = window.auth.onAuthStateChanged(onAuthStateChange);
         } else {
-            // No auth — try attaching anyway (for admin pages that may not need auth gating)
-            if (isAdmin) attachAdminListeners();
+            authInitialized = true;
+            syncLiveListeners();
         }
 
         window.addEventListener('beforeunload', function () {
@@ -255,12 +316,27 @@
     }
 
     /**
-     * Get announcements filtered for the current tenant.
-     * Replaces the 4-query approach with 1 listener + client-side filter.
+     * Get announcements filtered for the current tenant from the cached snapshot.
      */
     function getAnnouncementsForTenant(user) {
         var allAnnouncements = getData('managed_announcements');
-        if (!user) return allAnnouncements;
+        var announcementState = window.QuartoAnnouncements;
+
+        if (announcementState && typeof announcementState.getVisibleAnnouncementsForTenant === 'function') {
+            var tenantContext = typeof announcementState.getCachedTenantContext === 'function'
+                ? announcementState.getCachedTenantContext({ user: user || null })
+                : null;
+
+            if (!announcementState.hasUsableTenantContext || announcementState.hasUsableTenantContext(tenantContext)) {
+                return announcementState.getVisibleAnnouncementsForTenant({
+                    announcements: allAnnouncements,
+                    user: user || null,
+                    tenantContext: tenantContext || null,
+                });
+            }
+        }
+
+        if (!user) return [];
 
         var uid = String(user.uid || '').trim();
         var email = String(user.email || '').trim().toLowerCase();
@@ -295,10 +371,12 @@
         window.addEventListener(eventName, handler);
 
         subscriberCount[collectionName] = (subscriberCount[collectionName] || 0) + 1;
+        syncLiveListeners();
 
         return function unsubscribe() {
             window.removeEventListener(eventName, handler);
             subscriberCount[collectionName] = Math.max(0, (subscriberCount[collectionName] || 1) - 1);
+            syncLiveListeners();
         };
     }
 

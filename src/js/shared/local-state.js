@@ -18,6 +18,9 @@
     const AUDIT_LOGS_PAGE_SIZE = 20;
     const FIRESTORE_CONTEXT_POLL_MS = 100;
     const FIRESTORE_CONTEXT_TIMEOUT_MS = 7000;
+    let adminRecentActivitySubscriptionCount = 0;
+    let adminRecentActivityLiveUnsubscribe = null;
+    let adminRecentActivityInitPromise = null;
 
     function parseJSON(raw, fallback) {
         if (!raw) return fallback;
@@ -753,19 +756,29 @@
         return getAdminRecentActivity(actor);
     }
 
-    function subscribeAdminRecentActivity(actor) {
-        let cancelled = false;
-        let unsubscribe = null;
+    function stopAdminRecentActivitySubscription() {
+        if (typeof adminRecentActivityLiveUnsubscribe === 'function') {
+            adminRecentActivityLiveUnsubscribe();
+        }
+        adminRecentActivityLiveUnsubscribe = null;
+    }
 
-        (async () => {
+    function ensureAdminRecentActivitySubscription(actor) {
+        if (adminRecentActivityLiveUnsubscribe) {
+            return Promise.resolve();
+        }
+        if (adminRecentActivityInitPromise) {
+            return adminRecentActivityInitPromise;
+        }
+
+        adminRecentActivityInitPromise = (async () => {
             const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
-            if (cancelled || !context?.collectionRef) return;
+            if (!context?.collectionRef || adminRecentActivitySubscriptionCount <= 0) return;
 
-            unsubscribe = context.collectionRef
+            adminRecentActivityLiveUnsubscribe = context.collectionRef
                 .orderBy('createdAt', 'desc')
                 .limit(ADMIN_RECENT_ACTIVITY_LIMIT)
                 .onSnapshot((snapshot) => {
-                    if (cancelled) return;
                     const rows = snapshot.docs.map((doc) => normalizeAuditLogEntry({
                         id: doc.id,
                         ...(doc.data() || {})
@@ -776,11 +789,25 @@
                 });
         })().catch((error) => {
             console.warn('Could not initialize audit-log subscription:', error);
+        }).finally(() => {
+            adminRecentActivityInitPromise = null;
         });
 
+        return adminRecentActivityInitPromise;
+    }
+
+    function subscribeAdminRecentActivity(actor) {
+        let disposed = false;
+        adminRecentActivitySubscriptionCount += 1;
+        void ensureAdminRecentActivitySubscription(actor);
+
         return () => {
-            cancelled = true;
-            if (typeof unsubscribe === 'function') unsubscribe();
+            if (disposed) return;
+            disposed = true;
+            adminRecentActivitySubscriptionCount = Math.max(0, adminRecentActivitySubscriptionCount - 1);
+            if (adminRecentActivitySubscriptionCount === 0) {
+                stopAdminRecentActivitySubscription();
+            }
         };
     }
 

@@ -19,6 +19,7 @@ let usingFallbackMyRequestsQuery = false;
 let myRequestsDateFilter = { from: "", to: "" };
 let cachedAssignedRoomNumber = "";
 let cachedTenantProfile = null;
+let authStateUnsubscribe = null;
 
 /* -----------------------
    Helpers
@@ -360,6 +361,22 @@ function startMyRequestsListener(user) {
     unsubscribeMyRequests = null;
   }
 
+  const dataStore = window.QuartoDataStore;
+  const applyRequestRows = (rows) => {
+    myRequests = (Array.isArray(rows) ? rows : [])
+      .map((row) => ({ id: row.id, ...row }))
+      .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+    updateMyRequestBadge();
+    renderMyRequests();
+  };
+
+  if (dataStore?.subscribe && dataStore?.getData) {
+    usingFallbackMyRequestsQuery = false;
+    applyRequestRows(dataStore.getData("promissory_request"));
+    unsubscribeMyRequests = dataStore.subscribe("promissory_request", applyRequestRows);
+    return;
+  }
+
   const bindSortedQuery = () =>
     window.db
       .collection("promissory_request")
@@ -376,6 +393,9 @@ function startMyRequestsListener(user) {
           if (isMissingIndex && !usingFallbackMyRequestsQuery) {
             usingFallbackMyRequestsQuery = true;
             console.warn("Missing composite index for My Requests query. Falling back to client-side sort.", err);
+            if (typeof unsubscribeMyRequests === "function") {
+              unsubscribeMyRequests();
+            }
             unsubscribeMyRequests = bindFallbackQuery();
             return;
           }
@@ -762,11 +782,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Auth
   if (window.auth && window.db) {
-    window.auth.onAuthStateChanged((user) => {
+    authStateUnsubscribe = window.auth.onAuthStateChanged((user) => {
       if (user) {
         startMyRequestsListener(user);
         populateAssignedRoomForPromissory(user);
       } else {
+        if (typeof unsubscribeMyRequests === "function") {
+          unsubscribeMyRequests();
+          unsubscribeMyRequests = null;
+        }
         myRequests = [];
         updateMyRequestBadge();
         renderMyRequests();
@@ -777,4 +801,15 @@ document.addEventListener("DOMContentLoaded", function () {
   } else {
     console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
   }
+
+  window.addEventListener("beforeunload", () => {
+    if (typeof unsubscribeMyRequests === "function") {
+      unsubscribeMyRequests();
+      unsubscribeMyRequests = null;
+    }
+    if (typeof authStateUnsubscribe === "function") {
+      authStateUnsubscribe();
+      authStateUnsubscribe = null;
+    }
+  });
 });

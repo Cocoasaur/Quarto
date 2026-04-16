@@ -9,6 +9,9 @@
 
 (function () {
     const TENANT_TIME_ZONE = 'Asia/Manila';
+    const TENANT_SNAPSHOT_TTL_MS = 60000;
+    const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
+    const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
     const sharedState = window.QuartoState || null;
     const roomReceiptHelper = window.QuartoRoomReceiptTransition || null;
     const paymentPrinting = window.QuartoPaymentPrinting || null;
@@ -16,10 +19,11 @@
         payments: [],
         tenantData: null,
     };
-    let realtimeUnsub = null;
+    let authUnsub = null;
 
     document.addEventListener('DOMContentLoaded', () => {
         initPage();
+        window.addEventListener('beforeunload', clearPageSubscriptions);
         document.getElementById('searchPaymentHistory')?.addEventListener('input', filterRows);
         document.getElementById('tenantPrintPaymentHistoryBtn')?.addEventListener('click', showTenantPaymentHistoryModal);
     });
@@ -95,6 +99,88 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function serializeFirestoreValue(value) {
+        if (value && typeof value.toDate === 'function') {
+            const dateObj = value.toDate();
+            return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+        }
+
+        if (Array.isArray(value)) {
+            return value.map((entry) => serializeFirestoreValue(entry));
+        }
+
+        if (value && typeof value === 'object') {
+            const next = {};
+            Object.keys(value).forEach((key) => {
+                next[key] = serializeFirestoreValue(value[key]);
+            });
+            return next;
+        }
+
+        return value;
+    }
+
+    function getSnapshotCacheKey(prefix, identity) {
+        return `${prefix}${String(identity || '').trim()}`;
+    }
+
+    function readSnapshotCache(cacheKey, fallback) {
+        if (!cacheKey) {
+            return { fetchedAt: 0, value: fallback };
+        }
+
+        try {
+            const parsed = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+            if (!parsed || typeof parsed !== 'object') {
+                return { fetchedAt: 0, value: fallback };
+            }
+            return {
+                fetchedAt: Number(parsed.fetchedAt) || 0,
+                value: parsed.value === undefined ? fallback : parsed.value,
+            };
+        } catch {
+            return { fetchedAt: 0, value: fallback };
+        }
+    }
+
+    function isSnapshotCacheFresh(entry, ttlMs = TENANT_SNAPSHOT_TTL_MS) {
+        return Boolean(entry?.fetchedAt) && (Date.now() - Number(entry.fetchedAt)) < ttlMs;
+    }
+
+    function saveSnapshotCache(cacheKey, value) {
+        if (!cacheKey) return value;
+
+        try {
+            localStorage.setItem(cacheKey, JSON.stringify({
+                fetchedAt: Date.now(),
+                value,
+            }));
+        } catch (error) {
+            console.warn(`Could not persist cache for ${cacheKey}:`, error);
+        }
+
+        return value;
+    }
+
+    async function fetchWithTTL({ cacheKey, fallback, fetcher, label, ttlMs = TENANT_SNAPSHOT_TTL_MS }) {
+        const cached = readSnapshotCache(cacheKey, fallback);
+        if (isSnapshotCacheFresh(cached, ttlMs)) {
+            return cached.value;
+        }
+
+        if (typeof fetcher !== 'function') {
+            return cached.value;
+        }
+
+        try {
+            const value = await fetcher();
+            return saveSnapshotCache(cacheKey, value ?? fallback);
+        } catch (error) {
+            console.warn(`Could not load ${label || cacheKey}. Using cached value if available.`, error);
+            return cached.value;
+        }
     }
 
     function notify(message, type = 'info') {
@@ -646,28 +732,72 @@
         renderHistoryRows();
     }
 
-    function clearRealtimeSubscription() {
-        if (typeof realtimeUnsub === 'function') realtimeUnsub();
-        realtimeUnsub = null;
+    function clearPageSubscriptions() {
+        if (typeof authUnsub === 'function') authUnsub();
+        authUnsub = null;
     }
 
-    async function subscribeRealtime(user) {
+    async function fetchTenantProfileSnapshot(user) {
+        const uid = normalizeText(user?.uid);
+        const email = normalizeText(user?.email);
+        const cachedProfile = sharedState?.getTenantProfile?.(uid) || null;
+        const session = sharedState?.getActiveSession?.() || {};
+        const fallback = {
+            uid,
+            email,
+            ...(cachedProfile || {}),
+            firstName: normalizeText(cachedProfile?.firstName || session?.firstName),
+            lastName: normalizeText(cachedProfile?.lastName || session?.lastName),
+        };
+
+        if (!uid || !window.db?.collection) {
+            return fallback;
+        }
+
+        return fetchWithTTL({
+            cacheKey: getSnapshotCacheKey(TENANT_PROFILE_CACHE_PREFIX, uid),
+            fallback,
+            label: 'tenant profile',
+            fetcher: async () => {
+                const doc = await window.db.collection('tenants').doc(uid).get();
+                if (!doc.exists) {
+                    return fallback;
+                }
+
+                const profile = {
+                    uid,
+                    email,
+                    ...serializeFirestoreValue(doc.data() || {}),
+                };
+
+                sharedState?.upsertTenantProfile?.(uid, profile);
+                return profile;
+            },
+        });
+    }
+
+    async function loadPaymentsSnapshot(user) {
         if (!window.db?.collection) {
             pageState.payments = [];
             renderPageState();
             return;
         }
 
-        const ref = window.db.collection('managed_payments').where('tenantUid', '==', user.uid);
-
-        realtimeUnsub = ref.onSnapshot((snapshot) => {
-            pageState.payments = snapshot.docs.map((doc) => normalizePaymentDoc(doc.data(), doc.id));
-            renderPageState();
-        }, (error) => {
-            console.warn('Realtime payments listener failed:', error);
-            pageState.payments = [];
-            renderPageState();
+        const rows = await fetchWithTTL({
+            cacheKey: getSnapshotCacheKey(TENANT_PAYMENTS_CACHE_PREFIX, user.uid),
+            fallback: [],
+            label: 'tenant managed payments',
+            fetcher: async () => {
+                const snapshot = await window.db.collection('managed_payments').where('tenantUid', '==', user.uid).get();
+                return snapshot.docs.map((doc) => ({
+                    id: doc.id,
+                    ...serializeFirestoreValue(doc.data() || {}),
+                }));
+            },
         });
+
+        pageState.payments = (Array.isArray(rows) ? rows : []).map((row) => normalizePaymentDoc(row, row.id));
+        renderPageState();
     }
 
     async function initPage() {
@@ -676,9 +806,9 @@
             return;
         }
 
-        window.auth.onAuthStateChanged(async (user) => {
+        authUnsub = window.auth.onAuthStateChanged(async (user) => {
             if (!user) {
-                clearRealtimeSubscription();
+                pageState.payments = [];
                 window.location.href = '../auth/sign-in.html';
                 return;
             }
@@ -686,16 +816,12 @@
             pageState.tenantData = buildTenantPageIdentity(user);
 
             try {
-                const doc = await window.db.collection('tenants').doc(user.uid).get();
-                if (doc.exists) {
-                    pageState.tenantData = buildTenantPageIdentity(user, doc.data() || {});
-                }
-                clearRealtimeSubscription();
-                await subscribeRealtime(user);
+                const profile = await fetchTenantProfileSnapshot(user);
+                pageState.tenantData = buildTenantPageIdentity(user, profile || {});
+                await loadPaymentsSnapshot(user);
             } catch (error) {
                 console.error('Failed to load tenant profile for my-payments page:', error);
-                clearRealtimeSubscription();
-                await subscribeRealtime(user);
+                await loadPaymentsSnapshot(user);
                 notify('Loaded payment history with cached tenant profile details.', 'info');
             }
         });

@@ -1,11 +1,18 @@
 document.addEventListener('DOMContentLoaded', () => {
     initStatusPage();
+    window.addEventListener('beforeunload', clearStatusPageSubscriptions);
 });
 
 const tenantStatusState = window.QuartoState || null;
 const paymentStatusEngine = window.QuartoPaymentStatus || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
+const TENANT_SNAPSHOT_TTL_MS = 60000;
+const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
+const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
+const TENANT_MANAGED_PROFILE_CACHE_PREFIX = 'quarto_tenant_managed_profile_snapshot_';
+const TENANT_ROOM_FLOOR_CACHE_PREFIX = 'quarto_tenant_room_floor_snapshot_';
 let statusRealtimeUnsubs = [];
+let statusAuthUnsubscribe = null;
 
 function normalizeEmail(value) {
     return String(value || '').trim().toLowerCase();
@@ -13,6 +20,88 @@ function normalizeEmail(value) {
 
 function normalizeText(value) {
     return String(value || '').trim();
+}
+
+function serializeFirestoreValue(value) {
+    if (value && typeof value.toDate === 'function') {
+        const dateObj = value.toDate();
+        return Number.isNaN(dateObj.getTime()) ? null : dateObj.toISOString();
+    }
+
+    if (Array.isArray(value)) {
+        return value.map((entry) => serializeFirestoreValue(entry));
+    }
+
+    if (value && typeof value === 'object') {
+        const next = {};
+        Object.keys(value).forEach((key) => {
+            next[key] = serializeFirestoreValue(value[key]);
+        });
+        return next;
+    }
+
+    return value;
+}
+
+function getSnapshotCacheKey(prefix, identity) {
+    return `${prefix}${String(identity || '').trim()}`;
+}
+
+function readSnapshotCache(cacheKey, fallback) {
+    if (!cacheKey) {
+        return { fetchedAt: 0, value: fallback };
+    }
+
+    try {
+        const parsed = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (!parsed || typeof parsed !== 'object') {
+            return { fetchedAt: 0, value: fallback };
+        }
+        return {
+            fetchedAt: Number(parsed.fetchedAt) || 0,
+            value: parsed.value === undefined ? fallback : parsed.value,
+        };
+    } catch {
+        return { fetchedAt: 0, value: fallback };
+    }
+}
+
+function isSnapshotCacheFresh(entry, ttlMs = TENANT_SNAPSHOT_TTL_MS) {
+    return Boolean(entry?.fetchedAt) && (Date.now() - Number(entry.fetchedAt)) < ttlMs;
+}
+
+function saveSnapshotCache(cacheKey, value) {
+    if (!cacheKey) return value;
+
+    try {
+        localStorage.setItem(cacheKey, JSON.stringify({
+            fetchedAt: Date.now(),
+            value,
+        }));
+    } catch (error) {
+        console.warn(`Could not persist cache for ${cacheKey}:`, error);
+    }
+
+    return value;
+}
+
+async function fetchWithTTL({ cacheKey, fallback, fetcher, label, ttlMs = TENANT_SNAPSHOT_TTL_MS }) {
+    const cached = readSnapshotCache(cacheKey, fallback);
+    if (isSnapshotCacheFresh(cached, ttlMs)) {
+        return cached.value;
+    }
+
+    if (typeof fetcher !== 'function') {
+        return cached.value;
+    }
+
+    try {
+        const value = await fetcher();
+        return saveSnapshotCache(cacheKey, value ?? fallback);
+    } catch (error) {
+        console.warn(`Could not load ${label || cacheKey}. Using cached value if available.`, error);
+        return cached.value;
+    }
 }
 
 function toMillis(value) {
@@ -207,28 +296,31 @@ async function fetchFloorByRoom(roomNumber) {
     const normalizedRoom = normalizeText(roomNumber);
     if (!normalizedRoom || !window.db) return '';
 
-    const queries = [];
-    const numericRoom = Number(normalizedRoom);
+    return fetchWithTTL({
+        cacheKey: getSnapshotCacheKey(TENANT_ROOM_FLOOR_CACHE_PREFIX, normalizedRoom),
+        fallback: '',
+        label: 'room floor',
+        fetcher: async () => {
+            const queries = [];
+            const numericRoom = Number(normalizedRoom);
 
-    if (Number.isFinite(numericRoom)) {
-        queries.push(window.db.collection('rooms').where('roomNumber', '==', numericRoom).limit(1).get());
-    }
-    queries.push(window.db.collection('rooms').where('roomNumber', '==', normalizedRoom).limit(1).get());
-
-    try {
-        const snaps = await Promise.all(queries);
-        for (const snap of snaps) {
-            if (!snap.empty) {
-                const doc = snap.docs[0];
-                const floor = normalizeText(doc.data()?.floor);
-                if (floor) return floor;
+            if (Number.isFinite(numericRoom)) {
+                queries.push(window.db.collection('rooms').where('roomNumber', '==', numericRoom).limit(1).get());
             }
-        }
-    } catch (error) {
-        console.warn('Could not fetch room floor from Firestore:', error);
-    }
+            queries.push(window.db.collection('rooms').where('roomNumber', '==', normalizedRoom).limit(1).get());
 
-    return '';
+            const snaps = await Promise.all(queries);
+            for (const snap of snaps) {
+                if (!snap.empty) {
+                    const doc = snap.docs[0];
+                    const floor = normalizeText(doc.data()?.floor);
+                    if (floor) return floor;
+                }
+            }
+
+            return '';
+        },
+    });
 }
 
 function renderStatus({
@@ -289,93 +381,146 @@ function renderFallbackFromCache(user) {
 }
 
 function clearStatusSubscriptions() {
-    (statusRealtimeUnsubs || []).forEach((unsubscribe) => {
-        if (typeof unsubscribe === 'function') unsubscribe();
-    });
     statusRealtimeUnsubs = [];
 }
 
-function subscribeTenantStatusRealtime(user) {
-    const uid = normalizeText(user?.uid);
+function clearStatusPageSubscriptions() {
+    clearStatusSubscriptions();
+    if (typeof statusAuthUnsubscribe === 'function') {
+        statusAuthUnsubscribe();
+        statusAuthUnsubscribe = null;
+    }
+}
 
+async function fetchTenantProfileSnapshot(user) {
+    const uid = normalizeText(user?.uid);
+    const email = normalizeEmail(user?.email);
+    const cachedProfile = tenantStatusState?.getTenantProfile?.(uid) || null;
+    const session = tenantStatusState?.getActiveSession?.() || {};
+    const fallback = {
+        uid,
+        email,
+        ...(cachedProfile || {}),
+        firstName: normalizeText(cachedProfile?.firstName || session?.firstName),
+        lastName: normalizeText(cachedProfile?.lastName || session?.lastName),
+    };
+
+    if (!uid || !window.db?.collection) {
+        return fallback;
+    }
+
+    return fetchWithTTL({
+        cacheKey: getSnapshotCacheKey(TENANT_PROFILE_CACHE_PREFIX, uid),
+        fallback,
+        label: 'tenant profile',
+        fetcher: async () => {
+            const snapshot = await window.db.collection('tenants').doc(uid).get();
+            if (!snapshot.exists) {
+                return fallback;
+            }
+
+            const profile = {
+                uid,
+                email,
+                ...serializeFirestoreValue(snapshot.data() || {}),
+            };
+
+            tenantStatusState?.upsertTenantProfile?.(uid, profile);
+            return profile;
+        },
+    });
+}
+
+async function fetchManagedTenantSnapshot(uid) {
+    if (!uid || !window.db?.collection) {
+        return null;
+    }
+
+    return fetchWithTTL({
+        cacheKey: getSnapshotCacheKey(TENANT_MANAGED_PROFILE_CACHE_PREFIX, uid),
+        fallback: null,
+        label: 'managed tenant profile',
+        fetcher: async () => {
+            const snapshot = await window.db.collection('managed_tenants').doc(uid).get();
+            if (!snapshot.exists) {
+                return null;
+            }
+
+            return {
+                id: snapshot.id,
+                ...serializeFirestoreValue(snapshot.data() || {}),
+            };
+        },
+    });
+}
+
+async function fetchManagedPaymentsSnapshot(uid) {
+    if (!uid || !window.db?.collection) {
+        return [];
+    }
+
+    return fetchWithTTL({
+        cacheKey: getSnapshotCacheKey(TENANT_PAYMENTS_CACHE_PREFIX, uid),
+        fallback: [],
+        label: 'tenant managed payments',
+        fetcher: async () => {
+            const snapshot = await window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(200).get();
+            return snapshot.docs.map((doc) => ({
+                id: doc.id,
+                ...serializeFirestoreValue(doc.data() || {}),
+            }));
+        },
+    });
+}
+
+async function loadTenantStatusSnapshot(user) {
+    const uid = normalizeText(user?.uid);
     if (!uid || !window.db?.collection) {
         renderFallbackFromCache(user);
         return;
     }
 
-    const liveState = {
-        tenantProfile: {},
-        tenantExists: false,
-        charges: [],
+    const [managedData, baseData, charges] = await Promise.all([
+        fetchManagedTenantSnapshot(uid),
+        fetchTenantProfileSnapshot(user),
+        fetchManagedPaymentsSnapshot(uid),
+    ]);
+
+    const tenantProfile = {
+        ...(baseData || {}),
+        ...(managedData || {}),
     };
 
-    const renderLiveState = async () => {
-        const roomNumber = resolveRoomNumber(null, liveState.tenantProfile);
-        const floor = await fetchFloorByRoom(roomNumber);
-        const moveInDate = resolveMoveInValue(null, liveState.tenantProfile);
-        const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
-            ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
-            : '';
-        const billingSnapshot = paymentStatusEngine?.deriveTenantBillingSnapshot
-            ? paymentStatusEngine.deriveTenantBillingSnapshot(liveState.tenantProfile || {}, liveState.charges || [], todayYmd, TENANT_TIME_ZONE)
-            : { paymentStatus: derivePaymentStatusFromCharges(liveState.charges || []), downpaymentState: 'missing' };
-        const paymentStatus = normalizeText(
-            billingSnapshot?.paymentStatus
-            || derivePaymentStatusFromCharges(liveState.charges || [])
-            || 'no status'
-        );
-        const downpaymentStatus = normalizeText(
-            billingSnapshot?.downpaymentState
-            || liveState.tenantProfile?.downpaymentState
-            || 'missing'
-        );
-        const accountStatus = normalizeText(liveState.tenantProfile?.approvalState || 'pending');
+    const roomNumber = resolveRoomNumber(managedData, tenantProfile);
+    const floor = await fetchFloorByRoom(roomNumber);
+    const moveInDate = resolveMoveInValue(managedData, tenantProfile);
+    const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
+        ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
+        : '';
+    const billingSnapshot = paymentStatusEngine?.deriveTenantBillingSnapshot
+        ? paymentStatusEngine.deriveTenantBillingSnapshot(tenantProfile || {}, charges || [], todayYmd, TENANT_TIME_ZONE)
+        : { paymentStatus: derivePaymentStatusFromCharges(charges || []), downpaymentState: 'missing' };
+    const paymentStatus = normalizeText(
+        billingSnapshot?.paymentStatus
+        || derivePaymentStatusFromCharges(charges || [])
+        || 'no status'
+    );
+    const downpaymentStatus = normalizeText(
+        billingSnapshot?.downpaymentState
+        || tenantProfile?.downpaymentState
+        || 'missing'
+    );
+    const accountStatus = normalizeText(tenantProfile?.approvalState || 'pending');
 
-        renderStatus({
-            roomNumber,
-            floor,
-            moveInDate,
-            accountStatus,
-            paymentStatus,
-            downpaymentStatus,
-            hasTenantRecord: Boolean(liveState.tenantExists)
-        });
-    };
-
-    const tenantRef = window.db.collection('managed_tenants').doc(uid);
-    const chargesByUidRef = window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(200);
-
-    let managedData = {};
-    let baseData = {};
-
-    // One-shot read for base tenant profile (layout.js already has a real-time listener on tenants/{uid})
-    window.db.collection('tenants').doc(uid).get().then((snapshot) => {
-        baseData = snapshot.exists ? (snapshot.data() || {}) : {};
-        liveState.tenantProfile = { ...baseData, ...managedData };
-        void renderLiveState();
-    }).catch((error) => {
-        console.warn('Base tenant profile one-shot read failed:', error);
+    renderStatus({
+        roomNumber,
+        floor,
+        moveInDate,
+        accountStatus,
+        paymentStatus,
+        downpaymentStatus,
+        hasTenantRecord: Boolean(managedData)
     });
-
-    const unsubTenant = tenantRef.onSnapshot((snapshot) => {
-        liveState.tenantExists = snapshot.exists;
-        managedData = snapshot.exists ? (snapshot.data() || {}) : {};
-        liveState.tenantProfile = { ...baseData, ...managedData };
-        void renderLiveState();
-    }, (error) => {
-        console.error('Managed tenant profile realtime listener failed:', error);
-        renderFallbackFromCache(user);
-    });
-
-    const unsubCharges = chargesByUidRef.onSnapshot((snapshot) => {
-        liveState.charges = (snapshot.docs || []).map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
-        void renderLiveState();
-    }, (error) => {
-        console.error('Charges realtime listener failed:', error);
-        renderFallbackFromCache(user);
-    });
-
-    statusRealtimeUnsubs = [unsubTenant, unsubCharges];
 }
 
 async function initStatusPage() {
@@ -386,7 +531,7 @@ async function initStatusPage() {
         return;
     }
 
-    window.auth.onAuthStateChanged(async (user) => {
+    statusAuthUnsubscribe = window.auth.onAuthStateChanged(async (user) => {
         if (!user) {
             clearStatusSubscriptions();
             window.location.href = '../auth/sign-in.html';
@@ -395,7 +540,7 @@ async function initStatusPage() {
 
         try {
             clearStatusSubscriptions();
-            subscribeTenantStatusRealtime(user);
+            await loadTenantStatusSnapshot(user);
         } catch (error) {
             console.error('Failed to load tenant status from Firestore:', error);
             renderFallbackFromCache(user);

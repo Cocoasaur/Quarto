@@ -82,7 +82,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             items: [
                 { name: 'Dashboard', icon: '📊', link: 'tenant-dashboard.html' },
                 { name: 'My Payments', icon: '💰', link: 'my-payments.html' },
-                { name: 'Tickets', icon: '🎫', link: 'support-tickets.html' },
+                { name: 'Support Tickets', icon: '🎫', link: 'support-tickets.html' },
                 { name: 'Promissory Request', icon: '✉️', link: 'promissory-request.html' },
                 { name: 'Status', icon: '📝', link: 'status.html' },
                 { name: 'Inbox', icon: '📥', link: 'inbox.html' }
@@ -128,6 +128,18 @@ document.addEventListener("DOMContentLoaded", async () => {
         }));
     }
 
+    function notifyPendingApprovalsCacheUpdated(detail = {}) {
+        window.dispatchEvent(new CustomEvent('quarto:pending-approvals-updated', {
+            detail: {
+                storageKey: 'quarto_pending_approvals',
+                ...detail,
+            }
+        }));
+    }
+
+    const adminCacheBridge = window.QuartoAdminCacheBridge || {};
+    window.QuartoAdminCacheBridge = adminCacheBridge;
+
     function bridgeAnnouncementsFromDataStore() {
         const ds = window.QuartoDataStore;
         if (!ds) return;
@@ -151,23 +163,71 @@ document.addEventListener("DOMContentLoaded", async () => {
             });
         };
 
-        ds.subscribe('managed_announcements', (rows) => {
-            if (isAdmin) {
-                persistRows(rows, { source: 'datastore-sync' });
-            } else if (isTenant) {
-                const user = window.auth?.currentUser || null;
-                const filtered = ds.getAnnouncementsForTenant(user);
-                persistRows(filtered, { source: 'datastore-tenant-sync' });
-            }
-        });
+        const refreshAdminAnnouncementsCache = async ({ ttlMs = 60000, source = 'datastore-admin-refresh' } = {}) => {
+            if (!isAdmin) return [];
 
-        // Initial sync from whatever data-store already has
-        const initial = isAdmin
-            ? ds.getData('managed_announcements')
-            : ds.getAnnouncementsForTenant(window.auth?.currentUser || null);
-        if (initial.length > 0) {
-            persistRows(initial, { source: 'datastore-init' });
+            try {
+                const rows = await ds.fetchWithTTL('managed_announcements', ttlMs);
+                persistRows(rows, { source });
+                return Array.isArray(rows) ? rows : [];
+            } catch (error) {
+                console.warn('Could not refresh admin announcements cache:', error);
+                const cached = ds.getData('managed_announcements');
+                if (Array.isArray(cached) && cached.length > 0) {
+                    persistRows(cached, { source: `${source}-fallback` });
+                }
+                return Array.isArray(cached) ? cached : [];
+            }
+        };
+
+        adminCacheBridge.refreshAnnouncementsCache = refreshAdminAnnouncementsCache;
+
+        if (isAdmin) {
+            const initial = ds.getData('managed_announcements');
+            if (initial.length > 0) {
+                persistRows(initial, { source: 'datastore-admin-cache' });
+            }
+            return;
         }
+
+        if (!isTenant) {
+            return;
+        }
+
+        const syncTenantAnnouncements = (source = 'datastore-tenant-sync') => {
+            const user = window.auth?.currentUser || null;
+            const filtered = ds.getAnnouncementsForTenant(user);
+            persistRows(filtered, { source });
+        };
+
+        const refreshTenantAnnouncements = async (source = 'datastore-tenant-ttl') => {
+            const authNeedsUser = Boolean(window.auth && typeof window.auth.onAuthStateChanged === 'function');
+            if (authNeedsUser && !window.auth.currentUser) {
+                syncTenantAnnouncements('datastore-tenant-empty');
+                return;
+            }
+
+            try {
+                await ds.fetchWithTTL('managed_announcements');
+            } catch (_) {
+                // Fall back to whatever is already cached in the data-store.
+            }
+
+            syncTenantAnnouncements(source);
+        };
+
+        syncTenantAnnouncements('datastore-tenant-init');
+        void refreshTenantAnnouncements();
+
+        if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
+            window.auth.onAuthStateChanged(() => {
+                void refreshTenantAnnouncements('datastore-tenant-auth');
+            });
+        }
+
+        window.addEventListener('online', () => {
+            void refreshTenantAnnouncements('datastore-tenant-online');
+        });
     }
 
     function bridgePendingApprovalsFromDataStore() {
@@ -213,14 +273,37 @@ document.addEventListener("DOMContentLoaded", async () => {
             });
             const pendingList = Array.from(pendingMap.values());
             pendingList.sort((a, b) => new Date(b.registrationDate).getTime() - new Date(a.registrationDate).getTime());
+            state?.savePendingApprovals?.(pendingList);
             localStorage.setItem('quarto_pending_approvals', JSON.stringify(pendingList));
+            notifyPendingApprovalsCacheUpdated({
+                count: pendingList.length,
+                source: 'datastore-sync',
+            });
         };
 
-        ds.subscribe('pendingApproval', syncPending);
+        const refreshAdminPendingApprovalsCache = async ({ ttlMs = 60000, source = 'datastore-admin-refresh' } = {}) => {
+            if (!isAdmin) return [];
 
-        // Initial sync
+            try {
+                const rows = await ds.fetchWithTTL('pendingApproval', ttlMs);
+                syncPending(Array.isArray(rows) ? rows : []);
+                return Array.isArray(rows) ? rows : [];
+            } catch (error) {
+                console.warn('Could not refresh admin pending approvals cache:', error);
+                const cached = ds.getData('pendingApproval');
+                if (Array.isArray(cached) && cached.length > 0) {
+                    syncPending(cached);
+                }
+                return Array.isArray(cached) ? cached : [];
+            }
+        };
+
+        adminCacheBridge.refreshPendingApprovalsCache = refreshAdminPendingApprovalsCache;
+
         const initial = ds.getData('pendingApproval');
-        if (initial.length > 0) syncPending(initial);
+        if (initial.length > 0) {
+            syncPending(initial);
+        }
     }
 
     function bindTenantRealtimeAccessGuard() {

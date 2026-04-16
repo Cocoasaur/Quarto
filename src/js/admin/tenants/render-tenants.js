@@ -7,6 +7,7 @@
 const tenantStateStore = window.QuartoState || null;
 const paymentStatusEngine = window.QuartoPaymentStatus || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
+const DATA_STORE_GRACE_MS = 1500;
 
 window.tenants = [];
 
@@ -463,6 +464,11 @@ function clearDbWaiters() {
     }
 }
 
+function hasReadyDataStore() {
+    const ds = window.QuartoDataStore;
+    return Boolean(ds && typeof ds.getData === 'function' && typeof ds.subscribe === 'function');
+}
+
 function loadCacheFallback(reason = '') {
     const cachedTenants = tenantStateStore?.getTenants
         ? tenantStateStore.getTenants()
@@ -478,7 +484,7 @@ function loadCacheFallback(reason = '') {
 }
 
 function subscribeRealtimeTenantsTable() {
-    const ds = window.QuartoDataStore;
+    const ds = hasReadyDataStore() ? window.QuartoDataStore : null;
 
     detachRealtimeListeners();
     setFallbackIndicator(false);
@@ -562,24 +568,38 @@ function subscribeRealtimeTenantsTable() {
 
 function waitForFirestoreAndSubscribe() {
     clearDbWaiters();
+    const startedAt = Date.now();
+    const trySubscribe = () => {
+        const firestoreReady = Boolean(window.db?.collection);
 
-    if (window.db?.collection) {
-        subscribeRealtimeTenantsTable();
-        return;
-    }
-
-    tenantsRealtimeState.waitIntervalId = setInterval(() => {
-        if (window.db?.collection) {
+        if (hasReadyDataStore()) {
             clearDbWaiters();
             subscribeRealtimeTenantsTable();
+            return true;
         }
+
+        if (firestoreReady && (Date.now() - startedAt) >= DATA_STORE_GRACE_MS) {
+            clearDbWaiters();
+            subscribeRealtimeTenantsTable();
+            return true;
+        }
+
+        return false;
+    };
+
+    if (trySubscribe()) return;
+
+    tenantsRealtimeState.waitIntervalId = setInterval(() => {
+        trySubscribe();
     }, 250);
 
     tenantsRealtimeState.waitTimeoutId = setTimeout(() => {
         clearDbWaiters();
-        if (!window.db?.collection) {
-            loadCacheFallback('Firestore initialization timeout');
+        if (hasReadyDataStore() || window.db?.collection) {
+            subscribeRealtimeTenantsTable();
+            return;
         }
+        loadCacheFallback('Firestore initialization timeout');
     }, 8000);
 }
 
@@ -599,4 +619,9 @@ window.addEventListener('online', () => {
     if (tenantsRealtimeState.usingFallback) {
         void window.reloadTenantsTable();
     }
+});
+
+window.addEventListener('beforeunload', () => {
+    clearDbWaiters();
+    detachRealtimeListeners();
 });
