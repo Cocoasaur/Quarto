@@ -79,6 +79,47 @@
         return normalizeText(value).toLowerCase();
     }
 
+    // Audit-log field humanization (used when audit snapshots are rendered in reports).
+    const fieldNameMap = Object.freeze({
+        firstName: 'First Name',
+        lastName: 'Last Name',
+        roomNumber: 'Room Number',
+        roomType: 'Room Type',
+        availability: 'Status',
+        status: 'Status',
+        approvalState: 'Approval Status',
+        paymentStatus: 'Payment Status',
+        amountDue: 'Amount Due',
+        amountPaid: 'Amount Paid',
+        totalAmount: 'Total Amount',
+        dueDate: 'Due Date',
+        paidOn: 'Paid On',
+        billingPeriod: 'Billing Period',
+        contactNumber: 'Contact Number',
+        detailedDescription: 'Detailed Description',
+        detailedExplanation: 'Detailed Explanation',
+        maintenanceNote: 'Maintenance Note',
+        notes: 'Notes',
+    });
+
+    const normalizedFieldNameMap = Object.freeze(
+        Object.fromEntries(Object.entries(fieldNameMap).map(([key, value]) => [String(key).toLowerCase(), value]))
+    );
+
+    function toTitleCaseWords(value) {
+        return normalizeText(value)
+            .replace(/[._]+/g, ' ')
+            .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+            .replace(/\b\w/g, (char) => char.toUpperCase());
+    }
+
+    function formatFieldName(field) {
+        const lastSegment = normalizeText(field).split('.').pop();
+        if (!lastSegment) return 'Field';
+        const normalizedKey = String(lastSegment).toLowerCase();
+        return normalizedFieldNameMap[normalizedKey] || toTitleCaseWords(lastSegment);
+    }
+
     function getReportTypeLabel(type, fallback = '') {
         const key = norm(type);
         return REPORT_TYPE_LABELS[key] || fallback || normalizeText(type) || 'Report';

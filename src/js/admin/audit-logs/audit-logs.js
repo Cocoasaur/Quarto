@@ -92,7 +92,7 @@
         return type.replace(/\b\w/g, (char) => char.toUpperCase());
     }
 
-    const SNAPSHOT_FIELD_LABELS = {
+    const fieldNameMap = Object.freeze({
         room: 'Room',
         roomNumber: 'Room Number',
         roomType: 'Room Type',
@@ -143,7 +143,13 @@
         reason: 'Reason',
         voidReason: 'Void Reason',
         downpaymentState: 'Downpayment State',
-    };
+    });
+
+    const normalizedFieldNameMap = Object.freeze(
+        Object.fromEntries(
+            Object.entries(fieldNameMap).map(([key, value]) => [String(key).toLowerCase(), value])
+        )
+    );
 
     const SNAPSHOT_HIDDEN_KEYS = new Set([
         'id',
@@ -202,9 +208,12 @@
         return /^\d{4}-\d{2}-\d{2}(t.*)?$/i.test(text);
     }
 
-    function formatFieldLabel(path) {
-        const lastSegment = normalizeText(path).split('.').pop();
-        return SNAPSHOT_FIELD_LABELS[lastSegment] || toTitleCaseWords(lastSegment);
+    function formatFieldName(field) {
+        const lastSegment = normalizeText(field).split('.').pop();
+        if (!lastSegment) return 'Field';
+
+        const normalizedKey = String(lastSegment).toLowerCase();
+        return normalizedFieldNameMap[normalizedKey] || toTitleCaseWords(lastSegment);
     }
 
     function formatFieldValue(path, value) {
@@ -290,7 +299,7 @@
             .filter(({ key }) => !shouldHideSnapshotKey(key))
             .map(({ key, value }) => ({
                 key,
-                label: formatFieldLabel(key),
+                label: formatFieldName(key),
                 rawValue: value,
                 valueText: formatFieldValue(key, value),
             }))

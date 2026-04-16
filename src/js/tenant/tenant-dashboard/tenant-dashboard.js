@@ -36,7 +36,6 @@ const DISMISSED_PAYMENTS_KEY = 'quarto_tenant_dismissed_dashboard_payments';
 const TENANT_SNAPSHOT_TTL_MS = 60000;
 const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
 const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
-const TENANT_NOTIFICATIONS_CACHE_PREFIX = 'quarto_tenant_notifications_snapshot_';
 
 let currentTenantSession = null;
 let cachedPayments = [];
@@ -144,7 +143,6 @@ function clearDashboardBootstrapWaiters() {
 function cleanupTenantDashboardLifecycle() {
     clearDashboardBootstrapWaiters();
     clearBillingSubscriptions();
-    clearNotificationSubscription();
     currentTenantSession = null;
 
     if (typeof dashboardAuthUnsubscribe === 'function') {
@@ -160,14 +158,12 @@ function initTenantDashboard() {
     dashboardAuthUnsubscribe = window.auth.onAuthStateChanged(async (user) => {
         if (!user) {
             clearBillingSubscriptions();
-            clearNotificationSubscription();
             dashboardState?.clearActiveSession?.();
             window.location.href = '../auth/sign-in.html';
             return;
         }
 
         clearBillingSubscriptions();
-        clearNotificationSubscription();
 
         currentTenantSession = {
             uid: user.uid,
@@ -217,7 +213,6 @@ function initTenantDashboard() {
 
             await Promise.all([
                 loadBillingSnapshot(user, tenantData),
-                loadNotificationSnapshot(user),
             ]);
         } catch (error) {
             console.error('Error loading tenant dashboard:', error);
@@ -346,164 +341,6 @@ function clearBillingSubscriptions() {
     billingRealtimeUnsubs = [];
     cachedFlatPayments = [];
     cachedPayments = [];
-}
-
-// =============================================
-// TENANT NOTIFICATIONS
-// =============================================
-
-let cachedNotifications = [];
-let notifUnsubscribe = null;
-
-function clearNotificationSubscription() {
-    notifUnsubscribe = null;
-    cachedNotifications = [];
-}
-
-async function loadNotificationSnapshot(user) {
-    if (!window.db?.collection || !user?.uid) return;
-
-    clearNotificationSubscription();
-    const rows = await fetchWithTTL({
-        cacheKey: getSnapshotCacheKey(TENANT_NOTIFICATIONS_CACHE_PREFIX, user.uid),
-        fallback: [],
-        label: 'tenant notifications',
-        fetcher: async () => {
-            const snapshot = await window.db.collection('tenant_notifications')
-                .where('tenantUid', '==', user.uid)
-                .orderBy('createdAt', 'desc')
-                .limit(20)
-                .get();
-
-            return snapshot.docs.map((doc) => ({
-                id: doc.id,
-                ...serializeFirestoreValue(doc.data() || {}),
-            }));
-        },
-    });
-
-    cachedNotifications = Array.isArray(rows) ? rows : [];
-    populateNotifications();
-}
-
-function getNotificationIcon(type) {
-    const icons = {
-        payment_confirmed: '✅',
-        due_reminder: '⏰',
-        overdue_notice: '🚨',
-        general: '📢',
-    };
-    return icons[type] || '🔔';
-}
-
-function getNotificationTypeLabel(type) {
-    const labels = {
-        payment_confirmed: 'Payment Confirmed',
-        due_reminder: 'Due Reminder',
-        overdue_notice: 'Overdue Notice',
-        general: 'General',
-    };
-    return labels[type] || 'Notification';
-}
-
-function getNotificationTypeClass(type) {
-    const classes = {
-        payment_confirmed: 'notif-payment',
-        due_reminder: 'notif-reminder',
-        overdue_notice: 'notif-overdue',
-        general: 'notif-general',
-    };
-    return classes[type] || 'notif-general';
-}
-
-function populateNotifications() {
-    const container = document.getElementById('tenantNotifications');
-    const badge = document.getElementById('tenantNotifBadge');
-    if (!container) return;
-
-    const unreadCount = cachedNotifications.filter((n) => !n.read).length;
-    if (badge) {
-        badge.textContent = String(unreadCount);
-        badge.style.display = unreadCount > 0 ? 'inline-flex' : 'none';
-    }
-
-    if (cachedNotifications.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <span class="empty-icon">🔔</span>
-                <p>No notifications at this time.</p>
-            </div>
-        `;
-        return;
-    }
-
-    container.innerHTML = cachedNotifications.slice(0, 10).map((notif) => {
-        const typeClass = getNotificationTypeClass(notif.type);
-        const icon = getNotificationIcon(notif.type);
-        const typeLabel = getNotificationTypeLabel(notif.type);
-        const readClass = notif.read ? 'notif-read' : 'notif-unread';
-        const date = formatDate(notif.createdAt);
-        const emailBadge = notif.emailSent ? '<span class="notif-email-badge" title="Email sent">📧</span>' : '';
-
-        return `
-            <div class="notification-item ${typeClass} ${readClass}" data-notif-id="${notif.id}" data-notif-read="${notif.read}">
-                <div class="notification-item-icon">${icon}</div>
-                <div class="notification-item-content">
-                    <div class="notification-item-header">
-                        <span class="notification-type-badge ${typeClass}">${typeLabel}</span>
-                        <span class="notification-date">${date}</span>
-                        ${emailBadge}
-                    </div>
-                    <h4 class="notification-title">${notif.title || 'Notification'}</h4>
-                    <p class="notification-message">${notif.message || ''}</p>
-                </div>
-            </div>
-        `;
-    }).join('');
-
-    // Mark unread notifications as read on click
-    container.querySelectorAll('.notif-unread').forEach((el) => {
-        el.addEventListener('click', () => {
-            const notifId = el.dataset.notifId;
-            if (!notifId) return;
-            const previousNotifications = cachedNotifications.map((notif) => ({ ...notif }));
-            el.classList.remove('notif-unread');
-            el.classList.add('notif-read');
-            cachedNotifications = cachedNotifications.map((notif) => {
-                if (String(notif?.id) !== String(notifId)) return notif;
-                return {
-                    ...notif,
-                    read: true,
-                    readAt: new Date().toISOString(),
-                };
-            });
-            if (currentTenantSession?.uid) {
-                saveSnapshotCache(
-                    getSnapshotCacheKey(TENANT_NOTIFICATIONS_CACHE_PREFIX, currentTenantSession.uid),
-                    cachedNotifications
-                );
-            }
-            populateNotifications();
-
-            // Mark read via Firestore directly (tenant has update permission for read/readAt)
-            if (window.db) {
-                window.db.collection('tenant_notifications').doc(notifId).update({
-                    read: true,
-                    readAt: firebase.firestore.FieldValue.serverTimestamp(),
-                }).catch((err) => {
-                    console.warn('Could not mark notification read:', err);
-                    cachedNotifications = previousNotifications;
-                    if (currentTenantSession?.uid) {
-                        saveSnapshotCache(
-                            getSnapshotCacheKey(TENANT_NOTIFICATIONS_CACHE_PREFIX, currentTenantSession.uid),
-                            cachedNotifications
-                        );
-                    }
-                    populateNotifications();
-                });
-            }
-        });
-    });
 }
 
 function renderBillingView(tenantData) {

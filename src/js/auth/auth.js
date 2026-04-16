@@ -13,6 +13,25 @@ document.addEventListener('DOMContentLoaded', () => {
        =========================== */
     const state = window.QuartoState || null;
     const SIGNUP_DRAFT_KEY = 'quarto_signup_draft';
+    const quartoAuth = window.QuartoAuth || null;
+
+    function createUserFacingError(message) {
+        const error = new Error(String(message || 'Something went wrong. Please try again.'));
+        error.name = 'UserFacingError';
+        error.isUserFacing = true;
+        return error;
+    }
+
+    function getSafeAuthMessage(error, fallbackMessage) {
+        const fallback = String(fallbackMessage || 'Something went wrong. Please try again.');
+        if (error && error.isUserFacing && typeof error.message === 'string' && error.message.trim()) {
+            return error.message;
+        }
+        if (quartoAuth && typeof quartoAuth.getFriendlyAuthErrorMessage === 'function') {
+            return quartoAuth.getFriendlyAuthErrorMessage(error, fallback);
+        }
+        return fallback;
+    }
 
     function saveSignupDraft(payload) {
         try {
@@ -55,9 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function createInvalidCredentialError() {
-        const error = new Error('Invalid email or password.');
-        error.code = 'auth/invalid-credential';
-        return error;
+        return createUserFacingError('Invalid email or password.');
     }
 
     function getTenantDestinationPath(user, tenantProfile) {
@@ -114,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
        SIGN-IN LOGIC
        =========================== */
 
-    (function initSignIn() {
+    function initSignIn() {
         const loginForm = document.getElementById('loginForm');
         const signInBtn = document.getElementById('signInBtn');
 
@@ -132,6 +149,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const forgotPasswordLink = document.getElementById('forgotPasswordLink');
 
         if (!loginForm || !signInBtn || !emailInput || !passwordInput) return;
+        if (loginForm.dataset.quartoInit === '1') return;
+        loginForm.dataset.quartoInit = '1';
 
         // Prevent autofill and clear inputs on load
         window.addEventListener('pageshow', () => {
@@ -298,7 +317,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const otherDoc = await db.collection(otherCollection).doc(user.uid).get();
 
                     if (otherDoc.exists) {
-                        throw new Error(`You are registered as a ${otherCollection.slice(0, -1)}. Please switch roles.`);
+                        throw createUserFacingError(`You are registered as a ${otherCollection.slice(0, -1)}. Please switch roles.`);
                     } else {
                         if (selectedRole === 'tenant') {
                             if (state) {
@@ -309,36 +328,28 @@ document.addEventListener('DOMContentLoaded', () => {
                             throw createInvalidCredentialError();
                         }
 
-                        throw new Error('User profile not found.');
+                        throw createUserFacingError('User profile not found.');
                     }
                 }
             } catch (error) {
                 console.error("Login Error:", error);
-
-                let msg = error.message;
-                // Handle common auth errors with user-friendly messages
-                if (error.code === 'auth/wrong-password' ||
-                    error.code === 'auth/user-not-found' ||
-                    error.code === 'auth/invalid-credential') {
-                    msg = 'Invalid email or password.';
-                } else if (error.code === 'auth/too-many-requests') {
-                    msg = 'Too many failed login attempts. Please try again later.';
-                }
-                showError(emailInput, emailWarning, msg);
+                showError(emailInput, emailWarning, getSafeAuthMessage(error, 'Unable to sign in. Please try again.'));
             } finally {
                 signInBtn.disabled = false;
                 signInBtn.textContent = 'Sign in';
             }
         });
-    })();
+    }
 
 
     /* ===========================
        SIGN-UP LOGIC
        =========================== */
-    (function initSignUp() {
+    function initSignUp() {
         const signupForm = document.getElementById('signupForm');
         if (!signupForm) return;
+        if (signupForm.dataset.quartoInit === '1') return;
+        signupForm.dataset.quartoInit = '1';
 
         const VALID_GENDERS = new Set(['male', 'female', 'other', 'prefer-not-to-say']);
         const firstNameInput = document.getElementById('regFirstName');
@@ -620,26 +631,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 } catch (error) {
                     console.error("Signup Error:", error);
-                    let signupMessage = 'Unable to create account. Please try again.';
-
-                    if (error.code === 'auth/email-already-in-use') {
-                        signupMessage = 'Unable to create account. Please use a different email.';
-                    } else if (error.code === 'auth/invalid-email') {
-                        signupMessage = 'Please enter a valid email address.';
-                    } else if (error.code === 'auth/weak-password') {
-                        signupMessage = 'Password must be at least 6 characters.';
-                    } else if (error.code === 'auth/network-request-failed') {
-                        signupMessage = 'Network error. Please check your connection and try again.';
-                    }
-
-                    showError(emailInput, emailError, signupMessage);
+                    showError(emailInput, emailError, getSafeAuthMessage(error, 'Unable to create account. Please try again.'));
                 } finally {
                     submitBtn.disabled = false;
                     submitBtn.textContent = originalText;
                 }
             }
         });
-    })();
+    }
+
+    // Expose init functions for optional per-page scripts, but keep auto-init for current pages.
+    window.QuartoAuthUI = window.QuartoAuthUI || {};
+    window.QuartoAuthUI.initSignIn = initSignIn;
+    window.QuartoAuthUI.initSignUp = initSignUp;
+
+    initSignIn();
+    initSignUp();
 
     /* ===========================
        PASSWORD TOGGLE (single shared handler)
