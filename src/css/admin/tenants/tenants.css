@@ -145,6 +145,40 @@
     /* Prevents the container itself from scrolling */
 }
 
+.tenants-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+}
+
+.tenants-pagination .pagination-btn {
+    flex: 0 1 auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #0f172a;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 16px;
+}
+
+.tenants-pagination .pagination-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.tenants-pagination .pagination-label {
+    flex: 1 1 220px;
+    text-align: center;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
 .data-table {
     display: flex;
     flex-direction: column;

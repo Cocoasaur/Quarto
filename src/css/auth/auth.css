@@ -402,15 +402,14 @@ select:focus {
 }
 
 /* Form error messages: hidden by default, shown by JS */
-.form-error {
+.error-text {
     display: none;
     color: var(--error);
     font-size: 12px;
     margin-top: 4px;
 }
 
-/* Utility class to show errors via JS (preferred over inline styles) */
-.form-error.show {
+.error-text.show {
     display: block;
 }
 
@@ -434,6 +433,14 @@ textarea:focus {
     box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.06);
 }
 
+/* Task 5: Standard field error class */
+input.form-error,
+select.form-error,
+textarea.form-error {
+    border: 2px solid var(--error) !important;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.06);
+}
+
 /* Focus variants keep the same color emphasis */
 input.input-error:focus,
 textarea.input-error:focus,
@@ -448,12 +455,12 @@ select.input-success:focus {
 }
 
 /* Ensure form-error uses the error variable */
-.form-error {
+.error-text {
     display: none;
     color: var(--error);
 }
 
-.form-error.show {
+.error-text.show {
     display: block;
 }
 

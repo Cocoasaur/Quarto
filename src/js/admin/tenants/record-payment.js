@@ -221,7 +221,7 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                         <div>
                             <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
-                            <input type="number" id="tenantPaymentAmount" min="0.01" step="0.01" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            <input type="number" id="tenantPaymentAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                         <div>
                             <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>

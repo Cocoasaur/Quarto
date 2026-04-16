@@ -16,8 +16,8 @@
     const ADMIN_RECENT_ACTIVITY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const ADMIN_RECENT_ACTIVITY_EVENT = 'quarto:admin-recent-activity-updated';
     const AUDIT_LOGS_PAGE_SIZE = 20;
-    const FIRESTORE_CONTEXT_POLL_MS = 100;
-    const FIRESTORE_CONTEXT_TIMEOUT_MS = 7000;
+    const AUDIT_LOGS_DEFAULT_RANGE_DAYS = 7;
+    const AUDIT_LOGS_MAX_RANGE_DAYS = 30;
     let adminRecentActivitySubscriptionCount = 0;
     let adminRecentActivityLiveUnsubscribe = null;
     let adminRecentActivityInitPromise = null;
@@ -34,6 +34,56 @@
 
     function isPlainObject(value) {
         return value && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    function toStartOfDay(dateObj) {
+        const d = new Date(dateObj);
+        d.setHours(0, 0, 0, 0);
+        return d;
+    }
+
+    function toEndOfDay(dateObj) {
+        const d = new Date(dateObj);
+        d.setHours(23, 59, 59, 999);
+        return d;
+    }
+
+    function parseYmdToDate(ymd) {
+        const raw = String(ymd || '').trim();
+        if (!raw) return null;
+        const d = new Date(`${raw}T00:00:00`);
+        return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    function clampAuditLogRange({ fromDate, toDate }) {
+        const safeFrom = fromDate ? toStartOfDay(fromDate) : null;
+        const safeTo = toDate ? toEndOfDay(toDate) : null;
+
+        if (!safeFrom || !safeTo) {
+            const now = new Date();
+            const defaultTo = toEndOfDay(now);
+            const defaultFrom = toStartOfDay(new Date(now.getTime() - (AUDIT_LOGS_DEFAULT_RANGE_DAYS - 1) * 24 * 60 * 60 * 1000));
+            return { from: defaultFrom, to: defaultTo, clamped: false };
+        }
+
+        if (safeFrom > safeTo) {
+            return { from: safeFrom, to: safeFrom, clamped: true };
+        }
+
+        const maxMs = AUDIT_LOGS_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
+        if (safeTo.getTime() - safeFrom.getTime() > maxMs) {
+            return { from: safeFrom, to: toEndOfDay(new Date(safeFrom.getTime() + maxMs)), clamped: true };
+        }
+
+        return { from: safeFrom, to: safeTo, clamped: false };
+    }
+
+    function waitForFirebaseReady() {
+        if (window.db?.collection) return Promise.resolve(true);
+        return new Promise((resolve) => {
+            const handler = () => resolve(true);
+            window.addEventListener('firebase-ready', handler, { once: true });
+        });
     }
 
     function normalizeEmail(value) {
@@ -674,28 +724,23 @@
         };
     }
 
-    async function waitForAuditLogFirestoreContext(actor, { requireAdmin = false } = {}, timeoutMs = FIRESTORE_CONTEXT_TIMEOUT_MS) {
-        const startedAt = Date.now();
+    async function waitForAuditLogFirestoreContext(actor, { requireAdmin = false } = {}) {
+        await waitForFirebaseReady();
 
-        while (Date.now() - startedAt < timeoutMs) {
-            const actorInfo = resolveAuditActor(actor);
-            if (requireAdmin && actorInfo.role && actorInfo.role !== 'admin') return null;
+        const actorInfo = resolveAuditActor(actor);
+        if (requireAdmin && actorInfo.role && actorInfo.role !== 'admin') return null;
 
-            const auth = window.auth || null;
-            const hasAuth = Boolean(auth);
-            const authUser = auth?.currentUser || null;
+        const auth = window.auth || null;
+        const hasAuth = Boolean(auth);
+        const authUser = auth?.currentUser || null;
 
-            if (window.db?.collection && (authUser || (!hasAuth && (actorInfo.uid || actorInfo.email)))) {
-                return {
-                    actor: actorInfo,
-                    collectionRef: window.db.collection('audit_logs')
-                };
-            }
+        if (!window.db?.collection) return null;
+        if (!authUser && !(!hasAuth && (actorInfo.uid || actorInfo.email))) return null;
 
-            await wait(FIRESTORE_CONTEXT_POLL_MS);
-        }
-
-        return null;
+        return {
+            actor: actorInfo,
+            collectionRef: window.db.collection('audit_logs')
+        };
     }
 
     async function writeAuditLogToFirestore(entry, actor) {
@@ -815,13 +860,22 @@
         const actor = options?.actor || null;
         const limit = Math.min(Math.max(Number(options?.limit) || AUDIT_LOGS_PAGE_SIZE, 1), 100);
         const startAfterDoc = options?.startAfterDoc || null;
+        const requestedFrom = parseYmdToDate(options?.dateFrom);
+        const requestedTo = parseYmdToDate(options?.dateTo);
+        const range = clampAuditLogRange({ fromDate: requestedFrom, toDate: requestedTo });
         const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
 
         if (!context?.collectionRef) {
-            return { rows: [], lastVisible: null, hasMore: false };
+            return { rows: [], lastVisible: null, hasMore: false, dateFrom: null, dateTo: null, clamped: false };
         }
 
+        const timestamp = window.firebase?.firestore?.Timestamp;
+        const fromTs = timestamp ? timestamp.fromDate(range.from) : range.from;
+        const toTs = timestamp ? timestamp.fromDate(range.to) : range.to;
+
         let query = context.collectionRef
+            .where('createdAt', '>=', fromTs)
+            .where('createdAt', '<=', toTs)
             .orderBy('createdAt', 'desc')
             .limit(limit + 1);
 
@@ -839,7 +893,10 @@
                 ...(doc.data() || {})
             })),
             lastVisible: visibleDocs[visibleDocs.length - 1] || null,
-            hasMore
+            hasMore,
+            dateFrom: range.from.toISOString().split('T')[0],
+            dateTo: range.to.toISOString().split('T')[0],
+            clamped: range.clamped
         };
     }
 

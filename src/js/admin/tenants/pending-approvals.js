@@ -282,7 +282,7 @@
 
         for (const collectionName of PENDING_APPLICATION_COLLECTIONS) {
             try {
-                const snapshot = await window.db.collection(collectionName).get();
+                const snapshot = await window.db.collection(collectionName).orderBy('createdAt', 'desc').limit(20).get();
                 sources.push({ collectionName, docs: snapshot.docs || [] });
             } catch (error) {
                 console.warn(`Could not read ${collectionName}:`, error);

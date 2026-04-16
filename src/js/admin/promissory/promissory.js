@@ -440,7 +440,7 @@ async function loadPromissoryRequests() {
     if (ds?.fetchWithTTL) {
       rows = await ds.fetchWithTTL("promissory_request");
     } else {
-      const snap = await window.db.collection("promissory_request").orderBy("createdAt", "desc").get();
+      const snap = await window.db.collection("promissory_request").orderBy("createdAt", "desc").limit(20).get();
       rows = snap.docs.map((doc) => ({
         id: doc.id,
         ...(doc.data() || {}),

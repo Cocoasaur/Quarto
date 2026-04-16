@@ -54,16 +54,30 @@ async function getRoomOptions() {
 
     if (window.db?.collection) {
         try {
-            const snapshot = await window.db.collection('rooms').get();
-            snapshot.forEach((doc) => {
-                const data = doc.data() || {};
-                const value = getRoomNumberValue(data);
-                if (!value) return;
-                fromFirestore.push({
-                    value,
-                    availability: String(data?.availability ?? data?.status ?? '').trim()
+            const ds = window.QuartoDataStore;
+            if (ds?.fetchWithTTL) {
+                const rows = await ds.fetchWithTTL('rooms');
+                (rows || []).forEach((data) => {
+                    data = data || {};
+                    const value = getRoomNumberValue(data);
+                    if (!value) return;
+                    fromFirestore.push({
+                        value,
+                        availability: String(data?.availability ?? data?.status ?? '').trim()
+                    });
                 });
-            });
+            } else {
+                const snapshot = await window.db.collection('rooms').orderBy('roomNumber', 'asc').limit(20).get();
+                snapshot.forEach((doc) => {
+                    const data = doc.data() || {};
+                    const value = getRoomNumberValue(data);
+                    if (!value) return;
+                    fromFirestore.push({
+                        value,
+                        availability: String(data?.availability ?? data?.status ?? '').trim()
+                    });
+                });
+            }
         } catch (error) {
             console.warn('Failed to load rooms from Firestore for tenant edit dropdown.', error);
         }
@@ -438,7 +452,11 @@ async function resolveOnboardingDepositCharge(tenantUid) {
     }
 
     try {
-        const tenantChargesSnap = await window.db.collection('charges').where('tenantUid', '==', uid).get();
+        const tenantChargesSnap = await window.db.collection('charges')
+            .where('tenantUid', '==', uid)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
         const onboardingDepositDoc = tenantChargesSnap.docs.find((doc) => isOnboardingDepositCharge(doc.data() || {}));
         if (!onboardingDepositDoc) return null;
         return {
@@ -831,7 +849,7 @@ window.openEditTenantModal = function (tenantData) {
                 <div class="modal-form-row">
                     <div class="modal-form-group">
                         <label>Monthly Rent</label>
-                        <input type="number" name="rent" id="editRentInput" min="0" step="0.01" value="${escapeAttr(tenantRent)}" placeholder="0.00">
+                        <input type="number" name="rent" id="editRentInput" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" value="${escapeAttr(tenantRent)}" placeholder="0.00">
                     </div>
                 </div>
             </div>

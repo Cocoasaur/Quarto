@@ -18,6 +18,9 @@
 
     // ── Constants ──────────────────────────────────────────────
     const EVENT_PREFIX = 'quarto:ds:';
+    // Guardrail: bounded list reads (cursor pagination default = 20 items).
+    const DEFAULT_PAGE_SIZE = 20;
+    const MAX_PAGE_SIZE = 100;
     const STORAGE_KEY_MAP = {
         supportTickets: 'quarto_tickets',
         promissory_request: 'quarto_promissory_requests',
@@ -28,6 +31,19 @@
         tenants: 'quarto_tenant_profiles_ds',
         managed_payments: 'quarto_managed_payments_ds',
         rooms: 'quarto_rooms_ds',
+    };
+
+    // Default list ordering per collection (best-effort). Keeps reads bounded and pagination stable.
+    const COLLECTION_ORDERING = {
+        supportTickets: { field: 'createdAt', direction: 'desc' },
+        promissory_request: { field: 'createdAt', direction: 'desc' },
+        admin_notifications: { field: 'createdAt', direction: 'desc' },
+        pendingApproval: { field: 'createdAt', direction: 'desc' },
+        managed_announcements: { field: 'createdAt', direction: 'desc' },
+        managed_tenants: { field: 'updatedAt', direction: 'desc' },
+        tenants: { field: 'updatedAt', direction: 'desc' },
+        managed_payments: { field: 'dueDate', direction: 'desc' },
+        rooms: { field: 'roomNumber', direction: 'asc' },
     };
     const LIVE_QUERY_BUILDERS = {
         admin: {
@@ -86,6 +102,90 @@
     function serializeSnapshotRows(snapshot) {
         return (snapshot && snapshot.docs ? snapshot.docs : []).map(function (doc) {
             return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
+        });
+    }
+
+    function clampPageSize(value) {
+        var parsed = Number(value);
+        if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_PAGE_SIZE;
+        return Math.min(Math.max(parsed, 1), MAX_PAGE_SIZE);
+    }
+
+    function getDefaultOrdering(collectionName) {
+        return COLLECTION_ORDERING[collectionName] || { field: 'createdAt', direction: 'desc' };
+    }
+
+    function isLikelyMissingIndexError(error) {
+        var code = error && error.code ? String(error.code) : '';
+        var message = String(error && error.message ? error.message : '');
+        return code === 'failed-precondition' || /index/i.test(message);
+    }
+
+    /**
+     * Cursor-based page fetch (compat SDK).
+     * Returns { rows, lastVisible, hasMore }.
+     */
+    function fetchPage(options) {
+        options = options || {};
+        var collectionName = String(options.collectionName || '').trim();
+        if (!collectionName) {
+            return Promise.resolve({ rows: [], lastVisible: null, hasMore: false });
+        }
+        if (!window.db || !window.db.collection) {
+            return Promise.resolve({ rows: [], lastVisible: null, hasMore: false });
+        }
+
+        var pageSize = clampPageSize(options.pageSize || DEFAULT_PAGE_SIZE);
+        var baseQueryBuilder = typeof options.baseQueryBuilder === 'function' ? options.baseQueryBuilder : null;
+        var startAfterDoc = options.startAfterDoc || null;
+        var ordering = getDefaultOrdering(collectionName);
+        var orderByField = String(options.orderByField || ordering.field || 'createdAt').trim();
+        var orderDirection = String(options.orderDirection || ordering.direction || 'desc').trim().toLowerCase() === 'asc' ? 'asc' : 'desc';
+
+        var ref = window.db.collection(collectionName);
+        var base = baseQueryBuilder ? baseQueryBuilder(ref) : ref;
+
+        var query = base.orderBy(orderByField, orderDirection).limit(pageSize + 1);
+        if (startAfterDoc) {
+            query = query.startAfter(startAfterDoc);
+        }
+
+        return query.get().then(function (snapshot) {
+            var docs = snapshot && snapshot.docs ? snapshot.docs : [];
+            var hasMore = docs.length > pageSize;
+            var visibleDocs = hasMore ? docs.slice(0, pageSize) : docs;
+
+            return {
+                rows: visibleDocs.map(function (doc) {
+                    return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
+                }),
+                lastVisible: visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null,
+                hasMore: hasMore,
+            };
+        }).catch(function (error) {
+            // If ordering causes a missing-index error, fall back to a bounded (non-ordered) query to avoid unbounded reads.
+            if (!isLikelyMissingIndexError(error)) {
+                throw error;
+            }
+
+            var fallbackQuery = base.limit(pageSize + 1);
+            if (startAfterDoc) {
+                fallbackQuery = fallbackQuery.startAfter(startAfterDoc);
+            }
+
+            return fallbackQuery.get().then(function (snapshot) {
+                var docs = snapshot && snapshot.docs ? snapshot.docs : [];
+                var hasMore = docs.length > pageSize;
+                var visibleDocs = hasMore ? docs.slice(0, pageSize) : docs;
+
+                return {
+                    rows: visibleDocs.map(function (doc) {
+                        return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
+                    }),
+                    lastVisible: visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null,
+                    hasMore: hasMore,
+                };
+            });
         });
     }
 
@@ -205,9 +305,13 @@
         if (listeners[collectionName]) return; // already attached
         if (!window.db || !window.db.collection) return;
 
-        var ref = queryBuilder
+        var baseRef = queryBuilder
             ? queryBuilder(window.db.collection(collectionName))
             : window.db.collection(collectionName);
+
+        // Guardrail: keep listeners bounded (first page only).
+        var ordering = getDefaultOrdering(collectionName);
+        var ref = baseRef.orderBy(ordering.field, ordering.direction).limit(DEFAULT_PAGE_SIZE);
 
         listeners[collectionName] = ref.onSnapshot(
             function (snapshot) {
@@ -239,6 +343,21 @@
             },
             function (_error) {
                 // On error, keep existing cache, don't crash
+                if (isLikelyMissingIndexError(_error)) {
+                    console.warn('[DataStore] Listener missing index for ' + collectionName + '. Falling back to bounded listener without orderBy.', _error);
+                    detachListener(collectionName);
+                    listeners[collectionName] = baseRef.limit(DEFAULT_PAGE_SIZE).onSnapshot(
+                        function (snapshot) {
+                            var rows = serializeSnapshotRows(snapshot);
+                            setCacheAndEmit(collectionName, rows);
+                        },
+                        function (fallbackError) {
+                            console.warn('[DataStore] Fallback listener error for ' + collectionName + ':', fallbackError);
+                        }
+                    );
+                    return;
+                }
+
                 console.warn('[DataStore] Listener error for ' + collectionName + ':', _error);
             }
         );
@@ -407,27 +526,18 @@
             return Promise.resolve(getData(collectionName));
         }
 
-        // Otherwise do a one-shot .get()
+        // Otherwise do a bounded, cursor-shaped page read (first page only) and cache it.
         if (!window.db || !window.db.collection) {
             return Promise.resolve(getData(collectionName));
         }
 
-        return window.db.collection(collectionName).get().then(function (snapshot) {
-            var readCount = snapshot.empty ? 0 : (snapshot.docs ? snapshot.docs.length : 0);
-            var isFromCache = snapshot.metadata ? snapshot.metadata.fromCache : false;
-
-            if (isFromCache) {
-                if (readCount > 0) {
-                    console.log('%c[Local Cache] %cResolved ' + readCount + ' docs from memory (0 cost) %col: ' + collectionName, 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;');
-                }
-            } else {
-                window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + readCount;
-                if (readCount > 0) {
-                    console.log('%c[Firestore Read] %c+' + readCount + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
-                }
+        return fetchPage({ collectionName: collectionName, pageSize: DEFAULT_PAGE_SIZE }).then(function (page) {
+            var rows = page && Array.isArray(page.rows) ? page.rows : [];
+            if (rows.length > 0) {
+                window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + rows.length;
+                console.log('%c[Firestore Read] %c+' + rows.length + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[paged get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
             }
 
-            var rows = serializeSnapshotRows(snapshot);
             setCacheAndEmit(collectionName, rows);
             return rows;
         }).catch(function (error) {
@@ -451,8 +561,10 @@
         subscribe: subscribe,
         isFresh: isFresh,
         fetchWithTTL: fetchWithTTL,
+        fetchPage: fetchPage,
         getEventName: getEventName,
         EVENT_PREFIX: EVENT_PREFIX,
+        DEFAULT_PAGE_SIZE: DEFAULT_PAGE_SIZE,
     };
 
     // Auto-initialize when DOM is ready or immediately if already loaded
@@ -461,4 +573,10 @@
     } else {
         init();
     }
+
+    // Broadcast a readiness event so pages can avoid setInterval/setTimeout polling.
+    window.dispatchEvent(new Event('datastore-ready'));
+
+    // Ensure listeners are torn down when the page is cached/unloaded.
+    window.addEventListener('pagehide', detachAll);
 })();

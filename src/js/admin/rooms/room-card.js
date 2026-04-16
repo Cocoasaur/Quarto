@@ -7,6 +7,7 @@
     const TENANTS_COLLECTION = 'managed_tenants';
     const TENANTS_CACHE_KEY = 'quarto_tenants';
     let tenantLoadPromise = null;
+    let latestRenderRequest = 0;
     window.roomTenants = Array.isArray(window.roomTenants) ? window.roomTenants : [];
 
     function availabilityToClass(value) {
@@ -83,8 +84,17 @@
 
             if (window.db?.collection) {
                 try {
-                    const snapshot = await window.db.collection(TENANTS_COLLECTION).get();
-                    const firestoreTenants = snapshot.docs.map((doc) => normalizeTenantRecord(doc.data() || {}, doc.id));
+                    const ds = window.QuartoDataStore;
+                    let firestoreTenants = [];
+
+                    if (ds?.fetchWithTTL) {
+                        const rows = await ds.fetchWithTTL(TENANTS_COLLECTION);
+                        firestoreTenants = (rows || []).map((row) => normalizeTenantRecord(row || {}, row?.id));
+                    } else {
+                        const snapshot = await window.db.collection(TENANTS_COLLECTION).orderBy('updatedAt', 'desc').limit(20).get();
+                        firestoreTenants = snapshot.docs.map((doc) => normalizeTenantRecord(doc.data() || {}, doc.id));
+                    }
+
                     if (firestoreTenants.length > 0) {
                         resolved = firestoreTenants;
                         setCachedRoomTenants(firestoreTenants);
@@ -206,11 +216,13 @@
     }
 
     window.renderRoomCards = async function (searchTerm = '', filterStatus = 'all') {
+        const requestId = ++latestRenderRequest;
         const container = document.getElementById('roomsGrid');
         if (!container) return;
 
         const rooms = Array.isArray(window.rooms) ? [...window.rooms] : [];
         const tenants = await ensureRoomTenantsLoaded();
+        if (requestId !== latestRenderRequest) return;
         const search = String(searchTerm || '').trim().toLowerCase();
         const filter = String(filterStatus || 'all').trim().toLowerCase();
 
@@ -223,9 +235,13 @@
             .filter(({ room, tenantNames }) => {
                 const roomNumberText = getRoomNumberText(room?.roomNumber ?? room?.number).toLowerCase();
                 const availability = normalizeAvailability(room?.availability ?? room?.status).toLowerCase();
+                const amenitiesText = Array.isArray(room?.amenities)
+                    ? room.amenities.map((amenity) => String(amenity || '').trim().toLowerCase()).filter(Boolean).join(' ')
+                    : '';
                 const matchesSearch = !search
                     || roomNumberText.includes(search)
                     || availability.includes(search)
+                    || amenitiesText.includes(search)
                     || tenantNames.includes(search);
                 const matchesFilter = filter === 'all' || availability === filter;
                 return matchesSearch && matchesFilter;
@@ -235,7 +251,7 @@
         container.innerHTML = '';
 
         if (filtered.length === 0) {
-            container.innerHTML = '<div style="color: white; text-align: center; grid-column: 1/-1;">No rooms found matching your criteria.</div>';
+            container.innerHTML = '<div style="color: white; text-align: center; grid-column: 1/-1;">No results found.</div>';
             window.updateRealStats(rooms);
             return;
         }

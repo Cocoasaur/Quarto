@@ -133,10 +133,19 @@ async function loadTenantRecipientCandidates() {
     }
 
     try {
-        const snapshot = await window.db.collection('managed_tenants').get();
+        const ds = window.QuartoDataStore;
+        if (ds?.fetchWithTTL) {
+            const rows = await ds.fetchWithTTL('managed_tenants');
+            return (rows || []).map((row) => ({
+                uid: String(row?.uid || row?.id || '').trim(),
+                ...(row || {}),
+            }));
+        }
+
+        const snapshot = await window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get();
         return snapshot.docs.map((doc) => ({
             uid: String(doc.data()?.uid || doc.id || '').trim(),
-            ...doc.data(),
+            ...(doc.data() || {}),
         }));
     } catch (error) {
         console.warn('Could not load tenant recipients for announcements:', error);

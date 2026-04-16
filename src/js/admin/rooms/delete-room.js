@@ -112,7 +112,7 @@ async function clearFirestoreTenantRoomAssignments(roomNumber) {
     const queries = [];
     const addQuery = (field, value) => {
         if (value === '' || value === null || value === undefined) return;
-        queries.push(managedCollection.where(field, '==', value).get());
+        queries.push(managedCollection.where(field, '==', value).limit(20).get());
     };
 
     // Handle both legacy and current room fields/types.

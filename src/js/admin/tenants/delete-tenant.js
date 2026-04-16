@@ -158,7 +158,7 @@ async function getRemainingActiveTenantsInRoom(roomValue) {
     const queries = [];
     const addQuery = (field, value) => {
         if (value === '' || value === null || value === undefined) return;
-        queries.push(managedCollection.where(field, '==', value).get());
+        queries.push(managedCollection.where(field, '==', value).limit(20).get());
     };
 
     ['room', 'roomNumber', 'roomNo'].forEach((field) => {
@@ -301,7 +301,7 @@ async function deleteTenantClientSide(tenantData) {
         batch.delete(window.db.collection('pendingApproval').doc(uid));
 
         try {
-            const paymentsSnap = await window.db.collection('managed_payments').where('tenantUid', '==', uid).get();
+            const paymentsSnap = await window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(20).get();
             paymentsSnap.forEach(doc => batch.delete(doc.ref));
         } catch (err) {
             console.warn("Could not fetch managed_payments for deletion:", err);

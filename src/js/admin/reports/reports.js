@@ -1558,7 +1558,7 @@
             }
         } else if (window.db?.collection) {
             try {
-                const canonicalSnap = await window.db.collection('supportTickets').get();
+                const canonicalSnap = await window.db.collection('supportTickets').orderBy('createdAt', 'desc').limit(20).get();
                 mergeTicketCollectionRows(
                     merged,
                     canonicalSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
@@ -1598,9 +1598,9 @@
             ]);
         } else {
             const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
-                window.db.collection('managed_tenants').get(),
-                window.db.collection('rooms').get(),
-                window.db.collection('managed_payments').get(),
+                window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get(),
+                window.db.collection('rooms').orderBy('roomNumber', 'asc').limit(20).get(),
+                window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get(),
             ]);
             tenantRows = tenantSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));
             roomRows = roomSnap.docs.map((doc) => ({ _id: doc.id, ...(doc.data() || {}) }));

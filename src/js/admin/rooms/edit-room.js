@@ -95,7 +95,7 @@ async function getActiveTenantsAssignedToEditRoom(roomValues = []) {
             if (value === '' || value === null || value === undefined) return;
             const queryKey = `${field}:${String(value)}`;
             if (queryMap.has(queryKey)) return;
-            queryMap.set(queryKey, managedCollection.where(field, '==', value).get());
+            queryMap.set(queryKey, managedCollection.where(field, '==', value).limit(20).get());
         };
 
         normalizedRoomValues.forEach((roomValue) => {

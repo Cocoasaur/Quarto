@@ -824,14 +824,24 @@
 
     async function loadTenants() {
         if (!window.db) return [];
-        const snap = await window.db.collection('managed_tenants').get();
+        const ds = window.QuartoDataStore;
+        if (ds?.fetchWithTTL) {
+            const rows = await ds.fetchWithTTL('managed_tenants');
+            return (rows || []).map((row) => normalizeTenantRecord(row, row?.id));
+        }
+        const snap = await window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get();
         return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
     }
 
     async function loadTenantProfiles() {
         if (!window.db) return [];
         try {
-            const snap = await window.db.collection('tenants').get();
+            const ds = window.QuartoDataStore;
+            if (ds?.fetchWithTTL) {
+                const rows = await ds.fetchWithTTL('tenants');
+                return (rows || []).map((row) => normalizeTenantRecord(row, row?.id));
+            }
+            const snap = await window.db.collection('tenants').orderBy('updatedAt', 'desc').limit(20).get();
             return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
         } catch (error) {
             console.warn('Could not load tenant profiles for payment name resolution:', error);
@@ -841,7 +851,13 @@
 
     async function loadPayments() {
         if (!window.db) return [];
-        const snap = await window.db.collection('managed_payments').get();
+        const ds = window.QuartoDataStore;
+        if (ds?.fetchWithTTL) {
+            const rows = await ds.fetchWithTTL('managed_payments');
+            return (rows || []).map((row) => hydratePaymentDoc(row, row?.id)).sort(comparePaymentRows);
+        }
+
+        const snap = await window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get();
 
         return snap.docs.map((doc) => {
             return hydratePaymentDoc(doc.data(), doc.id);
@@ -1289,16 +1305,27 @@
         if (!tenantUid || !window.db) return;
 
         try {
-            const paymentsSnap = await window.db.collection('managed_payments')
-                .where('tenantUid', '==', tenantUid).get();
-            const payments = paymentsSnap.docs.map((doc) => hydratePaymentDoc(doc.data(), doc.id));
-
+            // Guardrail: avoid unbounded reads. Determine status via bounded existence checks.
             let status = 'Paid';
-            const unpaid = payments.filter((p) => p.status !== 'Paid');
-            if (unpaid.some((p) => p.status === 'Overdue')) {
+
+            const overdueSnap = await window.db.collection('managed_payments')
+                .where('tenantUid', '==', tenantUid)
+                .where('status', '==', 'Overdue')
+                .limit(1)
+                .get();
+
+            if (!overdueSnap.empty) {
                 status = 'Overdue';
-            } else if (unpaid.length > 0) {
-                status = 'Pending';
+            } else {
+                const pendingSnap = await window.db.collection('managed_payments')
+                    .where('tenantUid', '==', tenantUid)
+                    .where('status', '==', 'Pending')
+                    .limit(1)
+                    .get();
+
+                if (!pendingSnap.empty) {
+                    status = 'Pending';
+                }
             }
 
             const snap = await window.db.collection('managed_tenants')
@@ -1820,21 +1847,21 @@
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                             <div>
                                 <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Room Rent</label>
-                                <input type="number" id="addPaymentUtilityRoomRent" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                                <input type="number" id="addPaymentUtilityRoomRent" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                             </div>
                             <div>
                                 <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Water Service</label>
-                                <input type="number" id="addPaymentUtilityWater" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                                <input type="number" id="addPaymentUtilityWater" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                             </div>
                         </div>
                         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                             <div>
                                 <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Electricity Service</label>
-                                <input type="number" id="addPaymentUtilityElectricity" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                                <input type="number" id="addPaymentUtilityElectricity" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                             </div>
                             <div>
                                 <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Miscellaneous (Optional)</label>
-                                <input type="number" id="addPaymentUtilityMisc" min="0" step="0.01" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                                <input type="number" id="addPaymentUtilityMisc" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" value="0" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                             </div>
                         </div>
                         <div>
@@ -1854,7 +1881,7 @@
                         </div>
                         <div>
                             <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount</label>
-                            <input type="number" id="addPaymentTypeAmount" min="0.01" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            <input type="number" id="addPaymentTypeAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                     </div>
                 `;
@@ -1864,7 +1891,7 @@
             return `
                 <div>
                     <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">${escapeHtml(label)}</label>
-                    <input type="number" id="addPaymentTypeAmount" min="0.01" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                    <input type="number" id="addPaymentTypeAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                 </div>
             `;
         }

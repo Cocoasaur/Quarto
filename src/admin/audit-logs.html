@@ -26,11 +26,18 @@
         <section class="audit-panel">
             <div class="search-filter-bar">
                 <input type="text" id="auditLogSearch" placeholder="Search this page by action, actor, details, or target...">
+                <div class="audit-date-filter" aria-label="Audit log date filter">
+                    <label for="auditLogsDateFrom" class="sr-only">From</label>
+                    <input type="date" id="auditLogsDateFrom" aria-label="From date">
+                    <label for="auditLogsDateTo" class="sr-only">To</label>
+                    <input type="date" id="auditLogsDateTo" aria-label="To date">
+                    <button type="button" id="auditLogsApplyDateBtn" class="audit-refresh-btn">Apply</button>
+                </div>
                 <button type="button" id="auditLogsRefreshBtn" class="audit-refresh-btn">Refresh</button>
             </div>
 
             <div class="audit-page-note">
-                Search filters the currently loaded page only to stay quota-friendly on the Spark plan.
+                Default view is the last 7 days. Custom ranges are capped at 30 days to prevent unbounded reads.
             </div>
 
             <div class="audit-table-container">

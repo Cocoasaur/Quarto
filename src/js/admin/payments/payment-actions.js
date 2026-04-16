@@ -324,7 +324,11 @@
         const tenantUidPre = normalizeText(paymentPre.tenantUid);
         if (!tenantUidPre) throw new Error('Payment record is missing tenantUid.');
 
-        const tenantChargeRefSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUidPre).get();
+        const tenantChargeRefSnap = await window.db.collection('charges')
+            .where('tenantUid', '==', tenantUidPre)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
         const tenantChargeIds = tenantChargeRefSnap.docs.map((doc) => String(doc.id));
 
         const managedRefSnap = await window.db.collection('managed_tenants').where('uid', '==', tenantUidPre).limit(5).get();

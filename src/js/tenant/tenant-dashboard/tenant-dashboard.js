@@ -11,20 +11,11 @@
 document.addEventListener('DOMContentLoaded', () => {
     bindDashboardDismissActions();
     window.addEventListener('beforeunload', cleanupTenantDashboardLifecycle);
+    window.addEventListener('pagehide', cleanupTenantDashboardLifecycle);
 
-    if (window.auth && window.db) {
+    waitForFirebaseReady().then(() => {
         initTenantDashboard();
-        return;
-    }
-
-    dashboardBootstrapIntervalId = window.setInterval(() => {
-        if (window.auth && window.db) {
-            clearDashboardBootstrapWaiters();
-            initTenantDashboard();
-        }
-    }, 100);
-
-    dashboardBootstrapTimeoutId = window.setTimeout(clearDashboardBootstrapWaiters, 10000);
+    });
 });
 
 const dashboardState = window.QuartoState || null;
@@ -44,8 +35,13 @@ let cachedAnnouncements = [];
 let billingRealtimeUnsubs = [];
 let dashboardInitialized = false;
 let dashboardAuthUnsubscribe = null;
-let dashboardBootstrapIntervalId = null;
-let dashboardBootstrapTimeoutId = null;
+
+function waitForFirebaseReady() {
+    if (window.auth && window.db) return Promise.resolve(true);
+    return new Promise((resolve) => {
+        window.addEventListener('firebase-ready', () => resolve(true), { once: true });
+    });
+}
 
 function serializeFirestoreValue(value) {
     if (value && typeof value.toDate === 'function') {
@@ -129,19 +125,7 @@ async function fetchWithTTL({ cacheKey, fallback, fetcher, label, ttlMs = TENANT
     }
 }
 
-function clearDashboardBootstrapWaiters() {
-    if (dashboardBootstrapIntervalId) {
-        window.clearInterval(dashboardBootstrapIntervalId);
-        dashboardBootstrapIntervalId = null;
-    }
-    if (dashboardBootstrapTimeoutId) {
-        window.clearTimeout(dashboardBootstrapTimeoutId);
-        dashboardBootstrapTimeoutId = null;
-    }
-}
-
 function cleanupTenantDashboardLifecycle() {
-    clearDashboardBootstrapWaiters();
     clearBillingSubscriptions();
     currentTenantSession = null;
 
@@ -309,7 +293,11 @@ async function fetchFlatPayments(user, tenantData) {
         fallback: [],
         label: 'tenant managed payments',
         fetcher: async () => {
-            const snap = await db.collection('managed_payments').where('tenantUid', '==', user.uid).get();
+            const snap = await db.collection('managed_payments')
+                .where('tenantUid', '==', user.uid)
+                .orderBy('dueDate', 'desc')
+                .limit(20)
+                .get();
             return snap.docs.map((doc) => ({
                 id: doc.id,
                 ...serializeFirestoreValue(doc.data() || {}),

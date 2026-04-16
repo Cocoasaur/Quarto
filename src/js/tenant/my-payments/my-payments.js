@@ -788,7 +788,11 @@
             fallback: [],
             label: 'tenant managed payments',
             fetcher: async () => {
-                const snapshot = await window.db.collection('managed_payments').where('tenantUid', '==', user.uid).get();
+                const snapshot = await window.db.collection('managed_payments')
+                    .where('tenantUid', '==', user.uid)
+                    .orderBy('dueDate', 'desc')
+                    .limit(20)
+                    .get();
                 return snapshot.docs.map((doc) => ({
                     id: doc.id,
                     ...serializeFirestoreValue(doc.data() || {}),

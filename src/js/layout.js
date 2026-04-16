@@ -310,6 +310,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (!window.db || !window.auth) return;
 
         let unsubscribe = null;
+        let authUnsubscribe = null;
+        let disposed = false;
+
+        const cleanup = () => {
+            if (disposed) return;
+            disposed = true;
+            if (typeof unsubscribe === 'function') {
+                unsubscribe();
+            }
+            unsubscribe = null;
+            if (typeof authUnsubscribe === 'function') {
+                authUnsubscribe();
+            }
+            authUnsubscribe = null;
+        };
 
         const handleLogout = () => {
             if (state?.clearActiveSession) {
@@ -322,7 +337,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             });
         };
 
-        window.auth.onAuthStateChanged((user) => {
+        authUnsubscribe = window.auth.onAuthStateChanged((user) => {
             if (unsubscribe) {
                 unsubscribe();
                 unsubscribe = null;
@@ -349,6 +364,10 @@ document.addEventListener("DOMContentLoaded", async () => {
                 });
             }
         });
+
+        // Guardrail: always unsubscribe when the page is hidden/unloaded (bfcache-safe).
+        window.addEventListener('pagehide', cleanup, { once: true });
+        window.addEventListener('beforeunload', cleanup, { once: true });
     }
 
     try {
@@ -421,6 +440,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Inject dependent scripts
         const scripts = [
+            '../js/shared/form-validation.js',
+            '../js/shared/numeric-hardening.js',
+            '../js/shared/firestore-pagination.js',
             '../js/shared/announcements.js',
             '../js/components/sidebar-toggle.js',
             '../js/components/user-profile.js',

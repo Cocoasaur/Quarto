@@ -8,6 +8,8 @@
         history: [],
         loading: false,
         pageNumber: 1,
+        dateFrom: '',
+        dateTo: '',
     };
 
     function getCurrentPageStartAfterDoc() {
@@ -214,6 +216,41 @@
 
         const normalizedKey = String(lastSegment).toLowerCase();
         return normalizedFieldNameMap[normalizedKey] || toTitleCaseWords(lastSegment);
+    }
+
+    function toYmd(dateObj) {
+        if (!dateObj || Number.isNaN(dateObj.getTime())) return '';
+        return dateObj.toISOString().split('T')[0];
+    }
+
+    function getDefaultDateRange() {
+        const now = new Date();
+        const to = new Date(now);
+        to.setHours(23, 59, 59, 999);
+        const from = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+        from.setHours(0, 0, 0, 0);
+        return { from: toYmd(from), to: toYmd(to) };
+    }
+
+    function clampRangeTo30Days(dateFrom, dateTo) {
+        const from = dateFrom ? new Date(`${dateFrom}T00:00:00`) : null;
+        const to = dateTo ? new Date(`${dateTo}T00:00:00`) : null;
+        if (!from || Number.isNaN(from.getTime()) || !to || Number.isNaN(to.getTime())) {
+            return getDefaultDateRange();
+        }
+
+        if (from > to) {
+            return { from: toYmd(from), to: toYmd(from) };
+        }
+
+        const maxMs = 30 * 24 * 60 * 60 * 1000;
+        const spanMs = (to.getTime() - from.getTime());
+        if (spanMs > maxMs) {
+            const clampedTo = new Date(from.getTime() + maxMs);
+            return { from: toYmd(from), to: toYmd(clampedTo) };
+        }
+
+        return { from: toYmd(from), to: toYmd(to) };
     }
 
     function formatFieldValue(path, value) {
@@ -541,11 +578,15 @@
             const result = await auditState.fetchAuditLogPage({
                 limit: PAGE_SIZE,
                 startAfterDoc,
+                dateFrom: pageState.dateFrom,
+                dateTo: pageState.dateTo,
             });
 
             pageState.rows = Array.isArray(result?.rows) ? result.rows : [];
             pageState.lastVisible = result?.lastVisible || null;
             pageState.hasMore = Boolean(result?.hasMore);
+            pageState.dateFrom = String(result?.dateFrom || pageState.dateFrom || '');
+            pageState.dateTo = String(result?.dateTo || pageState.dateTo || '');
 
             if (direction === 'initial') {
                 pageState.history = [];
@@ -574,12 +615,35 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         const searchInput = document.getElementById('auditLogSearch');
+        const dateFromInput = document.getElementById('auditLogsDateFrom');
+        const dateToInput = document.getElementById('auditLogsDateTo');
+        const applyDateBtn = document.getElementById('auditLogsApplyDateBtn');
         const prevBtn = document.getElementById('auditLogsPrevBtn');
         const nextBtn = document.getElementById('auditLogsNextBtn');
         const refreshBtn = document.getElementById('auditLogsRefreshBtn');
         const tableBody = document.getElementById('auditLogsTableBody');
 
         searchInput?.addEventListener('input', renderTable);
+
+        const defaults = getDefaultDateRange();
+        pageState.dateFrom = defaults.from;
+        pageState.dateTo = defaults.to;
+        if (dateFromInput) dateFromInput.value = pageState.dateFrom;
+        if (dateToInput) dateToInput.value = pageState.dateTo;
+
+        const applyDate = async () => {
+            const nextRange = clampRangeTo30Days(dateFromInput?.value, dateToInput?.value);
+            pageState.dateFrom = nextRange.from;
+            pageState.dateTo = nextRange.to;
+            if (dateFromInput) dateFromInput.value = pageState.dateFrom;
+            if (dateToInput) dateToInput.value = pageState.dateTo;
+
+            await loadPage({ startAfterDoc: null, direction: 'initial' });
+        };
+
+        applyDateBtn?.addEventListener('click', applyDate);
+        dateFromInput?.addEventListener('change', () => void applyDate());
+        dateToInput?.addEventListener('change', () => void applyDate());
 
         prevBtn?.addEventListener('click', () => {
             const previousPage = pageState.history.pop();

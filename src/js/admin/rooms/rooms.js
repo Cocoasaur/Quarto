@@ -141,8 +141,17 @@
         if (!window.db) return false;
 
         try {
-            const snapshot = await window.db.collection(ROOMS_COLLECTION).get();
-            const loadedRooms = snapshot.docs.map((doc) => normalizeRoomRecord(doc.data(), doc.id));
+            const ds = window.QuartoDataStore;
+            let loadedRooms = [];
+
+            if (ds?.fetchWithTTL) {
+                const rows = await ds.fetchWithTTL(ROOMS_COLLECTION);
+                loadedRooms = (rows || []).map((row) => normalizeRoomRecord(row, row.id));
+            } else {
+                const snapshot = await window.db.collection(ROOMS_COLLECTION).orderBy('roomNumber', 'asc').limit(20).get();
+                loadedRooms = snapshot.docs.map((doc) => normalizeRoomRecord(doc.data(), doc.id));
+            }
+
             sortRoomsByNumber(loadedRooms);
             window.rooms = loadedRooms;
             setCachedRooms(loadedRooms);

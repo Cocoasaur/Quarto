@@ -528,7 +528,11 @@
 
         const safeToday = normalizeYmd(todayYmd) || getCurrentYmdInTimezone();
         const [chargeSnap, tenantProfile] = await Promise.all([
-            window.db.collection('charges').where('tenantUid', '==', uid).get(),
+            window.db.collection('charges')
+                .where('tenantUid', '==', uid)
+                .orderBy('createdAt', 'desc')
+                .limit(20)
+                .get(),
             resolveManagedTenantByUid(uid),
         ]);
 
@@ -558,17 +562,58 @@
             throw new Error('Could not compute due date for the billing period.');
         }
 
-        const [tenantsSnap, chargesSnap] = await Promise.all([
-            window.db.collection('managed_tenants').get(),
-            window.db.collection('charges').get(),
+        const pageSize = window.QuartoDataStore?.DEFAULT_PAGE_SIZE || 20;
+        const docIdField = firebase?.firestore?.FieldPath?.documentId
+            ? firebase.firestore.FieldPath.documentId()
+            : null;
+
+        async function fetchAllDocsCapped(collectionName, maxDocs) {
+            const docs = [];
+            let cursor = null;
+            let hasMore = true;
+
+            while (hasMore && docs.length < maxDocs) {
+                let query = window.db.collection(collectionName);
+                if (docIdField) {
+                    query = query.orderBy(docIdField, 'asc');
+                }
+                query = query.limit(pageSize + 1);
+                if (cursor) {
+                    query = query.startAfter(cursor);
+                }
+
+                const snap = await query.get();
+                const batch = snap?.docs || [];
+                hasMore = batch.length > pageSize;
+                const visible = hasMore ? batch.slice(0, pageSize) : batch;
+                if (visible.length === 0) break;
+
+                visible.forEach((doc) => docs.push(doc));
+                cursor = visible[visible.length - 1];
+            }
+
+            return { docs, capped: hasMore };
+        }
+
+        const [tenantsBatch, chargesBatch] = await Promise.all([
+            fetchAllDocsCapped('managed_tenants', 2000),
+            fetchAllDocsCapped('charges', 5000),
         ]);
 
-        const candidates = tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
+        const warnings = [];
+        if (tenantsBatch.capped) {
+            warnings.push('Managed tenants read capped at 2000 docs to prevent unbounded reads. Narrow the dataset or adjust backend batching.');
+        }
+        if (chargesBatch.capped) {
+            warnings.push('Charges read capped at 5000 docs to prevent unbounded reads. Narrow the dataset or adjust backend batching.');
+        }
+
+        const candidates = (tenantsBatch.docs || []).map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
         const activeTenants = candidates.filter((tenant) => isTenantActiveForBilling(tenant));
         const chargesByTenantUid = new Map();
         const existingChargeIds = new Set();
 
-        chargesSnap.docs.forEach((doc) => {
+        (chargesBatch.docs || []).forEach((doc) => {
             const row = { id: doc.id, ...(doc.data() || {}) };
             const tenantUid = normalizeText(row.tenantUid);
             if (!tenantUid) return;
@@ -583,8 +628,6 @@
         let created = 0;
         let skipped = 0;
         let audited = 0;
-        const warnings = [];
-
         for (const tenant of activeTenants) {
             const tenantUid = normalizeText(tenant.uid);
             try {
@@ -760,7 +803,11 @@
         const room = normalizeText(receiptContext.liveRoom || tenantProfile?.room || payload?.room);
         const profileForStatus = { ...(tenantProfile || {}), ...(managedDocs[0] || {}), downpaymentExempt, room };
 
-        const tenantChargesSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUid).get();
+        const tenantChargesSnap = await window.db.collection('charges')
+            .where('tenantUid', '==', tenantUid)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
         const depositChargeId = buildChargeId(tenantUid, 'deposit', 'onboarding');
         const tenantChargeRows = tenantChargesSnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         const tenantChargeIds = tenantChargeRows.map((doc) => String(doc.id));
@@ -1141,7 +1188,11 @@
         const tenantEmail = normalizeEmail(tenantProfile?.email || payload?.tenantEmail || '');
         const tenantId = tenantProfile?.id ?? payload?.tenantId ?? '';
 
-        const chargeRefSnap = await window.db.collection('charges').where('tenantUid', '==', tenantUid).get();
+        const chargeRefSnap = await window.db.collection('charges')
+            .where('tenantUid', '==', tenantUid)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
         if (chargeRefSnap.empty) {
             throw new Error('No charges found for this tenant.');
         }
@@ -1359,9 +1410,35 @@
 
         if (window.db) {
             try {
-                const snap = await window.db.collection('managed_tenants').get();
-                snap.docs.forEach((doc) => {
-                    const data = doc.data() || {};
+                const ds = window.QuartoDataStore;
+                if (ds?.fetchWithTTL) {
+                    const rows = await ds.fetchWithTTL('managed_tenants');
+                    (rows || []).forEach((data) => {
+                        data = data || {};
+                        const uid = normalizeText(data.uid);
+                        if (!uid) return;
+
+                        const firstName = normalizeText(data.firstName);
+                        const lastName = normalizeText(data.lastName);
+                        const fullName = [firstName, lastName].filter(Boolean).join(' ') || normalizeText(data.fullName);
+                        const rent = toNumber(data.rent, 0);
+
+                        fromFirestore.push({
+                            _docId: data.id || '',
+                            uid,
+                            id: data.id ?? '',
+                            email: normalizeEmail(data.email),
+                            room: normalizeText(data.room),
+                            name: fullName || uid,
+                            rent,
+                            status: normalizeText(data.status || data.paymentStatus || 'Pending'),
+                            downpaymentExempt: Boolean(isDownpaymentExempt(data)),
+                        });
+                    });
+                } else {
+                    const snap = await window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get();
+                    snap.docs.forEach((doc) => {
+                        const data = doc.data() || {};
                     const uid = normalizeText(data.uid);
                     if (!uid) return;
 
@@ -1382,6 +1459,7 @@
                         downpaymentExempt: Boolean(isDownpaymentExempt(data)),
                     });
                 });
+                }
             } catch (error) {
                 console.warn('Could not load managed tenants for payment modal:', error);
             }
@@ -1419,7 +1497,7 @@
         if (!window.db) return grouped;
 
         try {
-            const snap = await window.db.collection('charges').get();
+            const snap = await window.db.collection('charges').orderBy('createdAt', 'desc').limit(20).get();
             snap.docs.forEach((doc) => {
                 const row = { id: doc.id, ...(doc.data() || {}) };
                 const tenantUid = normalizeText(row.tenantUid);
@@ -1476,7 +1554,7 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                         <div>
                             <label for="initialDepositAmount" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Deposit Amount</label>
-                            <input type="number" id="initialDepositAmount" min="0" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            <input type="number" id="initialDepositAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                         <div>
                             <label for="initialDepositDueDate" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Deposit Due Date</label>
@@ -1498,7 +1576,7 @@
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                             <div>
                                 <label for="initialPaidAmount" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount Received</label>
-                                <input type="number" id="initialPaidAmount" min="0.01" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                                <input type="number" id="initialPaidAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                             </div>
                             <div>
                                 <label for="initialPaidOn" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
@@ -1739,7 +1817,7 @@
                     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                         <div>
                             <label for="paymentAmount" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount Received</label>
-                            <input type="number" id="paymentAmount" min="0.01" step="0.01" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                            <input type="number" id="paymentAmount" min="0" step="0.01" inputmode="decimal" data-nonnegative="1" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                         </div>
                         <div>
                             <label for="paymentDate" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>

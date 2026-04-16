@@ -85,6 +85,22 @@
     background: #ffffff;
 }
 
+.audit-date-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+}
+
+.audit-date-filter input[type="date"] {
+    padding: 10px 12px;
+    border: 1px solid #dbe4ee;
+    border-radius: 10px;
+    font-size: 13px;
+    background: #ffffff;
+}
+
 .audit-refresh-btn {
     flex: 0 0 auto;
     min-width: 112px;

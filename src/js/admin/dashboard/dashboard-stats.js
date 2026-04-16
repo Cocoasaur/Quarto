@@ -100,7 +100,7 @@
         return Number.isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    async function waitForAuthReady(timeoutMs = 4000) {
+    async function waitForAuthReady() {
         if (!window.auth || typeof window.auth.onAuthStateChanged !== 'function') {
             return;
         }
@@ -108,44 +108,11 @@
         if (window.auth.currentUser) return;
 
         await new Promise((resolve) => {
-            let settled = false;
-            const finish = () => {
-                if (settled) return;
-                settled = true;
-                resolve();
-            };
-
-            const timer = window.setTimeout(() => {
-                if (typeof unsubscribe === 'function') unsubscribe();
-                finish();
-            }, timeoutMs);
-
             const unsubscribe = window.auth.onAuthStateChanged((user) => {
-                if (user) {
-                    window.clearTimeout(timer);
-                    if (typeof unsubscribe === 'function') unsubscribe();
-                    finish();
-                }
+                if (typeof unsubscribe === 'function') unsubscribe();
+                resolve(user || null);
             });
         });
-    }
-
-    function waitForTimeout(ms) {
-        return new Promise((resolve) => {
-            window.setTimeout(resolve, ms);
-        });
-    }
-
-    async function waitForSharedDashboardCache(timeoutMs = 1200) {
-        const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
-
-        while (Date.now() < deadline) {
-            const ds = window.QuartoDataStore;
-            if (ds?.isFresh && ds.isFresh('managed_tenants') && ds.isFresh('managed_payments')) {
-                return;
-            }
-            await waitForTimeout(100);
-        }
     }
 
     function toMillis(value) {
@@ -419,7 +386,6 @@
         let tenantsRows, roomsRows, paymentsRows;
 
         if (ds) {
-            await waitForSharedDashboardCache();
             [tenantsRows, roomsRows, paymentsRows] = await Promise.all([
                 ds.fetchWithTTL('managed_tenants'),
                 ds.fetchWithTTL('rooms'),
@@ -428,9 +394,9 @@
         } else {
             // Fallback to direct reads if data-store not available
             const [tenantsSnap, roomsSnap, managedPaymentsSnap] = await Promise.all([
-                window.db.collection('managed_tenants').get(),
-                window.db.collection('rooms').get(),
-                window.db.collection('managed_payments').get(),
+                window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get(),
+                window.db.collection('rooms').orderBy('roomNumber', 'asc').limit(20).get(),
+                window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get(),
             ]);
             tenantsRows = tenantsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));
             roomsRows = roomsSnap.docs.map((doc) => ({ _docId: doc.id, ...(doc.data() || {}) }));

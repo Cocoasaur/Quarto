@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 
 env_file = '.env'
 template_file = 'src/js/firebase-config.template.js'
@@ -32,6 +33,14 @@ def build():
 
     with open(template_file, 'r') as f:
         content = f.read()
+
+    # Never embed raw API key in the generated file. We still need it at runtime,
+    # but we store it obfuscated to avoid showing the literal key string in DevTools Sources.
+    api_key = env_vars.get('FIREBASE_API_KEY', '')
+    if api_key:
+        env_vars['FIREBASE_API_KEY_B64'] = base64.b64encode(api_key.encode('utf-8')).decode('ascii')
+    else:
+        env_vars.setdefault('FIREBASE_API_KEY_B64', '')
 
     # Replace placeholders
     for key, value in env_vars.items():

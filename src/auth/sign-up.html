@@ -28,12 +28,12 @@
                     <div class="form-group">
                         <label class="form-label" for="regFirstName">First Name</label>
                         <input type="text" id="regFirstName" placeholder="First name" required autocomplete="off" />
-                        <small class="form-error" id="firstNameError">First name is required.</small>
+                        <span class="error-text" id="firstNameError" data-error-for="regFirstName">First name is required.</span>
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="regLastName">Last Name</label>
                         <input type="text" id="regLastName" placeholder="Last name" required autocomplete="off" />
-                        <small class="form-error" id="lastNameError">Last name is required.</small>
+                        <span class="error-text" id="lastNameError" data-error-for="regLastName">Last name is required.</span>
                     </div>
                 </div>
 
@@ -41,14 +41,14 @@
                     <label class="form-label" for="regEmail">Email Address</label>
                     <input type="email" id="regEmail" placeholder="Enter your email" required autocomplete="off"
                         pattern=".*@.*" />
-                    <small class="form-error" id="emailError">Email must contain '@'</small>
+                    <span class="error-text" id="emailError" data-error-for="regEmail">Email must contain '@'</span>
                 </div>
 
                 <div class="form-group">
                     <label class="form-label" for="regPhone">Phone Number</label>
-                    <input type="tel" id="regPhone" placeholder="+63-9XX-XXX-XXXX" required autocomplete="off"
-                        maxlength="16" />
-                    <small class="form-error" id="phoneError">Phone number must be in format +63-123-456-7890</small>
+                    <input type="tel" id="regPhone" placeholder="+63-9XX-XXX-XXXX" required autocomplete="off" inputmode="tel"
+                        maxlength="16" pattern="\\+63-9\\d{2}-\\d{3}-\\d{4}" />
+                    <span class="error-text" id="phoneError" data-error-for="regPhone">Phone number must be in format +63-123-456-7890</span>
                 </div>
 
                 <div class="form-group">
@@ -60,13 +60,13 @@
                         <option value="other">Other</option>
                         <option value="prefer-not-to-say">Prefer not to say</option>
                     </select>
-                    <small class="form-error" id="genderError">Please select your gender.</small>
+                    <span class="error-text" id="genderError" data-error-for="regGender">Please select your gender.</span>
                 </div>
 
                 <div class="form-group">
                     <label class="form-label" for="regPassword">Password</label>
                     <div class="password-input">
-                        <input type="password" id="regPassword" placeholder="Create a password"
+                        <input type="password" id="regPassword" placeholder="Create a password" required minlength="6"
                             autocomplete="new-password" />
                         <button type="button" class="password-toggle" aria-controls="regPassword"
                             aria-label="Show password" aria-pressed="false">
@@ -84,14 +84,15 @@
                             </svg>
                         </button>
                     </div>
-                    <small class="form-error" id="passwordError">Password must be at least 6 characters</small>
+                    <span class="error-text" id="passwordError" data-error-for="regPassword">Password must be at least 6 characters</span>
                 </div>
 
                 <div class="form-group">
                     <label class="form-label" for="regConfirmPassword">Confirm Password</label>
                     <div class="password-input">
                         <input type="password" id="regConfirmPassword" placeholder="Confirm your password"
-                            autocomplete="new-password" />
+                            autocomplete="new-password" required minlength="6" data-match="#regPassword"
+                            data-match-message="Passwords do not match" />
                         <button type="button" class="password-toggle" aria-controls="regConfirmPassword"
                             aria-label="Show password" aria-pressed="false">
                             <svg class="eye-open" width="20" height="20" viewBox="0 0 24 24" fill="none"
@@ -108,7 +109,7 @@
                             </svg>
                         </button>
                     </div>
-                    <small class="form-error" id="confirmPasswordError">Passwords do not match</small>
+                    <span class="error-text" id="confirmPasswordError" data-error-for="regConfirmPassword">Passwords do not match</span>
                 </div>
 
                 <div class="form-group">
@@ -133,6 +134,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
     <script src="../js/firebase-config.js"></script>
     <script src="../js/shared/local-state.js"></script>
+    <script src="../js/shared/form-validation.js"></script>
 
     <script src="../js/auth/auth.js?v=2"></script>
 </body>

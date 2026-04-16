@@ -281,7 +281,7 @@
         if (ds) {
             rows = await ds.fetchWithTTL('charges');
         } else {
-            const snap = await window.db.collection('charges').get();
+            const snap = await window.db.collection('charges').orderBy('createdAt', 'desc').limit(20).get();
             rows = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         }
         return sortCharges((rows || []).map((r) => normalizeChargeDoc(r, r.id)));
@@ -294,7 +294,7 @@
         if (ds) {
             rows = await ds.fetchWithTTL('payments');
         } else {
-            const snap = await window.db.collection('payments').get();
+            const snap = await window.db.collection('payments').orderBy('paidOn', 'desc').limit(20).get();
             rows = snap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) }));
         }
         const events = (rows || [])
@@ -317,8 +317,8 @@
             ]);
         } else {
             const [primarySnap, legacySnap] = await Promise.all([
-                window.db.collection('payments').get().catch(() => null),
-                window.db.collection('managed_payments').get().catch(() => null),
+                window.db.collection('payments').orderBy('paidOn', 'desc').limit(20).get().catch(() => null),
+                window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get().catch(() => null),
             ]);
             primaryRows = primarySnap ? primarySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];
             legacyRows = legacySnap ? legacySnap.docs.map((doc) => ({ id: doc.id, ...(doc.data() || {}) })) : [];

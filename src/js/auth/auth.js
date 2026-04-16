@@ -43,7 +43,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showError(field, errorEl, message) {
         if (!field) return;
-        field.classList.add('input-error');
+        field.classList.add('form-error');
         field.classList.remove('input-success');
         if (errorEl) {
             errorEl.textContent = message || '';
@@ -53,7 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function clearError(field, errorEl) {
         if (!field) return;
-        field.classList.remove('input-error');
+        field.classList.remove('form-error');
         if (errorEl) {
             errorEl.textContent = '';
             errorEl.classList.remove('show');
@@ -62,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function setFieldSuccess(field) {
         if (!field) return;
-        field.classList.remove('input-error');
+        field.classList.remove('form-error');
         field.classList.add('input-success');
         setTimeout(() => field.classList.remove('input-success'), 1000);
     }
