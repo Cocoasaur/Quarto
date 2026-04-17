@@ -579,6 +579,16 @@
 
         stopFirestoreInboxListeners();
 
+        const applyTenantRows = (rows) => {
+            const snapshot = { docs: (Array.isArray(rows) ? rows : []).map((r) => ({ id: r.id, data: () => r })) };
+            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+            state.firestoreTenantMap = idMap;
+            state.firestoreTenantEmailMap = emailMap;
+            state.hasLoadedFirestoreTenants = true;
+            refreshInboxData();
+            void maybeBackfillAnnouncementAudience();
+        };
+
         state.unsubscribeProfileUpdates = ds.subscribe('admin_notifications', (rows) => {
             state.firestoreProfileUpdates = rows.filter((r) => r.type === 'tenant_profile_updated');
             state.hasLoadedFirestoreProfileUpdates = true;
@@ -586,17 +596,7 @@
             refreshInboxData();
         });
 
-        state.unsubscribeTenants = ds.subscribe('tenants', (rows) => {
-            // data-store doesn't manage 'tenants' for admin by default,
-            // so we also accept direct Firestore snapshot if needed
-            const snapshot = { docs: rows.map((r) => ({ id: r.id, data: () => r })) };
-            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
-            state.firestoreTenantMap = idMap;
-            state.firestoreTenantEmailMap = emailMap;
-            state.hasLoadedFirestoreTenants = true;
-            refreshInboxData();
-            void maybeBackfillAnnouncementAudience();
-        });
+        state.unsubscribeTenants = ds.subscribe('tenants', applyTenantRows);
 
         state.unsubscribeSupportTickets = ds.subscribe('supportTickets', (rows) => {
             state.firestoreTickets = rows;
@@ -630,17 +630,17 @@
             state.hasLoadedFirestorePromissory = true;
         }
 
-        // Tenants collection is now managed centrally by data-store.
-        // The ds.subscribe('tenants', ...) above (line 589) handles all updates.
-        // Seed initial tenants data from data-store cache if available.
+        // Tenant directory data is sourced from datastore cache events plus a bounded refresh.
         const cachedTenants = ds.getData('tenants');
         if (cachedTenants.length > 0) {
-            const snapshot = { docs: cachedTenants.map((r) => ({ id: r.id, data: () => r })) };
-            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
-            state.firestoreTenantMap = idMap;
-            state.firestoreTenantEmailMap = emailMap;
-            state.hasLoadedFirestoreTenants = true;
+            applyTenantRows(cachedTenants);
         }
+
+        void ds.fetchWithTTL('tenants').then((rows) => {
+            applyTenantRows(rows || []);
+        }).catch((error) => {
+            console.warn('Could not refresh tenant directory for admin inbox:', error);
+        });
     }
 
     function resolveTicketStatus(ticket) {
@@ -1787,6 +1787,11 @@
         startFirestoreInboxListeners();
 
         window.addEventListener('beforeunload', stopFirestoreInboxListeners);
+        window.addEventListener('pagehide', stopFirestoreInboxListeners);
+        window.addEventListener('pageshow', (event) => {
+            if (!event.persisted) return;
+            startFirestoreInboxListeners();
+        });
 
         void refreshAdminAnnouncementsCache({ rerender: false }).then(() => {
             void maybeBackfillAnnouncementAudience();

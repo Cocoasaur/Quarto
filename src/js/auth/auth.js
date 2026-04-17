@@ -4,7 +4,7 @@
    - No duplicate block-scoped declarations
    - Class-based error/success toggles (no inline styles)
    - Single shared password-toggle handler (CSS controls icons)
-   - Improved phone placeholder/prefix handling
+   - Shared phone formatting
    ============================================ */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -385,75 +385,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const passwordError = document.getElementById('passwordError');
         const confirmPasswordError = document.getElementById('confirmPasswordError');
 
-        /* ---------------- PHONE INPUT AUTO-FORMAT (improved) ---------------- */
-        const prefix = "+63-9";
-        const maxDigits = 9; // local number digits (after the initial 9)
         const phoneInput = document.getElementById('regPhone');
 
         if (phoneInput) {
-            phoneInput.placeholder = "+63-9XX-XXX-XXXX";
-            phoneInput.maxLength = prefix.length + maxDigits + 2; // +2 for two dashes
-
-            phoneInput.addEventListener('focus', () => {
-                if (!phoneInput.value) {
-                    phoneInput.value = prefix;
-                    phoneInput.setSelectionRange(phoneInput.value.length, phoneInput.value.length);
-                }
-            });
-
-            phoneInput.addEventListener('input', () => {
-                // Normalize to digits only
-                let raw = phoneInput.value.replace(/[^0-9]/g, "");
-
-                // If user removed all digits, clear the field so placeholder shows again
-                if (raw.length === 0 || raw === "63") {
-                    phoneInput.value = "";
-                    return;
-                }
-
-                // If user pasted or typed leading country codes, strip them to get the local part
-                if (raw.startsWith("639")) raw = raw.slice(3);
-                else if (raw.startsWith("63")) raw = raw.slice(2);
-                else if (raw.startsWith("9")) raw = raw.slice(1);
-
-                if (raw.length > maxDigits) raw = raw.slice(0, maxDigits);
-
-                // Build formatted string: XX-XXX-XXXX
-                let formatted = "";
-                if (raw.length > 0) formatted += raw.slice(0, 2);
-                if (raw.length > 2) formatted += "-" + raw.slice(2, 5);
-                if (raw.length > 5) formatted += "-" + raw.slice(5, 9);
-
-                phoneInput.value = prefix + formatted;
-            });
-
-            phoneInput.addEventListener('keydown', (e) => {
-                const selStart = phoneInput.selectionStart;
-                const selEnd = phoneInput.selectionEnd;
-                // Prevent deleting the prefix with Backspace/Delete when caret is inside prefix (unless text is highlighted)
-                if ((e.key === "Backspace" || e.key === "Delete") && selStart <= prefix.length && selStart === selEnd) {
-                    e.preventDefault();
-                    phoneInput.setSelectionRange(prefix.length, prefix.length);
-                }
-            });
-
-            phoneInput.addEventListener('cut', () => {
-                setTimeout(() => {
-                    if (!phoneInput.value.startsWith(prefix)) {
-                        phoneInput.value = prefix;
-                        phoneInput.setSelectionRange(prefix.length, prefix.length);
-                    }
-                    // If after cut there are no remaining local digits, clear entirely
-                    const rawAfterCut = phoneInput.value.replace(/[^0-9]/g, "");
-                    if (rawAfterCut.length <= 3) phoneInput.value = ""; // 3 because '639' length is 3
-                }, 0);
-            });
-
-            phoneInput.addEventListener('blur', () => {
-                // If only prefix remains, clear value so placeholder shows again
-                const rawOnBlur = phoneInput.value.replace(/[^0-9]/g, "");
-                if (rawOnBlur.length <= 3) phoneInput.value = "";
-            });
+            window.QuartoPhone?.applyPhoneInput?.(phoneInput);
         }
 
         /* ---------------- LIVE VALIDATION ---------------- */
@@ -485,6 +420,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
+        /*
         if (emailInput) {
             emailInput.addEventListener('input', () => {
                 // Strip spaces
@@ -499,12 +435,29 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             });
         }
+        */
+
+        if (emailInput) {
+            emailInput.addEventListener('input', () => {
+                // Allow only letters, digits, "." and "@" — strip everything else
+                emailInput.value = emailInput.value.replace(/[^a-zA-Z0-9.@]/g, '');
+
+                const trimmed = emailInput.value.trim();
+                if (trimmed === '') {
+                    showError(emailInput, emailError, 'Email is required.');
+                } else if (!/^[a-zA-Z0-9.]+@[a-zA-Z0-9.]+\.[a-zA-Z]{2,}$/.test(trimmed)) {
+                    showError(emailInput, emailError, 'Please enter a valid email address.');
+                } else {
+                    clearError(emailInput, emailError);
+                    setFieldSuccess(emailInput);
+                }
+            });
+        }
 
         if (phoneInput) {
             phoneInput.addEventListener('input', () => {
-                const phonePattern = /^\+63-9\d{2}-\d{3}-\d{4}$/;
-                if (!phonePattern.test(phoneInput.value.trim())) {
-                    showError(phoneInput, phoneError, 'Phone number must be in format +63-9XX-XXX-XXXX');
+                if (!window.QuartoPhone?.isValidPhone?.(phoneInput.value.trim())) {
+                    showError(phoneInput, phoneError, 'Phone number must be in format +63 912 345 6789');
                 } else {
                     clearError(phoneInput, phoneError);
                     setFieldSuccess(phoneInput);
@@ -580,7 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const password = passwordInput.value;
                     const firstName = firstNameInput.value.trim();
                     const lastName = lastNameInput.value.trim();
-                    const phone = phoneInput.value.trim();
+                    const phone = window.QuartoPhone?.formatPhone?.(phoneInput.value.trim()) || phoneInput.value.trim();
                     const gender = String(genderInput?.value || '').trim();
                     const nowIso = new Date().toISOString();
 

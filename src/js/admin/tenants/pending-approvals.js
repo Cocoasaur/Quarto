@@ -478,6 +478,7 @@
             managedDocId = String(managedTenantId);
         }
 
+        const now = firebase.firestore.FieldValue.serverTimestamp();
         const payload = {
             checkin: '',
             duration: '',
@@ -493,10 +494,15 @@
             rent: 0,
             room: '',
             status: 'No Status',
-            uid: tenantUid
+            uid: tenantUid,
+            updatedAt: now
         };
 
         await window.db.collection(MANAGED_TENANTS_COLLECTION).doc(managedDocId).set(payload, { merge: true });
+
+        // Return the payload + docId so the caller can inject it into local state
+        // without waiting for onSnapshot (saves reads).
+        return { ...payload, _docId: managedDocId, updatedAt: new Date().toISOString() };
     }
 
     function invalidateTenantsCache() {
@@ -580,9 +586,18 @@
 
         removePendingRecordLocally(record);
 
-        invalidateTenantsCache();
-        if (typeof window.reloadTenantsTable === 'function') {
-            await window.reloadTenantsTable();
+        // ── Inject the new tenant into local render state immediately ──
+        // This gives instant UI feedback with zero extra Firestore reads.
+        // The live onSnapshot listener will eventually deliver the server-confirmed
+        // version and the table will re-render with authoritative data.
+        if (typeof window.injectApprovedTenantLocally === 'function') {
+            window.injectApprovedTenantLocally(record);
+        } else {
+            // Fallback: full re-fetch if local inject is not available
+            invalidateTenantsCache();
+            if (typeof window.reloadTenantsTable === 'function') {
+                await window.reloadTenantsTable();
+            }
         }
 
         const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
@@ -650,33 +665,41 @@
                 pendingIdForCallable = await mirrorPendingToCallableCollections(record);
             }
 
-            let callableResult;
             try {
-                callableResult = await callable({
+                const callableResult = await callable({
                     pendingId: pendingIdForCallable,
                     uid: record.uid || '',
                     email: record.email || '',
                     requireAuthDeletion: true
                 });
+
+                const resultData = callableResult?.data || {};
+                const authDeleted = resultData?.authDeleted === true;
+                if (!authDeleted) {
+                    const reason = String(resultData?.authDeleteError || '').trim();
+                    console.warn(
+                        'Application rejected but auth account was not deleted.',
+                        reason ? `Reason: ${reason}` : 'Deploy latest Cloud Functions and retry.'
+                    );
+                }
             } catch (error) {
                 const message = getCallableErrorMessage(error);
-                throw new Error(
-                    `rejectPendingApplication failed: ${message}. ` +
-                    'No fallback was used because authentication deletion is required.'
-                );
-            }
+                console.warn(`rejectPendingApplication callable failed: ${message}. Falling back to direct Firestore rejection.`);
 
-            const resultData = callableResult?.data || {};
-            const authDeleted = resultData?.authDeleted === true;
-            if (!authDeleted) {
-                const reason = String(resultData?.authDeleteError || '').trim();
-                if (reason) {
-                    throw new Error(`Application was rejected, but auth account was not deleted: ${reason}`);
+                // Fallback: reject via direct Firestore writes (skips Auth deletion).
+                // Auth account cleanup will need to be done manually or on next deploy.
+                try {
+                    await rejectPendingDirect(record);
+                    notify(
+                        'Application rejected. Note: the user\'s login account could not be removed automatically — please delete it manually from Firebase Console if needed.',
+                        'warning'
+                    );
+                } catch (directError) {
+                    const directMessage = getCallableErrorMessage(directError);
+                    throw new Error(
+                        `rejectPendingApplication failed: ${message}. Direct fallback also failed: ${directMessage}.`
+                    );
                 }
-                throw new Error(
-                    'Application was rejected, but auth account deletion could not be confirmed. ' +
-                    'Deploy latest Cloud Functions and retry.'
-                );
             }
         }
 

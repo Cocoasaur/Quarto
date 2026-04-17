@@ -42,6 +42,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         return state?.normalizeEmail ? state.normalizeEmail(value) : String(value || '').trim().toLowerCase();
     }
 
+    function formatPhone(value) {
+        return window.QuartoPhone?.formatPhone?.(value) || String(value || '').trim();
+    }
+
+    function isValidPhone(value) {
+        if (window.QuartoPhone?.isValidPhone) {
+            return window.QuartoPhone.isValidPhone(value);
+        }
+        const digits = String(value || '').replace(/\D/g, '');
+        return digits.length === 12 && digits.startsWith('639');
+    }
+
     function getSafeEmail(profile = {}) {
         return String(profile.email || session.email || '').trim();
     }
@@ -62,7 +74,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 firstName: String(pending.firstName || '').trim(),
                 lastName: String(pending.lastName || '').trim(),
                 email: String(pending.email || session.email || '').trim(),
-                phone: String(pending.phone || '').trim(),
+                phone: formatPhone(pending.phone),
                 gender: String(pending.gender || '').trim()
             };
         }
@@ -79,7 +91,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 firstName: String(managed.firstName || '').trim(),
                 lastName: String(managed.lastName || '').trim(),
                 email: String(managed.email || session.email || '').trim(),
-                phone: String(managed.phone || '').trim(),
+                phone: formatPhone(managed.phone),
                 gender: String(managed.gender || '').trim()
             };
         }
@@ -105,7 +117,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 firstName: String(tenantData.firstName || '').trim(),
                 lastName: String(tenantData.lastName || '').trim(),
                 email: String(tenantData.email || session.email || '').trim(),
-                phone: String(tenantData.phone || '').trim(),
+                phone: formatPhone(tenantData.phone),
                 gender: String(tenantData.gender || '').trim()
             };
         } catch (error) {
@@ -118,7 +130,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         firstNameInput.value = profile.firstName || '';
         lastNameInput.value = profile.lastName || '';
         emailInput.value = getSafeEmail(profile);
-        phoneInput.value = profile.phone || '';
+        phoneInput.value = formatPhone(profile.phone || '');
+        window.QuartoPhone?.applyPhoneInput?.(phoneInput);
         genderInput.value = profile.gender || '';
     }
 
@@ -150,7 +163,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         firstName: existingProfile?.firstName || registrationProfile.firstName || '',
         lastName: existingProfile?.lastName || registrationProfile.lastName || '',
         email: existingProfile?.email || registrationProfile.email || session.email || '',
-        phone: existingProfile?.phone || registrationProfile.phone || '',
+        phone: formatPhone(existingProfile?.phone || registrationProfile.phone || ''),
         gender: existingProfile?.gender || registrationProfile.gender || ''
     };
 
@@ -163,7 +176,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             firstName: firestoreProfile.firstName || currentProfile.firstName || '',
             lastName: firestoreProfile.lastName || currentProfile.lastName || '',
             email: firestoreProfile.email || currentProfile.email || session.email || '',
-            phone: firestoreProfile.phone || currentProfile.phone || '',
+            phone: formatPhone(firestoreProfile.phone || currentProfile.phone || ''),
             gender: firestoreProfile.gender || currentProfile.gender || ''
         };
 
@@ -178,7 +191,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             firstName: String(firstNameInput.value || '').trim(),
             lastName: String(lastNameInput.value || '').trim(),
             email: getSafeEmail(currentProfile),
-            phone: String(phoneInput.value || '').trim(),
+            phone: formatPhone(phoneInput.value),
             gender: String(genderInput.value || '').trim()
         };
 
@@ -189,6 +202,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (!VALID_GENDERS.has(nextProfile.gender)) {
             notify('Please select a valid gender option.', 'warning');
+            return;
+        }
+
+        if (!isValidPhone(nextProfile.phone)) {
+            notify('Phone number must be in format +63 912 345 6789.', 'warning');
             return;
         }
 

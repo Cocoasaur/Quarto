@@ -28,12 +28,14 @@
                     <div class="form-group">
                         <label class="form-label" for="regFirstName">First Name</label>
                         <input type="text" id="regFirstName" placeholder="First name" required autocomplete="off" />
-                        <span class="error-text" id="firstNameError" data-error-for="regFirstName">First name is required.</span>
+                        <span class="error-text" id="firstNameError" data-error-for="regFirstName">First name is
+                            required.</span>
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="regLastName">Last Name</label>
                         <input type="text" id="regLastName" placeholder="Last name" required autocomplete="off" />
-                        <span class="error-text" id="lastNameError" data-error-for="regLastName">Last name is required.</span>
+                        <span class="error-text" id="lastNameError" data-error-for="regLastName">Last name is
+                            required.</span>
                     </div>
                 </div>
 
@@ -46,9 +48,10 @@
 
                 <div class="form-group">
                     <label class="form-label" for="regPhone">Phone Number</label>
-                    <input type="tel" id="regPhone" placeholder="+63-9XX-XXX-XXXX" required autocomplete="off" inputmode="tel"
-                        maxlength="16" pattern="\\+63-9\\d{2}-\\d{3}-\\d{4}" />
-                    <span class="error-text" id="phoneError" data-error-for="regPhone">Phone number must be in format +63-123-456-7890</span>
+                    <input type="tel" id="regPhone" placeholder="+63 912 345 6789" required autocomplete="off"
+                        inputmode="tel" maxlength="16" pattern="\\+63 9\\d{2} \\d{3} \\d{4}" />
+                    <span class="error-text" id="phoneError" data-error-for="regPhone">Phone number must be in format
+                        +63 912 345 6789</span>
                 </div>
 
                 <div class="form-group">
@@ -60,7 +63,8 @@
                         <option value="other">Other</option>
                         <option value="prefer-not-to-say">Prefer not to say</option>
                     </select>
-                    <span class="error-text" id="genderError" data-error-for="regGender">Please select your gender.</span>
+                    <span class="error-text" id="genderError" data-error-for="regGender">Please select your
+                        gender.</span>
                 </div>
 
                 <div class="form-group">
@@ -84,7 +88,8 @@
                             </svg>
                         </button>
                     </div>
-                    <span class="error-text" id="passwordError" data-error-for="regPassword">Password must be at least 6 characters</span>
+                    <span class="error-text" id="passwordError" data-error-for="regPassword">Password must be at least 6
+                        characters</span>
                 </div>
 
                 <div class="form-group">
@@ -109,7 +114,8 @@
                             </svg>
                         </button>
                     </div>
-                    <span class="error-text" id="confirmPasswordError" data-error-for="regConfirmPassword">Passwords do not match</span>
+                    <span class="error-text" id="confirmPasswordError" data-error-for="regConfirmPassword">Passwords do
+                        not match</span>
                 </div>
 
                 <div class="form-group">
@@ -135,8 +141,9 @@
     <script src="../js/firebase-config.js"></script>
     <script src="../js/shared/local-state.js"></script>
     <script src="../js/shared/form-validation.js"></script>
+    <script src="../js/shared/phone-format.js"></script>
 
-    <script src="../js/auth/auth.js?v=2"></script>
+    <script src="../js/auth/auth.js"></script>
 </body>
 
 </html>

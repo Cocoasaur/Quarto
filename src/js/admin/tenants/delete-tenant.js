@@ -381,28 +381,102 @@ window.deleteTenant = function (row) {
         return;
     }
 
+    // Build the expected full name for confirmation matching
+    const expectedFirstName = String(tenantData?.firstName || '').trim();
+    const expectedLastName = String(tenantData?.lastName || '').trim();
+    const expectedFullName = [expectedFirstName, expectedLastName].filter(Boolean).join(' ').trim()
+        || String(tenantData?.fullName || '').trim()
+        || tenantName.trim();
+
     const modal = new Modal({
         title: 'Delete Tenant',
         content: `
-            <p class="delete-tenant-confirmation">
-                Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>?
-                This action is permanent and cannot be undone. The tenant will lose all access to the system.
-            </p>
+            <div class="delete-tenant-confirmation">
+                <p style="margin-bottom: 12px;">
+                    Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>?
+                    This action is <strong>permanent</strong> and cannot be undone.
+                </p>
+                <p style="margin-bottom: 4px; color: #dc2626; font-weight: 600; font-size: 0.9em;">
+                    ⚠️ The tenant's account, records, and login access will be permanently removed.
+                </p>
+                <p style="margin-bottom: 16px; font-size: 0.88em; color: #6b7280;">
+                    To confirm, type the tenant's full name below:
+                </p>
+                <div style="margin-bottom: 8px;">
+                    <label for="deleteTenantNameConfirm" style="display:block; font-size:0.85em; font-weight:600; margin-bottom:4px; color:#374151;">
+                        Type: <span style="color:#dc2626;">${escapeDeleteText(expectedFullName)}</span>
+                    </label>
+                    <input
+                        type="text"
+                        id="deleteTenantNameConfirm"
+                        autocomplete="off"
+                        placeholder="Enter tenant's full name to confirm"
+                        style="width:100%; padding:8px 12px; border:1.5px solid #d1d5db; border-radius:6px; font-size:0.95em; box-sizing:border-box;"
+                    />
+                    <span id="deleteNameMismatchHint" style="display:none; color:#dc2626; font-size:0.82em; margin-top:4px;">
+                        Name does not match. Please type the exact full name.
+                    </span>
+                </div>
+            </div>
         `,
         width: 'small',
-        confirmText: 'Yes, Delete',
+        confirmText: 'Delete Permanently',
         cancelText: 'Cancel',
         showCloseButton: false,
         onConfirm: async () => {
             const confirmBtn = modal.overlay.querySelector('.confirm-action');
             if (confirmBtn?.disabled) return;
+
+            // Final name match check before proceeding
+            const nameInput = document.getElementById('deleteTenantNameConfirm');
+            const typedName = String(nameInput?.value || '').trim();
+            if (typedName.toLowerCase() !== expectedFullName.toLowerCase()) {
+                const hint = document.getElementById('deleteNameMismatchHint');
+                if (hint) {
+                    hint.style.display = 'block';
+                }
+                if (nameInput) {
+                    nameInput.style.borderColor = '#dc2626';
+                    nameInput.focus();
+                }
+                return;
+            }
+
             if (confirmBtn) {
                 confirmBtn.disabled = true;
                 confirmBtn.textContent = 'Deleting...';
             }
 
             try {
-                await deleteTenantClientSide(tenantData);
+                let authDeleted = false;
+
+                // Prefer Cloud Function (deletes Firebase Auth + full cascade)
+                if (window.functions) {
+                    try {
+                        const callable = window.functions.httpsCallable('deleteTenantCascade');
+                        const result = await callable({
+                            tenantId: String(tenantData?.id || '').trim(),
+                            uid: String(tenantData?.uid || '').trim(),
+                            email: String(tenantData?.email || '').trim().toLowerCase(),
+                            managedTenantDocId: String(tenantData?._docId || '').trim(),
+                            requireAuthDeletion: true
+                        });
+
+                        const resultData = result?.data || {};
+                        authDeleted = resultData?.authDeleted === true;
+
+                        if (!authDeleted && resultData?.authDeleteError) {
+                            console.warn('Auth deletion issue:', resultData.authDeleteError);
+                        }
+                    } catch (callableError) {
+                        console.warn('deleteTenantCascade callable failed, falling back to client-side delete:', callableError);
+                        // Fallback to client-side Firestore-only deletion
+                        await deleteTenantClientSide(tenantData);
+                    }
+                } else {
+                    // No Cloud Functions available — client-side only
+                    await deleteTenantClientSide(tenantData);
+                }
 
                 removeTenantRecords(tenantData);
                 const roomSync = await syncAssignedRoomAfterTenantDelete(tenantData);
@@ -434,12 +508,15 @@ window.deleteTenant = function (row) {
                 }
 
                 if (typeof window.showNotification === 'function') {
+                    const authMessage = authDeleted
+                        ? ' Login access has been revoked.'
+                        : ' Note: login account may need manual removal from Firebase Console.';
                     const roomMessage = roomSync?.roomVacated && roomSync?.assignedRoom
                         ? ` Room ${roomSync.assignedRoom} is now set to Vacant.`
                         : roomSync?.roomCheckFailed && roomSync?.assignedRoom
                             ? ` Room ${roomSync.assignedRoom} could not be rechecked automatically, so please verify its status.`
                             : '';
-                    window.showNotification(`Tenant deleted.${roomMessage}`, 'success');
+                    window.showNotification(`Tenant deleted.${authMessage}${roomMessage}`, 'success');
                 }
 
                 modal.close();
@@ -451,7 +528,7 @@ window.deleteTenant = function (row) {
                 }
                 if (confirmBtn) {
                     confirmBtn.disabled = false;
-                    confirmBtn.textContent = 'Yes, Delete';
+                    confirmBtn.textContent = 'Delete Permanently';
                 }
             }
         }
@@ -459,9 +536,32 @@ window.deleteTenant = function (row) {
 
     modal.open();
 
+    // Style the confirm button as destructive and disable it initially
     const confirmBtn = modal.overlay.querySelector('.confirm-action');
     if (confirmBtn) {
         confirmBtn.style.background = '#dc2626';
         confirmBtn.style.color = '#ffffff';
+        confirmBtn.disabled = true;
+        confirmBtn.style.opacity = '0.5';
+        confirmBtn.style.cursor = 'not-allowed';
+    }
+
+    // Enable the delete button only when the typed name matches
+    const nameInput = document.getElementById('deleteTenantNameConfirm');
+    if (nameInput && confirmBtn) {
+        nameInput.addEventListener('input', () => {
+            const typedName = String(nameInput.value || '').trim();
+            const matches = typedName.toLowerCase() === expectedFullName.toLowerCase();
+
+            confirmBtn.disabled = !matches;
+            confirmBtn.style.opacity = matches ? '1' : '0.5';
+            confirmBtn.style.cursor = matches ? 'pointer' : 'not-allowed';
+            nameInput.style.borderColor = !typedName ? '#d1d5db' : matches ? '#16a34a' : '#dc2626';
+
+            const hint = document.getElementById('deleteNameMismatchHint');
+            if (hint) {
+                hint.style.display = (typedName && !matches) ? 'block' : 'none';
+            }
+        });
     }
 };

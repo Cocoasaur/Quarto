@@ -186,7 +186,7 @@ async function resolveAuthUidForRejection({ tenantUid, email }) {
   return "";
 }
 
-exports.requestTenantPasswordResetEligibility = onCall({ region: REGION }, async (request) => {
+exports.requestTenantPasswordResetEligibility = onCall({ region: REGION, cors: true }, async (request) => {
   const email = normalizeEmail(request.data?.email);
 
   if (!isValidEmail(email)) {
@@ -223,7 +223,7 @@ exports.requestTenantPasswordResetEligibility = onCall({ region: REGION }, async
   }
 });
 
-exports.submitPendingApplication = onCall({ region: REGION }, async (request) => {
+exports.submitPendingApplication = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -348,7 +348,7 @@ exports.submitPendingApplication = onCall({ region: REGION }, async (request) =>
   });
 });
 
-exports.approvePendingApplication = onCall({ region: REGION }, async (request) => {
+exports.approvePendingApplication = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -497,7 +497,7 @@ exports.approvePendingApplication = onCall({ region: REGION }, async (request) =
   };
 });
 
-exports.rejectPendingApplication = onCall({ region: REGION }, async (request) => {
+exports.rejectPendingApplication = onCall({ region: REGION, cors: true }, async (request) => {
   try {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "You must be signed in.");
@@ -685,7 +685,7 @@ exports.rejectPendingApplication = onCall({ region: REGION }, async (request) =>
   }
 });
 
-exports.deleteTenantCascade = onCall({ region: REGION }, async (request) => {
+exports.deleteTenantCascade = onCall({ region: REGION, cors: true }, async (request) => {
   try {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "You must be signed in.");
@@ -1413,7 +1413,7 @@ function isLegacyPaymentRecord(payment) {
   return payment.amount != null || payment.status != null || payment.dueDate != null || payment.paidOn != null;
 }
 
-exports.generateMonthlyChargesV2 = onCall({ region: REGION }, async (request) => {
+exports.generateMonthlyChargesV2 = onCall({ region: REGION, cors: true }, async (request) => {
   try {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "You must be signed in.");
@@ -1601,7 +1601,7 @@ exports.generateMonthlyChargesV2 = onCall({ region: REGION }, async (request) =>
   }
 });
 
-exports.recordPaymentV2 = onCall({ region: REGION }, async (request) => {
+exports.recordPaymentV2 = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -1783,7 +1783,7 @@ exports.recordPaymentV2 = onCall({ region: REGION }, async (request) => {
   };
 });
 
-exports.voidPaymentV2 = onCall({ region: REGION }, async (request) => {
+exports.voidPaymentV2 = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -1965,7 +1965,7 @@ exports.voidPaymentV2 = onCall({ region: REGION }, async (request) => {
   };
 });
 
-exports.migratePaymentsToV2 = onCall({ region: REGION }, async (request) => {
+exports.migratePaymentsToV2 = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -2260,31 +2260,74 @@ async function getPropertyName() {
 async function getNotificationSettings() {
   try {
     const snap = await db.collection(COLLECTIONS.SETTINGS).doc("notifications").get();
-    if (snap.exists) return snap.data() || {};
+    if (snap.exists) return normalizeNotificationSettings(snap.data() || {});
   } catch (error) {
     logger.warn("Could not read notification settings.", { error: error?.message });
   }
-  return {
+  return normalizeNotificationSettings({
     emailEnabled: true,
     autoNotifyOnPayment: true,
     dueReminderEnabled: true,
     dueReminderDays: 3,
+  });
+}
+
+function normalizeNotificationSettings(raw = {}) {
+  const dueReminderDays = Math.max(1, Math.min(14, Math.floor(normalizeNumber(raw?.dueReminderDays, 3))));
+  const dueReminderTime = Math.max(0, Math.min(23, Math.floor(normalizeNumber(raw?.dueReminderTime, 23))));
+  const lateFeeModeRaw = normalizeText(raw?.lateFeeMode, 40).toLowerCase();
+  const lateFeeMode = ["flat_once", "daily_flat", "percent_once"].includes(lateFeeModeRaw)
+    ? lateFeeModeRaw
+    : "flat_once";
+
+  return {
+    emailEnabled: raw?.emailEnabled !== false,
+    autoNotifyOnPayment: raw?.autoNotifyOnPayment !== false,
+    dueReminderEnabled: raw?.dueReminderEnabled !== false,
+    dueReminderDays,
+    dueReminderTime,
+    overdueReminderEnabled: raw?.overdueReminderEnabled !== false,
+    lateFeeEnabled: raw?.lateFeeEnabled === true,
+    lateFeeMode,
+    lateFeeValue: Math.max(0, normalizeNumber(raw?.lateFeeValue, 0)),
+    lateFeeGraceDays: Math.max(0, Math.min(60, Math.floor(normalizeNumber(raw?.lateFeeGraceDays, 0)))),
   };
 }
 
-function buildEmailHtml({ propertyName, title, greeting, bodyLines, footerText }) {
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function buildEmailHtml({
+  propertyName,
+  title,
+  greeting,
+  bodyLines,
+  footerText,
+  accentStart = "#0284c7",
+  accentEnd = "#0369a1",
+  badgeText = "",
+}) {
   const safePropertyName = normalizeText(propertyName, 120) || "Quarto Boarding House";
   const safeTitle = normalizeText(title, 200) || "Notification";
   const safeGreeting = normalizeText(greeting, 200) || "Hello,";
   const lines = Array.isArray(bodyLines) ? bodyLines : [];
   const safeFooter = normalizeText(footerText, 300) || `Thank you, ${safePropertyName} Management`;
+  const safeAccentStart = normalizeText(accentStart, 40) || "#0284c7";
+  const safeAccentEnd = normalizeText(accentEnd, 40) || "#0369a1";
+  const safeBadgeText = normalizeText(badgeText, 120);
 
   const bodyHtml = lines
     .map((line) => {
       if (typeof line === "object" && line.label && line.value !== undefined) {
-        return `<tr><td style="padding:6px 12px;color:#64748b;font-size:14px;">${line.label}</td><td style="padding:6px 12px;font-weight:600;font-size:14px;color:#1e293b;">${line.value}</td></tr>`;
+        return `<tr><td style="padding:6px 12px;color:#64748b;font-size:14px;">${escapeHtml(line.label)}</td><td style="padding:6px 12px;font-weight:600;font-size:14px;color:#1e293b;">${escapeHtml(line.value)}</td></tr>`;
       }
-      return `<tr><td colspan="2" style="padding:6px 12px;font-size:14px;color:#334155;">${String(line || "")}</td></tr>`;
+      return `<tr><td colspan="2" style="padding:6px 12px;font-size:14px;color:#334155;">${escapeHtml(line)}</td></tr>`;
     })
     .join("");
 
@@ -2294,21 +2337,132 @@ function buildEmailHtml({ propertyName, title, greeting, bodyLines, footerText }
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Roboto,Arial,sans-serif;">
   <div style="max-width:560px;margin:24px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);">
-    <div style="background:linear-gradient(135deg,#0284c7,#0369a1);padding:24px 28px;">
-      <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:700;">${safePropertyName}</h1>
-      <p style="margin:6px 0 0;color:#bae6fd;font-size:13px;">${safeTitle}</p>
+    <div style="background:linear-gradient(135deg,${safeAccentStart},${safeAccentEnd});padding:24px 28px;">
+      <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:700;">${escapeHtml(safePropertyName)}</h1>
+      <p style="margin:6px 0 0;color:#e2e8f0;font-size:13px;">${escapeHtml(safeTitle)}</p>
+      ${safeBadgeText ? `<div style="margin-top:14px;"><span style="display:inline-block;padding:6px 10px;border-radius:999px;background:rgba(255,255,255,0.18);color:#ffffff;font-size:12px;font-weight:700;letter-spacing:0.02em;">${escapeHtml(safeBadgeText)}</span></div>` : ""}
     </div>
     <div style="padding:24px 28px;">
-      <p style="margin:0 0 16px;font-size:15px;color:#334155;">${safeGreeting}</p>
+      <p style="margin:0 0 16px;font-size:15px;color:#334155;">${escapeHtml(safeGreeting)}</p>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">${bodyHtml}</table>
     </div>
     <div style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;">
-      <p style="margin:0;font-size:12px;color:#94a3b8;text-align:center;">${safeFooter}</p>
+      <p style="margin:0;font-size:12px;color:#94a3b8;text-align:center;">${escapeHtml(safeFooter)}</p>
     </div>
   </div>
 </body>
 </html>
 `.trim();
+}
+
+function calculateDaysUntilDue(dueDate, todayYmd) {
+  const safeDue = normalizeYmd(dueDate);
+  const safeToday = normalizeYmd(todayYmd) || getCurrentYmdInTimezone();
+  if (!safeDue || !safeToday) return null;
+
+  const [dueYear, dueMonth, dueDay] = safeDue.split("-").map(Number);
+  const [todayYear, todayMonth, todayDay] = safeToday.split("-").map(Number);
+  const dueDt = new Date(Date.UTC(dueYear, dueMonth - 1, dueDay));
+  const todayDt = new Date(Date.UTC(todayYear, todayMonth - 1, todayDay));
+  const diffMs = dueDt.getTime() - todayDt.getTime();
+  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function formatDayLabel(value) {
+  const days = Math.abs(Math.floor(normalizeNumber(value, 0)));
+  return `${days} day${days === 1 ? "" : "s"}`;
+}
+
+function describeLateFeePolicy(settings) {
+  if (!settings?.lateFeeEnabled || normalizeNumber(settings?.lateFeeValue, 0) <= 0) {
+    return "";
+  }
+
+  const graceDays = Math.max(0, Math.floor(normalizeNumber(settings?.lateFeeGraceDays, 0)));
+  const graceText = graceDays > 0
+    ? `after ${formatDayLabel(graceDays)} overdue`
+    : "immediately after the due date";
+
+  if (settings.lateFeeMode === "daily_flat") {
+    return `Late fee policy: ${formatCurrencyPHP(settings.lateFeeValue)} is added per day ${graceText}.`;
+  }
+
+  if (settings.lateFeeMode === "percent_once") {
+    return `Late fee policy: ${normalizeNumber(settings.lateFeeValue, 0).toLocaleString("en-PH", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}% of the unpaid balance is added once ${graceText}.`;
+  }
+
+  return `Late fee policy: ${formatCurrencyPHP(settings.lateFeeValue)} is added once ${graceText}.`;
+}
+
+function calculateLateFeeAmount(balance, actualDaysOverdue, settings) {
+  const safeBalance = Math.max(0, normalizeNumber(balance, 0));
+  const overdueDays = Math.max(0, Math.floor(normalizeNumber(actualDaysOverdue, 0)));
+  if (!settings?.lateFeeEnabled || safeBalance <= 0 || overdueDays <= 0) {
+    return 0;
+  }
+
+  const graceDays = Math.max(0, Math.floor(normalizeNumber(settings?.lateFeeGraceDays, 0)));
+  const effectiveOverdueDays = Math.max(0, overdueDays - graceDays);
+  if (effectiveOverdueDays <= 0) return 0;
+
+  if (settings.lateFeeMode === "daily_flat") {
+    return roundMoney(normalizeNumber(settings.lateFeeValue, 0) * effectiveOverdueDays);
+  }
+
+  if (settings.lateFeeMode === "percent_once") {
+    return roundMoney(safeBalance * (normalizeNumber(settings.lateFeeValue, 0) / 100));
+  }
+
+  return roundMoney(normalizeNumber(settings.lateFeeValue, 0));
+}
+
+function resolveNotificationTemplate(daysUntilDue) {
+  if (daysUntilDue == null) return "";
+  if (daysUntilDue < 0) return "overdue_notice";
+  if (daysUntilDue === 0) return "due_today";
+  return "upcoming_reminder";
+}
+
+function getEmailThemeForTemplate(templateKey, context = {}) {
+  if (templateKey === "payment_confirmed") {
+    return {
+      accentStart: "#15803d",
+      accentEnd: "#166534",
+      badgeText: "Payment Confirmation",
+    };
+  }
+
+  if (templateKey === "due_today") {
+    return {
+      accentStart: "#d97706",
+      accentEnd: "#b45309",
+      badgeText: "Due Today",
+    };
+  }
+
+  if (templateKey === "overdue_notice") {
+    const overdueDays = Math.max(1, Math.floor(normalizeNumber(context.overdueDays, 1)));
+    if (overdueDays <= 7) {
+      return {
+        accentStart: "#f59e0b",
+        accentEnd: "#ea580c",
+        badgeText: `${formatDayLabel(overdueDays)} overdue`,
+      };
+    }
+
+    return {
+      accentStart: "#dc2626",
+      accentEnd: "#991b1b",
+      badgeText: `${formatDayLabel(overdueDays)} overdue`,
+    };
+  }
+
+  const dueInDays = Math.max(1, Math.floor(normalizeNumber(context.dueInDays, 1)));
+  return {
+    accentStart: "#2563eb",
+    accentEnd: "#1d4ed8",
+    badgeText: `Due in ${formatDayLabel(dueInDays)}`,
+  };
 }
 
 function formatCurrencyPHP(value) {
@@ -2321,6 +2475,144 @@ function formatDateReadable(ymd) {
   if (!match) return String(ymd || "N/A");
   const dateObj = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(dateObj);
+}
+
+function buildDueDateRows(charges) {
+  const dueDates = [...new Set((Array.isArray(charges) ? charges : [])
+    .map((charge) => normalizeYmd(charge?.dueDate))
+    .filter(Boolean))]
+    .sort();
+
+  if (dueDates.length === 0) return [];
+  if (dueDates.length === 1) {
+    return [{ label: "Due Date", value: formatDateReadable(dueDates[0]) }];
+  }
+
+  return [
+    { label: "Oldest Due Date", value: formatDateReadable(dueDates[0]) },
+    { label: "Latest Due Date", value: formatDateReadable(dueDates[dueDates.length - 1]) },
+  ];
+}
+
+function buildReminderNotificationContent({
+  propertyName,
+  tenantFirstName,
+  templateKey,
+  charges,
+  settings,
+}) {
+  const safeCharges = Array.isArray(charges) ? charges : [];
+  const firstCharge = safeCharges[0] || {};
+  const totalDue = roundMoney(safeCharges.reduce((sum, charge) => sum + Math.max(0, normalizeNumber(charge?.balance, 0)), 0));
+  const chargeCount = safeCharges.length;
+  const dueDate = normalizeYmd(firstCharge?.dueDate);
+  const daysUntilDue = normalizeNumber(firstCharge?.daysUntilDue, 0);
+  const overdueDays = templateKey === "overdue_notice"
+    ? Math.max(...safeCharges.map((charge) => Math.abs(Math.min(0, normalizeNumber(charge?.daysUntilDue, 0)))))
+    : 0;
+  const lateFeeTotal = templateKey === "overdue_notice"
+    ? roundMoney(safeCharges.reduce((sum, charge) => {
+      const balance = Math.max(0, normalizeNumber(charge?.balance, 0));
+      const actualOverdueDays = Math.abs(Math.min(0, normalizeNumber(charge?.daysUntilDue, 0)));
+      return sum + calculateLateFeeAmount(balance, actualOverdueDays, settings);
+    }, 0))
+    : 0;
+  const totalToSettle = roundMoney(totalDue + lateFeeTotal);
+  const lateFeePolicyText = describeLateFeePolicy(settings);
+  const dueRows = buildDueDateRows(safeCharges);
+
+  let notificationType = templateKey;
+  let notificationTitle = "Payment Reminder";
+  let notificationMessage = `You have ${chargeCount} charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)} due soon.`;
+  let emailTitle = "Payment Reminder";
+  let subject = `${propertyName} — Payment Reminder`;
+  let bodyLines = [];
+  let theme = getEmailThemeForTemplate(templateKey, {
+    dueInDays: daysUntilDue,
+    overdueDays,
+  });
+
+  if (templateKey === "overdue_notice") {
+    notificationType = "overdue_notice";
+    notificationTitle = `Payment Overdue by ${formatDayLabel(overdueDays)}`;
+    notificationMessage = `You have ${chargeCount} overdue charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)}.${lateFeeTotal > 0 ? ` Current late fees: ${formatCurrencyPHP(lateFeeTotal)}.` : ""} Please settle your balance immediately.`;
+    emailTitle = "Overdue Payment Notice";
+    subject = `${propertyName} — Overdue Payment Notice (${formatDayLabel(overdueDays)})`;
+    bodyLines = [
+      `Your account is currently overdue by ${formatDayLabel(overdueDays)}.`,
+      { label: "Outstanding Balance", value: formatCurrencyPHP(totalDue) },
+      { label: "Current Late Fees", value: lateFeeTotal > 0 ? formatCurrencyPHP(lateFeeTotal) : "₱0.00" },
+      { label: "Total Amount to Settle", value: formatCurrencyPHP(totalToSettle) },
+      { label: "Overdue Charges", value: String(chargeCount) },
+      ...dueRows,
+    ];
+    if (lateFeePolicyText) {
+      bodyLines.push(lateFeePolicyText);
+    }
+    bodyLines.push("Please settle your balance as soon as possible to avoid further penalties.");
+  } else if (templateKey === "due_today") {
+    notificationType = "due_today_notice";
+    notificationTitle = "Payment Due Today";
+    notificationMessage = `You have ${chargeCount} charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)} due today.`;
+    emailTitle = "Payment Due Today";
+    subject = `${propertyName} — Payment Due Today (${formatCurrencyPHP(totalDue)})`;
+    bodyLines = [
+      "This is a reminder that your payment is due today.",
+      { label: "Amount Due Today", value: formatCurrencyPHP(totalDue) },
+      { label: "Charges Due", value: String(chargeCount) },
+      ...dueRows,
+    ];
+    if (lateFeePolicyText) {
+      bodyLines.push(lateFeePolicyText);
+    }
+    bodyLines.push("Please settle your payment today to avoid your balance becoming overdue.");
+  } else {
+    notificationType = "upcoming_reminder";
+    notificationTitle = `Payment Due in ${formatDayLabel(daysUntilDue)}`;
+    notificationMessage = `You have ${chargeCount} charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)} due in ${formatDayLabel(daysUntilDue)}.`;
+    emailTitle = "Upcoming Payment Reminder";
+    subject = `${propertyName} — Upcoming Payment Reminder (${formatDayLabel(daysUntilDue)})`;
+    bodyLines = [
+      `This is your scheduled reminder that payment is due in ${formatDayLabel(daysUntilDue)}.`,
+      { label: "Amount Due", value: formatCurrencyPHP(totalDue) },
+      { label: "Charges Due", value: String(chargeCount) },
+      ...dueRows,
+    ];
+    if (lateFeePolicyText) {
+      bodyLines.push(lateFeePolicyText);
+    }
+    bodyLines.push("Please prepare your payment before the due date to avoid overdue notices.");
+  }
+
+  const html = buildEmailHtml({
+    propertyName,
+    title: emailTitle,
+    greeting: `Hi ${tenantFirstName || "Tenant"},`,
+    bodyLines,
+    footerText: `This is an automated notification from ${propertyName}. If you have already settled this balance, please disregard this email.`,
+    accentStart: theme.accentStart,
+    accentEnd: theme.accentEnd,
+    badgeText: theme.badgeText,
+  });
+
+  return {
+    notificationType,
+    notificationTitle,
+    notificationMessage,
+    subject,
+    html,
+    metadata: {
+      templateKey,
+      dueDate,
+      totalDue,
+      chargeCount,
+      chargeIds: safeCharges.map((charge) => charge.id),
+      daysUntilDue,
+      overdueDays,
+      lateFeeTotal,
+      totalToSettle,
+    },
+  };
 }
 
 async function sendEmailNotification({ to, subject, html }) {
@@ -2375,7 +2667,7 @@ async function createTenantNotification({
 
 // ── Payment Notification (semi-automated, admin-triggered) ──
 
-exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => {
+exports.sendPaymentNotification = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -2394,6 +2686,20 @@ exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => 
   }
 
   const settings = await getNotificationSettings();
+  if (settings.autoNotifyOnPayment === false) {
+    logger.info("Payment notification skipped because auto-notify is disabled.", {
+      tenantUid,
+      paymentId,
+    });
+    return {
+      ok: true,
+      skipped: true,
+      reason: "autoNotifyOnPayment disabled",
+      emailSent: false,
+      emailError: "autoNotifyOnPayment disabled",
+    };
+  }
+
   const tenantProfile = await resolveManagedTenantByUid(tenantUid);
   const tenantName = composeTenantDisplayName(tenantProfile || {});
   const tenantEmail = normalizeEmail(tenantProfile?.email || request.data?.tenantEmail);
@@ -2410,6 +2716,7 @@ exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => 
       title: "Payment Confirmation",
       greeting: `Hi ${normalizeText(tenantProfile?.firstName, 80) || "Tenant"},`,
       bodyLines: [
+        "We've recorded your payment successfully.",
         { label: "Amount Paid", value: formatCurrencyPHP(totalAmount) },
         { label: "Payment Method", value: method },
         { label: "Date", value: formatDateReadable(paidOn) },
@@ -2417,6 +2724,9 @@ exports.sendPaymentNotification = onCall({ region: REGION }, async (request) => 
         { label: "Account Status", value: tenantStatus },
       ],
       footerText: `This is an automated notification from ${propertyName}. If you have questions, please contact your admin.`,
+      accentStart: "#15803d",
+      accentEnd: "#166534",
+      badgeText: "Payment Confirmation",
     });
 
     emailResult = await sendEmailNotification({
@@ -2720,7 +3030,7 @@ exports.checkDueReminders = onSchedule(
 
 // ── Mark Notification Read (tenant-callable) ──
 
-exports.markNotificationRead = onCall({ region: REGION }, async (request) => {
+exports.markNotificationRead = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -2751,7 +3061,7 @@ exports.markNotificationRead = onCall({ region: REGION }, async (request) => {
 // TENANT DATA ARCHIVAL & RESTORATION
 // ══════════════════════════════════════════════════════════
 
-exports.archiveTenantData = onCall({ region: REGION }, async (request) => {
+exports.archiveTenantData = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -2856,7 +3166,7 @@ exports.archiveTenantData = onCall({ region: REGION }, async (request) => {
   };
 });
 
-exports.restoreTenantData = onCall({ region: REGION }, async (request) => {
+exports.restoreTenantData = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -2970,7 +3280,7 @@ exports.restoreTenantData = onCall({ region: REGION }, async (request) => {
   };
 });
 
-exports.getArchivedTenantData = onCall({ region: REGION }, async (request) => {
+exports.getArchivedTenantData = onCall({ region: REGION, cors: true }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }

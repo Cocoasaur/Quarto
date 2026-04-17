@@ -70,7 +70,7 @@
             return { from: safeFrom, to: safeFrom, clamped: true };
         }
 
-        const maxMs = AUDIT_LOGS_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
+        const maxMs = Math.max(0, AUDIT_LOGS_MAX_RANGE_DAYS - 1) * 24 * 60 * 60 * 1000;
         if (safeTo.getTime() - safeFrom.getTime() > maxMs) {
             return { from: safeFrom, to: toEndOfDay(new Date(safeFrom.getTime() + maxMs)), clamped: true };
         }

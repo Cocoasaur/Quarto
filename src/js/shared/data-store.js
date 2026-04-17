@@ -51,10 +51,6 @@
             promissory_request: null,
             admin_notifications: null,
             pendingApproval: null,
-            managed_announcements: null,
-            managed_tenants: null,
-            tenants: null,
-            managed_payments: null,
         },
         tenant: {
             supportTickets: function (ref, context) {
@@ -66,13 +62,15 @@
         },
     };
 
-    // TTL cache for one-shot .get() reads (30 seconds)
+    // TTL cache for one-shot .get() reads (30 seconds), persisted across same-tab navigations.
     const TTL_CACHE_MS = 30000;
+    const FRESHNESS_STORAGE_PREFIX = 'quarto_ds_fetched_at_';
 
     // ── Internal State ────────────────────────────────────────
     const dataCache = {};        // collectionName → { rows: [], fetchedAt: number }
     const listeners = {};        // collectionName → unsubscribe function
     const subscriberCount = {};  // collectionName → number of active subscribers
+    const inFlightFetches = {};  // collectionName → Promise<Array>
     let currentUser = null;
     let authUnsubscribe = null;
     let authInitialized = false;
@@ -121,6 +119,21 @@
         return code === 'failed-precondition' || /index/i.test(message);
     }
 
+    function createPageResult(snapshot, pageSize) {
+        var docs = snapshot && snapshot.docs ? snapshot.docs : [];
+        var hasMore = docs.length > pageSize;
+        var visibleDocs = hasMore ? docs.slice(0, pageSize) : docs;
+
+        return {
+            rows: visibleDocs.map(function (doc) {
+                return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
+            }),
+            lastVisible: visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null,
+            hasMore: hasMore,
+            fromCache: Boolean(snapshot && snapshot.metadata && snapshot.metadata.fromCache),
+        };
+    }
+
     /**
      * Cursor-based page fetch (compat SDK).
      * Returns { rows, lastVisible, hasMore }.
@@ -151,17 +164,7 @@
         }
 
         return query.get().then(function (snapshot) {
-            var docs = snapshot && snapshot.docs ? snapshot.docs : [];
-            var hasMore = docs.length > pageSize;
-            var visibleDocs = hasMore ? docs.slice(0, pageSize) : docs;
-
-            return {
-                rows: visibleDocs.map(function (doc) {
-                    return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
-                }),
-                lastVisible: visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null,
-                hasMore: hasMore,
-            };
+            return createPageResult(snapshot, pageSize);
         }).catch(function (error) {
             // If ordering causes a missing-index error, fall back to a bounded (non-ordered) query to avoid unbounded reads.
             if (!isLikelyMissingIndexError(error)) {
@@ -174,17 +177,7 @@
             }
 
             return fallbackQuery.get().then(function (snapshot) {
-                var docs = snapshot && snapshot.docs ? snapshot.docs : [];
-                var hasMore = docs.length > pageSize;
-                var visibleDocs = hasMore ? docs.slice(0, pageSize) : docs;
-
-                return {
-                    rows: visibleDocs.map(function (doc) {
-                        return Object.assign({ id: doc.id }, normalizeFirestoreValue(doc.data() || {}));
-                    }),
-                    lastVisible: visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null,
-                    hasMore: hasMore,
-                };
+                return createPageResult(snapshot, pageSize);
             });
         });
     }
@@ -206,14 +199,43 @@
         }
     }
 
+    function readFetchedAt(collectionName) {
+        try {
+            var raw = sessionStorage.getItem(FRESHNESS_STORAGE_PREFIX + collectionName);
+            var value = Number(raw || 0);
+            return Number.isFinite(value) && value > 0 ? value : 0;
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    function writeFetchedAt(collectionName, fetchedAt) {
+        try {
+            var value = Number(fetchedAt || 0);
+            if (!Number.isFinite(value) || value <= 0) {
+                sessionStorage.removeItem(FRESHNESS_STORAGE_PREFIX + collectionName);
+                return;
+            }
+            sessionStorage.setItem(FRESHNESS_STORAGE_PREFIX + collectionName, String(value));
+        } catch (_) {
+            // sessionStorage unavailable — silently skip
+        }
+    }
+
+    function clearFetchedAt(collectionName) {
+        writeFetchedAt(collectionName, 0);
+    }
+
     function emitEvent(collectionName, rows) {
         window.dispatchEvent(new CustomEvent(EVENT_PREFIX + collectionName, {
             detail: { collection: collectionName, rows: rows }
         }));
     }
 
-    function setCacheAndEmit(collectionName, rows) {
-        dataCache[collectionName] = { rows: rows, fetchedAt: Date.now() };
+    function setCacheAndEmit(collectionName, rows, options) {
+        var fetchedAt = Number(options && options.fetchedAt) || Date.now();
+        dataCache[collectionName] = { rows: rows, fetchedAt: fetchedAt };
+        writeFetchedAt(collectionName, fetchedAt);
         var storageKey = STORAGE_KEY_MAP[collectionName];
         if (storageKey) {
             saveToLocalStorage(storageKey, rows);
@@ -384,6 +406,7 @@
             // Clear caches
             Object.keys(STORAGE_KEY_MAP).forEach(function (key) {
                 dataCache[key] = { rows: [], fetchedAt: 0 };
+                clearFetchedAt(key);
             });
             return;
         }
@@ -402,7 +425,7 @@
         Object.keys(STORAGE_KEY_MAP).forEach(function (collectionName) {
             var storageKey = STORAGE_KEY_MAP[collectionName];
             var existing = readFromLocalStorage(storageKey);
-            dataCache[collectionName] = { rows: existing, fetchedAt: 0 };
+            dataCache[collectionName] = { rows: existing, fetchedAt: readFetchedAt(collectionName) };
         });
 
         // Wait for auth if available; otherwise attach immediately
@@ -526,16 +549,26 @@
             return Promise.resolve(getData(collectionName));
         }
 
+        if (inFlightFetches[collectionName]) {
+            return inFlightFetches[collectionName];
+        }
+
         // Otherwise do a bounded, cursor-shaped page read (first page only) and cache it.
         if (!window.db || !window.db.collection) {
             return Promise.resolve(getData(collectionName));
         }
 
-        return fetchPage({ collectionName: collectionName, pageSize: DEFAULT_PAGE_SIZE }).then(function (page) {
+        inFlightFetches[collectionName] = fetchPage({ collectionName: collectionName, pageSize: DEFAULT_PAGE_SIZE }).then(function (page) {
             var rows = page && Array.isArray(page.rows) ? page.rows : [];
+            var isFromCache = Boolean(page && page.fromCache);
+
             if (rows.length > 0) {
-                window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + rows.length;
-                console.log('%c[Firestore Read] %c+' + rows.length + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[paged get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
+                if (isFromCache) {
+                    console.log('%c[Local Cache] %cResolved ' + rows.length + ' docs from memory (0 cost) %col: ' + collectionName + ' %c[paged get()]', 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;', 'color: #4caf50;');
+                } else {
+                    window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + rows.length;
+                    console.log('%c[Firestore Read] %c+' + rows.length + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[paged get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
+                }
             }
 
             setCacheAndEmit(collectionName, rows);
@@ -543,7 +576,11 @@
         }).catch(function (error) {
             console.warn('[DataStore] fetchWithTTL failed for ' + collectionName + ':', error);
             return getData(collectionName); // fallback to cache
+        }).finally(function () {
+            delete inFlightFetches[collectionName];
         });
+
+        return inFlightFetches[collectionName];
     }
 
     /**

@@ -218,6 +218,15 @@
         return normalizedFieldNameMap[normalizedKey] || toTitleCaseWords(lastSegment);
     }
 
+    function humanizeDetailsText(text) {
+        const raw = normalizeText(text);
+        if (!raw) return raw;
+
+        return raw.replace(/\b([a-z]+[A-Z][a-zA-Z]*)\b/g, (match) => {
+            return formatFieldName(match);
+        });
+    }
+
     function toYmd(dateObj) {
         if (!dateObj || Number.isNaN(dateObj.getTime())) return '';
         return dateObj.toISOString().split('T')[0];
@@ -243,7 +252,7 @@
             return { from: toYmd(from), to: toYmd(from) };
         }
 
-        const maxMs = 30 * 24 * 60 * 60 * 1000;
+        const maxMs = 29 * 24 * 60 * 60 * 1000;
         const spanMs = (to.getTime() - from.getTime());
         if (spanMs > maxMs) {
             const clampedTo = new Date(from.getTime() + maxMs);
@@ -487,7 +496,7 @@
                         ${buildRoleBadgeHtml(row.actorRole)}
                     </div>
                 </td>
-                <td class="audit-details">${escapeHtml(normalizeText(row.details) || normalizeText(row.summaryText) || 'No details recorded.')}</td>
+                <td class="audit-details">${escapeHtml(humanizeDetailsText(row.details || row.summaryText) || 'No details recorded.')}</td>
                 <td class="audit-target ${getTargetLabel(row) ? '' : 'audit-target-muted'}">${escapeHtml(getTargetLabel(row) || 'No target')}</td>
                 <td>
                     <button type="button" class="audit-view-btn" title="View audit log details" data-action="view-audit-log" data-audit-log-id="${escapeHtml(row.id)}" aria-label="View audit log details">👁</button>
@@ -551,7 +560,7 @@
                 <div class="audit-modal-section">
                     <div class="audit-modal-field">
                         <span class="audit-modal-label">Details</span>
-                        <span class="audit-modal-value">${escapeHtml(normalizeText(row.details) || normalizeText(row.summaryText) || 'No details recorded.')}</span>
+                        <span class="audit-modal-value">${escapeHtml(humanizeDetailsText(row.details || row.summaryText) || 'No details recorded.')}</span>
                     </div>
                 </div>
                 <div class="audit-modal-section">

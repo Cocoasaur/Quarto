@@ -120,6 +120,14 @@
         return normalizedFieldNameMap[normalizedKey] || toTitleCaseWords(lastSegment);
     }
 
+    function humanizeDetailsText(text) {
+        const raw = normalizeText(text);
+        if (!raw) return raw;
+        return raw.replace(/\b([a-z]+[A-Z][a-zA-Z]*)\b/g, (match) => {
+            return formatFieldName(match);
+        });
+    }
+
     function getReportTypeLabel(type, fallback = '') {
         const key = norm(type);
         return REPORT_TYPE_LABELS[key] || fallback || normalizeText(type) || 'Report';
@@ -1172,7 +1180,7 @@
                     createdAt,
                     roomNumber,
                     roomType: formatRoomType(roomRecord?.roomType || roomRecord?.type || entry?.after?.roomType || entry?.before?.roomType),
-                    notes: normalizeText(
+                    notes: humanizeDetailsText(
                         entry?.after?.maintenanceNote ||
                         entry?.after?.notes ||
                         roomRecord?.maintenanceNote ||

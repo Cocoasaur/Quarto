@@ -22,6 +22,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (notificationSettingsForm) {
         notificationSettingsForm.addEventListener('submit', handleNotificationSettingsSave);
     }
+
+    document.getElementById('dueReminderEnabled')?.addEventListener('change', syncNotificationFieldStates);
+    document.getElementById('lateFeeEnabled')?.addEventListener('change', syncNotificationFieldStates);
+    syncNotificationFieldStates();
 });
 
 function notify(message, type = 'info') {
@@ -45,6 +49,58 @@ async function confirmAction(title, message, options = {}) {
         return window.showGlobalConfirmationAsync(title, message, options);
     }
     return false;
+}
+
+function getDefaultNotificationSettings() {
+    return {
+        emailEnabled: true,
+        autoNotifyOnPayment: true,
+        dueReminderEnabled: true,
+        dueReminderDays: 3,
+        dueReminderTime: 23,
+        overdueReminderEnabled: true,
+        lateFeeEnabled: false,
+        lateFeeMode: 'flat_once',
+        lateFeeValue: 0,
+        lateFeeGraceDays: 0,
+    };
+}
+
+function normalizeNotificationSettings(raw = {}) {
+    const defaults = getDefaultNotificationSettings();
+    const lateFeeMode = String(raw?.lateFeeMode || defaults.lateFeeMode).trim();
+    const safeLateFeeMode = ['flat_once', 'daily_flat', 'percent_once'].includes(lateFeeMode)
+        ? lateFeeMode
+        : defaults.lateFeeMode;
+
+    return {
+        emailEnabled: raw?.emailEnabled !== false,
+        autoNotifyOnPayment: raw?.autoNotifyOnPayment !== false,
+        dueReminderEnabled: raw?.dueReminderEnabled !== false,
+        dueReminderDays: Math.min(14, Math.max(1, Number(raw?.dueReminderDays) || defaults.dueReminderDays)),
+        dueReminderTime: Math.min(23, Math.max(0, Number(raw?.dueReminderTime) || defaults.dueReminderTime)),
+        overdueReminderEnabled: raw?.overdueReminderEnabled !== false,
+        lateFeeEnabled: raw?.lateFeeEnabled === true,
+        lateFeeMode: safeLateFeeMode,
+        lateFeeValue: Math.max(0, Number(raw?.lateFeeValue) || 0),
+        lateFeeGraceDays: Math.min(60, Math.max(0, Math.floor(Number(raw?.lateFeeGraceDays) || 0))),
+    };
+}
+
+function syncNotificationFieldStates() {
+    const dueReminderEnabled = document.getElementById('dueReminderEnabled')?.checked !== false;
+    const lateFeeEnabled = document.getElementById('lateFeeEnabled')?.checked === true;
+    const dueReminderDaysEl = document.getElementById('dueReminderDays');
+    const dueReminderTimeEl = document.getElementById('dueReminderTime');
+    const lateFeeModeEl = document.getElementById('lateFeeMode');
+    const lateFeeValueEl = document.getElementById('lateFeeValue');
+    const lateFeeGraceDaysEl = document.getElementById('lateFeeGraceDays');
+
+    if (dueReminderDaysEl) dueReminderDaysEl.disabled = !dueReminderEnabled;
+    if (dueReminderTimeEl) dueReminderTimeEl.disabled = !dueReminderEnabled;
+    if (lateFeeModeEl) lateFeeModeEl.disabled = !lateFeeEnabled;
+    if (lateFeeValueEl) lateFeeValueEl.disabled = !lateFeeEnabled;
+    if (lateFeeGraceDaysEl) lateFeeGraceDaysEl.disabled = !lateFeeEnabled;
 }
 
 async function loadSettings() {
@@ -175,40 +231,49 @@ async function loadSettings() {
     const dueReminderEnabledEl = document.getElementById('dueReminderEnabled');
     const dueReminderDaysEl = document.getElementById('dueReminderDays');
     const dueReminderTimeEl = document.getElementById('dueReminderTime');
+    const overdueReminderEnabledEl = document.getElementById('overdueReminderEnabled');
+    const lateFeeEnabledEl = document.getElementById('lateFeeEnabled');
+    const lateFeeModeEl = document.getElementById('lateFeeMode');
+    const lateFeeValueEl = document.getElementById('lateFeeValue');
+    const lateFeeGraceDaysEl = document.getElementById('lateFeeGraceDays');
 
     const cachedNotifSettings = (() => {
         try {
-            return JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {};
+            return normalizeNotificationSettings(JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {});
         } catch {
-            return {};
+            return getDefaultNotificationSettings();
         }
     })();
 
-    if (emailEnabledEl) emailEnabledEl.checked = cachedNotifSettings.emailEnabled !== false;
-    if (autoNotifyEl) autoNotifyEl.checked = cachedNotifSettings.autoNotifyOnPayment !== false;
-    if (dueReminderEnabledEl) dueReminderEnabledEl.checked = cachedNotifSettings.dueReminderEnabled !== false;
-    if (dueReminderDaysEl && cachedNotifSettings.dueReminderDays) {
-        dueReminderDaysEl.value = String(cachedNotifSettings.dueReminderDays);
-    }
-    if (dueReminderTimeEl && cachedNotifSettings.dueReminderTime !== undefined) {
-        dueReminderTimeEl.value = String(cachedNotifSettings.dueReminderTime);
-    }
+    if (emailEnabledEl) emailEnabledEl.checked = cachedNotifSettings.emailEnabled;
+    if (autoNotifyEl) autoNotifyEl.checked = cachedNotifSettings.autoNotifyOnPayment;
+    if (dueReminderEnabledEl) dueReminderEnabledEl.checked = cachedNotifSettings.dueReminderEnabled;
+    if (dueReminderDaysEl) dueReminderDaysEl.value = String(cachedNotifSettings.dueReminderDays);
+    if (dueReminderTimeEl) dueReminderTimeEl.value = String(cachedNotifSettings.dueReminderTime);
+    if (overdueReminderEnabledEl) overdueReminderEnabledEl.checked = cachedNotifSettings.overdueReminderEnabled;
+    if (lateFeeEnabledEl) lateFeeEnabledEl.checked = cachedNotifSettings.lateFeeEnabled;
+    if (lateFeeModeEl) lateFeeModeEl.value = cachedNotifSettings.lateFeeMode;
+    if (lateFeeValueEl) lateFeeValueEl.value = String(cachedNotifSettings.lateFeeValue || 0);
+    if (lateFeeGraceDaysEl) lateFeeGraceDaysEl.value = String(cachedNotifSettings.lateFeeGraceDays || 0);
+    syncNotificationFieldStates();
 
     if (window.db) {
         try {
             const notifSnap = await window.db.collection('settings').doc('notifications').get();
             if (notifSnap.exists) {
-                const remote = notifSnap.data() || {};
-                if (emailEnabledEl) emailEnabledEl.checked = remote.emailEnabled !== false;
-                if (autoNotifyEl) autoNotifyEl.checked = remote.autoNotifyOnPayment !== false;
-                if (dueReminderEnabledEl) dueReminderEnabledEl.checked = remote.dueReminderEnabled !== false;
-                if (dueReminderDaysEl && remote.dueReminderDays) {
-                    dueReminderDaysEl.value = String(remote.dueReminderDays);
-                }
-                if (dueReminderTimeEl && remote.dueReminderTime !== undefined) {
-                    dueReminderTimeEl.value = String(remote.dueReminderTime);
-                }
+                const remote = normalizeNotificationSettings(notifSnap.data() || {});
+                if (emailEnabledEl) emailEnabledEl.checked = remote.emailEnabled;
+                if (autoNotifyEl) autoNotifyEl.checked = remote.autoNotifyOnPayment;
+                if (dueReminderEnabledEl) dueReminderEnabledEl.checked = remote.dueReminderEnabled;
+                if (dueReminderDaysEl) dueReminderDaysEl.value = String(remote.dueReminderDays);
+                if (dueReminderTimeEl) dueReminderTimeEl.value = String(remote.dueReminderTime);
+                if (overdueReminderEnabledEl) overdueReminderEnabledEl.checked = remote.overdueReminderEnabled;
+                if (lateFeeEnabledEl) lateFeeEnabledEl.checked = remote.lateFeeEnabled;
+                if (lateFeeModeEl) lateFeeModeEl.value = remote.lateFeeMode;
+                if (lateFeeValueEl) lateFeeValueEl.value = String(remote.lateFeeValue || 0);
+                if (lateFeeGraceDaysEl) lateFeeGraceDaysEl.value = String(remote.lateFeeGraceDays || 0);
                 localStorage.setItem('quarto_notification_settings', JSON.stringify(remote));
+                syncNotificationFieldStates();
             }
         } catch (error) {
             console.warn('Could not load notification settings from Firestore:', error);
@@ -295,19 +360,24 @@ function handleNotificationSettingsSave(e) {
     e.preventDefault();
     const previousNotifSettings = (() => {
         try {
-            return JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {};
+            return normalizeNotificationSettings(JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}') || {});
         } catch {
-            return {};
+            return getDefaultNotificationSettings();
         }
     })();
 
-    const notifSettings = {
+    const notifSettings = normalizeNotificationSettings({
         emailEnabled: document.getElementById('emailEnabled')?.checked ?? true,
         autoNotifyOnPayment: document.getElementById('autoNotifyOnPayment')?.checked ?? true,
         dueReminderEnabled: document.getElementById('dueReminderEnabled')?.checked ?? true,
         dueReminderDays: Number(document.getElementById('dueReminderDays')?.value || 3),
         dueReminderTime: Number(document.getElementById('dueReminderTime')?.value ?? 23),
-    };
+        overdueReminderEnabled: document.getElementById('overdueReminderEnabled')?.checked ?? true,
+        lateFeeEnabled: document.getElementById('lateFeeEnabled')?.checked ?? false,
+        lateFeeMode: document.getElementById('lateFeeMode')?.value || 'flat_once',
+        lateFeeValue: Number(document.getElementById('lateFeeValue')?.value || 0),
+        lateFeeGraceDays: Number(document.getElementById('lateFeeGraceDays')?.value || 0),
+    });
 
     localStorage.setItem('quarto_notification_settings', JSON.stringify(notifSettings));
 
@@ -324,7 +394,7 @@ function handleNotificationSettingsSave(e) {
         action: 'settings_notifications_saved',
         icon: '🔔',
         summaryText: `Updated notification settings`,
-        details: `Updated notification settings: Email ${notifSettings.emailEnabled ? 'enabled' : 'disabled'}, Auto-notify ${notifSettings.autoNotifyOnPayment ? 'on' : 'off'}, Due reminders ${notifSettings.dueReminderEnabled ? 'on' : 'off'} (${notifSettings.dueReminderDays} days, hour ${notifSettings.dueReminderTime}).`,
+        details: `Updated notification settings: Email ${notifSettings.emailEnabled ? 'enabled' : 'disabled'}, Auto-notify ${notifSettings.autoNotifyOnPayment ? 'on' : 'off'}, Due reminders ${notifSettings.dueReminderEnabled ? 'on' : 'off'} (${notifSettings.dueReminderDays} days, hour ${notifSettings.dueReminderTime}), Overdue notices ${notifSettings.overdueReminderEnabled ? 'on' : 'off'}, Late fees ${notifSettings.lateFeeEnabled ? `${notifSettings.lateFeeMode} (${notifSettings.lateFeeValue}, grace ${notifSettings.lateFeeGraceDays} day(s))` : 'off'}.`,
         targetType: 'settings',
         targetId: 'notifications',
         targetLabel: 'Notification Settings',

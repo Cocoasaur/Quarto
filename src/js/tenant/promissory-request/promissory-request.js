@@ -313,40 +313,7 @@ function initContactNumberInput() {
   const input = document.getElementById("contactNumber");
   if (!input) return;
 
-  // Initial setting
-  if (!input.value) {
-    input.value = "+63 ";
-  } else if (!input.value.startsWith("+63 ")) {
-    input.value = "+63 " + input.value.replace(/[^0-9]/g, "");
-  }
-
-  input.addEventListener("input", (e) => {
-    let raw = input.value.replace(/[^0-9]/g, "");
-
-    // If user deleted the +63 prefix, restore it
-    if (!raw.startsWith("63")) {
-      if (raw.startsWith("0")) {
-        raw = "63" + raw.substring(1); // convert 09... to 639...
-      } else {
-        raw = "63" + raw;
-      }
-    }
-
-    // Limit to 12 digits (63 + 10 digits)
-    if (raw.length > 12) {
-      raw = raw.substring(0, 12);
-    }
-
-    // Format display
-    input.value = "+" + raw.substring(0, 2) + " " + raw.substring(2);
-  });
-
-  input.addEventListener("keydown", (e) => {
-    // Prevent deleting the '+63 ' prefix
-    if ((e.key === 'Backspace' || e.key === 'Delete') && input.selectionStart <= 4 && input.selectionEnd <= 4) {
-      e.preventDefault();
-    }
-  });
+  window.QuartoPhone?.applyPhoneInput?.(input);
 }
 
 /* -----------------------
@@ -657,7 +624,8 @@ async function handleSubmit(e) {
   const reasonCategoryRaw = document.getElementById("reasonCategory")?.value ?? "";
   const reasonCategory = normalizeReasonCategoryForStorage(reasonCategoryRaw);
   const explanation = document.getElementById("explanation")?.value?.trim() ?? "";
-  const contactNumber = document.getElementById("contactNumber")?.value?.trim() ?? "";
+  const rawContactNumber = document.getElementById("contactNumber")?.value?.trim() ?? "";
+  const contactNumber = window.QuartoPhone?.formatPhone?.(rawContactNumber) || rawContactNumber;
   const agreeTerms = document.getElementById("agreeTerms")?.checked ?? false;
 
   if (!dueAmountRaw || !originalDueDateRaw || !roomNumber || !proposedDateRaw || !reasonCategory || !explanation || !contactNumber || !agreeTerms) {
@@ -676,9 +644,8 @@ async function handleSubmit(e) {
   }
 
   // Validate contact number: must be +63 + 10 digits
-  const rawContact = contactNumber.replace(/[^0-9]/g, "");
-  if (rawContact.length !== 12 || !rawContact.startsWith("63")) {
-    notifyUser("Contact number must be a valid Philippine number (+63 followed by 10 digits).", "error");
+  if (!window.QuartoPhone?.isValidPhone?.(contactNumber)) {
+    notifyUser("Contact number must be in format +63 912 345 6789.", "error");
     return;
   }
 
@@ -802,7 +769,7 @@ document.addEventListener("DOMContentLoaded", function () {
     console.error("Firebase missing. Check that firebase-config.js loads BEFORE this script.");
   }
 
-  window.addEventListener("beforeunload", () => {
+  const cleanupRealtimePromissory = () => {
     if (typeof unsubscribeMyRequests === "function") {
       unsubscribeMyRequests();
       unsubscribeMyRequests = null;
@@ -811,5 +778,13 @@ document.addEventListener("DOMContentLoaded", function () {
       authStateUnsubscribe();
       authStateUnsubscribe = null;
     }
+  };
+
+  window.addEventListener("beforeunload", cleanupRealtimePromissory);
+  window.addEventListener("pagehide", cleanupRealtimePromissory);
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted || !window.auth?.currentUser) return;
+    startMyRequestsListener(window.auth.currentUser);
+    populateAssignedRoomForPromissory(window.auth.currentUser);
   });
 });
