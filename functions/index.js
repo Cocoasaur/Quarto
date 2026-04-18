@@ -2434,33 +2434,25 @@ function getEmailThemeForTemplate(templateKey, context = {}) {
 
   if (templateKey === "due_today") {
     return {
-      accentStart: "#d97706",
-      accentEnd: "#b45309",
+      accentStart: "#F59E0B",
+      accentEnd: "#D97706",
       badgeText: "Due Today",
     };
   }
 
   if (templateKey === "overdue_notice") {
     const overdueDays = Math.max(1, Math.floor(normalizeNumber(context.overdueDays, 1)));
-    if (overdueDays <= 7) {
-      return {
-        accentStart: "#f59e0b",
-        accentEnd: "#ea580c",
-        badgeText: `${formatDayLabel(overdueDays)} overdue`,
-      };
-    }
-
     return {
-      accentStart: "#dc2626",
-      accentEnd: "#991b1b",
+      accentStart: "#EF4444",
+      accentEnd: "#DC2626",
       badgeText: `${formatDayLabel(overdueDays)} overdue`,
     };
   }
 
   const dueInDays = Math.max(1, Math.floor(normalizeNumber(context.dueInDays, 1)));
   return {
-    accentStart: "#2563eb",
-    accentEnd: "#1d4ed8",
+    accentStart: "#3B82F6",
+    accentEnd: "#2563EB",
     badgeText: `Due in ${formatDayLabel(dueInDays)}`,
   };
 }
@@ -2536,52 +2528,38 @@ function buildReminderNotificationContent({
     notificationType = "overdue_notice";
     notificationTitle = `Payment Overdue by ${formatDayLabel(overdueDays)}`;
     notificationMessage = `You have ${chargeCount} overdue charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)}.${lateFeeTotal > 0 ? ` Current late fees: ${formatCurrencyPHP(lateFeeTotal)}.` : ""} Please settle your balance immediately.`;
-    emailTitle = "Overdue Payment Notice";
-    subject = `${propertyName} — Overdue Payment Notice (${formatDayLabel(overdueDays)})`;
+    emailTitle = `Payment Overdue — Overdue by ${formatDayLabel(overdueDays)}`;
+    subject = `${propertyName} — URGENT: Overdue Payment: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`;
     bodyLines = [
-      `Your account is currently overdue by ${formatDayLabel(overdueDays)}.`,
-      { label: "Outstanding Balance", value: formatCurrencyPHP(totalDue) },
-      { label: "Current Late Fees", value: lateFeeTotal > 0 ? formatCurrencyPHP(lateFeeTotal) : "₱0.00" },
-      { label: "Total Amount to Settle", value: formatCurrencyPHP(totalToSettle) },
-      { label: "Overdue Charges", value: String(chargeCount) },
-      ...dueRows,
+      { label: "Due Date", value: formatDateReadable(dueDate) },
+      { label: "Total Amount Due", value: formatCurrencyPHP(totalDue) },
+      { label: "Number of Charges", value: String(chargeCount) },
+      `Your payment is now overdue. Please settle immediately to avoid further penalties${lateFeePolicyText ? ` as per our policy: ${lateFeePolicyText.replace("Late fee policy: ", "")}` : "."}`,
     ];
-    if (lateFeePolicyText) {
-      bodyLines.push(lateFeePolicyText);
-    }
-    bodyLines.push("Please settle your balance as soon as possible to avoid further penalties.");
   } else if (templateKey === "due_today") {
     notificationType = "due_today_notice";
     notificationTitle = "Payment Due Today";
     notificationMessage = `You have ${chargeCount} charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)} due today.`;
-    emailTitle = "Payment Due Today";
-    subject = `${propertyName} — Payment Due Today (${formatCurrencyPHP(totalDue)})`;
+    emailTitle = "Payment Reminder — Due Today";
+    subject = `${propertyName} — Payment Due Today: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`;
     bodyLines = [
-      "This is a reminder that your payment is due today.",
-      { label: "Amount Due Today", value: formatCurrencyPHP(totalDue) },
-      { label: "Charges Due", value: String(chargeCount) },
-      ...dueRows,
+      { label: "Due Date", value: formatDateReadable(dueDate) },
+      { label: "Total Amount Due", value: formatCurrencyPHP(totalDue) },
+      { label: "Number of Charges", value: String(chargeCount) },
+      `Please settle your payment today, ${formatDateReadable(dueDate)}, to avoid penalties.`,
     ];
-    if (lateFeePolicyText) {
-      bodyLines.push(lateFeePolicyText);
-    }
-    bodyLines.push("Please settle your payment today to avoid your balance becoming overdue.");
   } else {
     notificationType = "upcoming_reminder";
     notificationTitle = `Payment Due in ${formatDayLabel(daysUntilDue)}`;
     notificationMessage = `You have ${chargeCount} charge${chargeCount === 1 ? "" : "s"} totaling ${formatCurrencyPHP(totalDue)} due in ${formatDayLabel(daysUntilDue)}.`;
-    emailTitle = "Upcoming Payment Reminder";
-    subject = `${propertyName} — Upcoming Payment Reminder (${formatDayLabel(daysUntilDue)})`;
+    emailTitle = `Payment Reminder — Due in ${formatDayLabel(daysUntilDue)}`;
+    subject = `${propertyName} — Payment Reminder: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`;
     bodyLines = [
-      `This is your scheduled reminder that payment is due in ${formatDayLabel(daysUntilDue)}.`,
-      { label: "Amount Due", value: formatCurrencyPHP(totalDue) },
-      { label: "Charges Due", value: String(chargeCount) },
-      ...dueRows,
+      { label: "Due Date", value: formatDateReadable(dueDate) },
+      { label: "Total Amount Due", value: formatCurrencyPHP(totalDue) },
+      { label: "Number of Charges", value: String(chargeCount) },
+      `Please settle your payment on or before ${formatDateReadable(dueDate)} to avoid penalties.`,
     ];
-    if (lateFeePolicyText) {
-      bodyLines.push(lateFeePolicyText);
-    }
-    bodyLines.push("Please prepare your payment before the due date to avoid overdue notices.");
   }
 
   const html = buildEmailHtml({
@@ -2962,24 +2940,55 @@ exports.checkDueReminders = onSchedule(
       let emailResult = { sent: false, error: "" };
 
       if (settings.emailEnabled !== false && tenantEmail) {
+        let emailStatus = "";
+        let accentStart = "";
+        let accentEnd = "";
+        let subtext = "";
+        let footerInstruction = "";
+
+        if (actualDays > 0) {
+          emailStatus = "Payment Reminder";
+          accentStart = "#3B82F6"; // Blue
+          accentEnd = "#2563EB";
+          subtext = `Payment Reminder — Due in ${actualDays} day${actualDays > 1 ? "s" : ""}`;
+          footerInstruction = `Please settle your payment on or before ${formatDateReadable(dueDate)} to avoid penalties.`;
+        } else if (actualDays === 0) {
+          emailStatus = "Payment Due Today";
+          accentStart = "#F59E0B"; // Orange
+          accentEnd = "#D97706";
+          subtext = "Payment Reminder — Due Today";
+          footerInstruction = `Please settle your payment today, ${formatDateReadable(dueDate)}, to avoid penalties.`;
+        } else {
+          emailStatus = "URGENT: Overdue Payment";
+          accentStart = "#EF4444"; // Red
+          accentEnd = "#DC2626";
+          const overdueDays = Math.abs(actualDays);
+          subtext = `Payment Overdue — Overdue by ${overdueDays} day${overdueDays > 1 ? "s" : ""}`;
+          
+          const penaltyRule = describeLateFeePolicy(settings);
+          footerInstruction = `Your payment is now overdue. Please settle immediately to avoid further penalties${penaltyRule ? ` as per our policy: ${penaltyRule.replace("Late fee policy: ", "")}` : "."}`;
+        }
+
         const bodyLines = [
           { label: "Due Date", value: formatDateReadable(dueDate) },
           { label: "Total Amount Due", value: formatCurrencyPHP(totalDue) },
           { label: "Number of Charges", value: String(charges.length) },
-          `Please settle your payment on or before ${formatDateReadable(dueDate)} to avoid penalties.`,
+          footerInstruction,
         ];
 
         const html = buildEmailHtml({
           propertyName,
-          title: `Payment Reminder — Due in ${reminderDays} Day${reminderDays > 1 ? "s" : ""}`,
-          greeting: `Hi ${firstName},`,
+          title: subtext,
+          greeting: `Hi ${tenantName},`,
           bodyLines,
           footerText: `This is an automated reminder from ${propertyName}. If you've already made your payment, please disregard this email.`,
+          accentStart,
+          accentEnd,
         });
 
         emailResult = await sendEmailNotification({
           to: tenantEmail,
-          subject: `${propertyName} — Payment Reminder: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`,
+          subject: `${propertyName} — ${emailStatus}: ${formatCurrencyPHP(totalDue)} due on ${formatDateReadable(dueDate)}`,
           html,
         });
 

@@ -2254,6 +2254,35 @@
                     });
                     modal.close();
                     notify('Payment marked as paid.', 'success');
+
+                    // Semi-automated payment notification (fire-and-forget)
+                    if (window.functions && paymentId) {
+                        try {
+                            const notifSettings = JSON.parse(localStorage.getItem('quarto_notification_settings') || '{}');
+                            if (notifSettings.autoNotifyOnPayment !== false) {
+                                const sendNotif = window.functions.httpsCallable('sendPaymentNotification');
+                                sendNotif({
+                                    tenantUid: payment.tenantUid,
+                                    paymentId: paymentId,
+                                    totalAmount: payment.amount,
+                                    method: method,
+                                    paidOn: paidOn,
+                                    remainingBalance: 0,
+                                    tenantStatus: 'Paid',
+                                    tenantEmail: payment.tenantEmail || '',
+                                }).then((notifResult) => {
+                                    if (notifResult?.data?.emailSent) {
+                                        console.info('Payment notification email sent to tenant.');
+                                    }
+                                }).catch((notifError) => {
+                                    console.warn('Payment notification failed (non-critical):', notifError?.message || notifError);
+                                });
+                            }
+                        } catch (notifError) {
+                            console.warn('Could not send payment notification:', notifError);
+                        }
+                    }
+
                     await refresh();
                 } catch (error) {
                     console.error('Failed to mark as paid:', error);
