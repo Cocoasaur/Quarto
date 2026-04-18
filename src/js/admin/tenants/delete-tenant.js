@@ -289,20 +289,31 @@ async function deleteTenantClientSide(tenantData) {
     }
 
     const batch = window.db.batch();
+    
+    const deletionTimestamp = getServerTimestampValue();
+    const expirationDateObj = new Date();
+    expirationDateObj.setDate(expirationDateObj.getDate() + 30);
+    const softDeletePayload = {
+        isDeleted: true,
+        deletionTimestamp,
+        expirationDate: typeof firebase !== 'undefined' && firebase?.firestore?.Timestamp
+            ? firebase.firestore.Timestamp.fromDate(expirationDateObj)
+            : expirationDateObj.toISOString()
+    };
 
     if (managedTenantRef) {
-        batch.delete(managedTenantRef);
+        batch.set(managedTenantRef, softDeletePayload, { merge: true });
     } else if (docId) {
-        batch.delete(window.db.collection('managed_tenants').doc(docId));
+        batch.set(window.db.collection('managed_tenants').doc(docId), softDeletePayload, { merge: true });
     }
 
     if (uid) {
-        batch.delete(window.db.collection('tenants').doc(uid));
-        batch.delete(window.db.collection('pendingApproval').doc(uid));
+        batch.set(window.db.collection('tenants').doc(uid), softDeletePayload, { merge: true });
+        batch.set(window.db.collection('pendingApproval').doc(uid), softDeletePayload, { merge: true });
 
         try {
             const paymentsSnap = await window.db.collection('managed_payments').where('tenantUid', '==', uid).limit(20).get();
-            paymentsSnap.forEach(doc => batch.delete(doc.ref));
+            paymentsSnap.forEach(doc => batch.set(doc.ref, softDeletePayload, { merge: true }));
         } catch (err) {
             console.warn("Could not fetch managed_payments for deletion:", err);
         }

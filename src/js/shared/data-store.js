@@ -51,6 +51,8 @@
             promissory_request: null,
             admin_notifications: null,
             pendingApproval: null,
+            managed_tenants: function(ref) { return ref.where('isDeleted', '==', false); },
+            tenants: function(ref) { return ref.where('isDeleted', '==', false); },
         },
         tenant: {
             supportTickets: function (ref, context) {

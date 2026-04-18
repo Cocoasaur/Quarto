@@ -829,7 +829,7 @@
             const rows = await ds.fetchWithTTL('managed_tenants');
             return (rows || []).map((row) => normalizeTenantRecord(row, row?.id));
         }
-        const snap = await window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get();
+        const snap = await window.db.collection('managed_tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get();
         return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
     }
 

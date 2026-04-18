@@ -91,7 +91,7 @@
                         const rows = await ds.fetchWithTTL(TENANTS_COLLECTION);
                         firestoreTenants = (rows || []).map((row) => normalizeTenantRecord(row || {}, row?.id));
                     } else {
-                        const snapshot = await window.db.collection(TENANTS_COLLECTION).orderBy('updatedAt', 'desc').limit(20).get();
+                        const snapshot = await window.db.collection(TENANTS_COLLECTION).where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get();
                         firestoreTenants = snapshot.docs.map((doc) => normalizeTenantRecord(doc.data() || {}, doc.id));
                     }
 

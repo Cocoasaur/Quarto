@@ -1436,7 +1436,7 @@
                         });
                     });
                 } else {
-                    const snap = await window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get();
+                    const snap = await window.db.collection('managed_tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get();
                     snap.docs.forEach((doc) => {
                         const data = doc.data() || {};
                     const uid = normalizeText(data.uid);

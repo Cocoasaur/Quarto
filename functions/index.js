@@ -941,10 +941,20 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true }, async (requ
     const chunkSize = 400;
     let deletedDocs = 0;
 
+    const deletionTimestamp = FieldValue.serverTimestamp();
+    const expirationDateObj = new Date();
+    expirationDateObj.setDate(expirationDateObj.getDate() + 30);
+
     for (let start = 0; start < allRefs.length; start += chunkSize) {
       const chunk = allRefs.slice(start, start + chunkSize);
       const batch = db.batch();
-      chunk.forEach((ref) => batch.delete(ref));
+      chunk.forEach((ref) => {
+        batch.set(ref, {
+          isDeleted: true,
+          deletionTimestamp,
+          expirationDate: expirationDateObj
+        }, { merge: true });
+      });
       await batch.commit();
       deletedDocs += chunk.length;
     }
@@ -3335,3 +3345,4 @@ exports.getArchivedTenantData = onCall({ region: REGION, cors: true }, async (re
     status: normalizeText(archiveData.status, 20),
   };
 });
+

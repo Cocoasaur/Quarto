@@ -1606,7 +1606,7 @@
             ]);
         } else {
             const [tenantSnap, roomSnap, paymentSnap] = await Promise.all([
-                window.db.collection('managed_tenants').orderBy('updatedAt', 'desc').limit(20).get(),
+                window.db.collection('managed_tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get(),
                 window.db.collection('rooms').orderBy('roomNumber', 'asc').limit(20).get(),
                 window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get(),
             ]);
