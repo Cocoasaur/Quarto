@@ -32,6 +32,13 @@ function notifyUser(message, type = "info") {
   console.log(String(message || ""));
 }
 
+function getErrorMessage(error, fallback = "An unexpected error occurred.") {
+  if (typeof window.getFriendlyErrorMessage === "function") {
+    return window.getFriendlyErrorMessage(error, fallback);
+  }
+  return fallback;
+}
+
 function getTenantAuditActor(user) {
   const session = window.QuartoState?.getActiveSession?.() || {};
   const tenantName = [session.firstName, session.lastName].filter(Boolean).join(" ").trim()
@@ -219,11 +226,6 @@ window.switchTicketTab = switchTicketTab;
 function startMyTicketsListener(user) {
   if (!window.db) return;
 
-  if (typeof unsubscribeMyTickets === "function") {
-    unsubscribeMyTickets();
-    unsubscribeMyTickets = null;
-  }
-
   const dataStore = window.QuartoDataStore;
   const applyTicketRows = (rows) => {
     myTickets = (Array.isArray(rows) ? rows : [])
@@ -233,61 +235,26 @@ function startMyTicketsListener(user) {
     renderMyTickets();
   };
 
-  if (dataStore?.subscribe && dataStore?.getData) {
-    usingFallbackMyTicketsQuery = false;
-    applyTicketRows(dataStore.getData(SUPPORT_TICKETS_COLLECTION));
-    unsubscribeMyTickets = dataStore.subscribe(SUPPORT_TICKETS_COLLECTION, applyTicketRows);
+  if (dataStore?.fetchWithTTL) {
+    dataStore.fetchWithTTL(SUPPORT_TICKETS_COLLECTION).then(applyTicketRows).catch(err => {
+      console.error("Failed to fetch My Tickets:", err);
+      notifyUser(getErrorMessage(err, "Could not load your tickets."), "error");
+    });
     return;
   }
 
-  const bindSortedQuery = () =>
-    window.db
-      .collection(SUPPORT_TICKETS_COLLECTION)
-      .where("tenantID", "==", user.uid)
-      .orderBy("createdAt", "desc")
-      .onSnapshot(
-        (snap) => {
-          myTickets = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-          updateTicketCount();
-          renderMyTickets();
-        },
-        (err) => {
-          const isMissingIndex =
-            err?.code === "failed-precondition" || /index/i.test(String(err?.message || ""));
-          if (isMissingIndex && !usingFallbackMyTicketsQuery) {
-            usingFallbackMyTicketsQuery = true;
-            console.warn("Missing composite index for My Tickets query. Falling back to client-side sort.", err);
-            if (typeof unsubscribeMyTickets === "function") {
-              unsubscribeMyTickets();
-            }
-            unsubscribeMyTickets = bindFallbackQuery();
-            return;
-          }
-          console.error("My Tickets listener error:", err);
-          notifyUser("Failed to load My Tickets. Check console (F12) for Firestore index/rules error.", "error");
-        }
-      );
-
-  const bindFallbackQuery = () =>
-    window.db
-      .collection(SUPPORT_TICKETS_COLLECTION)
-      .where("tenantID", "==", user.uid)
-      .onSnapshot(
-        (snap) => {
-          myTickets = snap.docs
-            .map((doc) => ({ id: doc.id, ...doc.data() }))
-            .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-          updateTicketCount();
-          renderMyTickets();
-        },
-        (err) => {
-          console.error("My Tickets fallback listener error:", err);
-          notifyUser("Failed to load My Tickets. Check console (F12) for Firestore rules error.", "error");
-        }
-      );
-
-  usingFallbackMyTicketsQuery = false;
-  unsubscribeMyTickets = bindSortedQuery();
+  // Fallback: One-time fetch if DataStore is unavailable
+  window.db
+    .collection(SUPPORT_TICKETS_COLLECTION)
+    .where("tenantID", "==", user.uid)
+    .get()
+    .then((snap) => {
+      applyTicketRows(snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+    })
+    .catch((err) => {
+      console.error("My Tickets fetch error:", err);
+      notifyUser(getErrorMessage(err, "Failed to load My Tickets."), "error");
+    });
 }
 
 /* -----------------------
@@ -453,7 +420,7 @@ async function cancelTenantTicket(ticketId) {
     if (activeTicketId === ticketId) closeTicketDetailsModal();
   } catch (err) {
     console.error("Ticket cancellation failed:", err);
-    notifyUser("Ticket cancellation failed. Check Firestore rules.", "error");
+    notifyUser(getErrorMessage(err, "Ticket cancellation failed."), "error");
   }
 }
 
@@ -488,7 +455,7 @@ async function handleTicketSubmit(event) {
   event.preventDefault();
 
   if (!window.auth || !window.db) {
-    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
+    notifyUser("Support tickets are unavailable right now. Please try again.", "error");
     return;
   }
 
@@ -537,6 +504,7 @@ async function handleTicketSubmit(event) {
       emailAddress,
       detailedDescription,
       status: "pending",
+      isDeleted: false,
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     };
 
@@ -564,7 +532,7 @@ async function handleTicketSubmit(event) {
     openTicketSubmitSuccessModal();
   } catch (err) {
     console.error("Ticket submit failed:", err);
-    notifyUser("Ticket submit failed. Check console (F12) for Firestore rules/index errors.", "error");
+    notifyUser(getErrorMessage(err, "Ticket submit failed. Please try again."), "error");
   }
 }
 

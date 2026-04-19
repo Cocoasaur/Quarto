@@ -165,14 +165,16 @@
 .btn-card-action {
     flex: 1;
     border: none;
-    padding: 8px;
+    padding: 9px 12px;
     border-radius: 6px;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     color: white;
-    font-size: 1rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    line-height: 1.2;
     transition: opacity 0.2s;
 }
 

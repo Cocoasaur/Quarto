@@ -338,30 +338,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         };
 
         authUnsubscribe = window.auth.onAuthStateChanged((user) => {
-            if (unsubscribe) {
-                unsubscribe();
-                unsubscribe = null;
-            }
-
             if (user && user.uid) {
-                unsubscribe = window.db.collection('tenants').doc(user.uid).onSnapshot((doc) => {
-                    // If the doc is deleted entirely
-                    if (!doc.exists) {
-                        handleLogout();
-                    } else {
-                        // Or if the approval state changes to rejected
-                        const data = doc.data() || {};
-                        if (data.approvalState === 'rejected') {
-                            handleLogout();
-                        }
-                    }
-                }, (error) => {
-                    console.warn("Realtime access guard error:", error);
-                    // If the user loses read access to their own doc, they are likely deleted
-                    if (error.code === 'permission-denied') {
-                        handleLogout();
-                    }
-                });
+                // Live access guard removed to reduce background reads.
+                // Access is still checked on page load and interaction.
             }
         });
 
@@ -472,6 +451,21 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Dispatch Event
         window.dispatchEvent(new Event('layout-ready'));
+
+        // ── Security Lockdown Handler ──────────────────────────
+        window.addEventListener('quarto:security-lockdown', () => {
+            console.warn('Security lockdown triggered. Redirecting to sign-in.');
+            if (state?.clearActiveSession) {
+                state.clearActiveSession();
+            }
+            if (window.auth) {
+                window.auth.signOut().finally(() => {
+                    window.location.href = '../auth/sign-in.html?reason=disabled';
+                });
+            } else {
+                window.location.href = '../auth/sign-in.html?reason=disabled';
+            }
+        });
 
     } catch (error) {
         console.error('Error initializing layout:', error);

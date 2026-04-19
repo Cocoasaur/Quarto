@@ -575,7 +575,7 @@ function bindEvents() {
 function init() {
   if (!window.db) {
     console.error("window.db missing. Check firebase-config.js");
-    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
+    notifyUser("Promissory requests are unavailable right now. Please try again.", "error");
     return;
   }
 

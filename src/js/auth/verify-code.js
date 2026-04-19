@@ -34,7 +34,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function translateAuthError(error) {
-        if (!error || !error.code) return String(error?.message || 'An unexpected error occurred.');
+        if (window.QuartoAuth?.getFriendlyAuthErrorMessage) {
+            return window.QuartoAuth.getFriendlyAuthErrorMessage(error, 'An unexpected error occurred.');
+        }
+        if (!error || !error.code) return 'An unexpected error occurred.';
         switch (error.code) {
             case 'auth/user-token-expired':
                 return 'Your session has expired for security reasons. Please click "Back to Sign In" to log in again.';
@@ -43,8 +46,7 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'auth/network-request-failed':
                 return 'Network error. Please check your internet connection.';
             default:
-                let msg = error.message;
-                return msg.replace(/^Firebase:\s*/i, '').replace(/\s*\([^)]+\)\.?$/, '');
+                return 'An unexpected error occurred. Please try again.';
         }
     }
 
@@ -495,6 +497,13 @@ document.addEventListener('DOMContentLoaded', () => {
             // Check existing tenant doc
             const tenantDoc = await window.db.collection('tenants').doc(user.uid).get();
             const tenantData = tenantDoc.exists ? (tenantDoc.data() || {}) : {};
+
+            // Security Lockdown check: if user is deleted, block access immediately
+            if (tenantData.isDeleted === true) {
+                await redirectRejectedTenant(user, 'This account has been deactivated. Please contact support.');
+                return;
+            }
+
             const approvalStateFromDoc = normalizeApprovalState(tenantData.approvalState);
 
             if (approvalStateFromDoc === 'approved') {
@@ -575,6 +584,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         } catch (error) {
             console.error('Error fetching user role:', error);
+            if (isPermissionDeniedError(error)) {
+                await redirectRejectedTenant(user, 'Access denied. Your account may be deactivated.');
+                return;
+            }
             notifyUser('Could not complete verification flow. Please try again.', 'error');
         }
     }

@@ -202,7 +202,7 @@
     window.showRecordPaymentModal = function (tenantData) {
         const tenantUid = normalizeText(tenantData?.uid);
         if (!tenantUid) {
-            notify('Tenant UID is required before recording payments.', 'error');
+            notify('Tenant account information is incomplete.', 'error');
             return;
         }
 
@@ -338,7 +338,10 @@
                     }
                 } catch (error) {
                     console.error('Record payment failed:', error);
-                    notify('Failed to post payment: ' + (error.message || 'Unknown error'), 'error');
+                    const safeMessage = typeof window.getFriendlyErrorMessage === 'function'
+                        ? window.getFriendlyErrorMessage(error, 'Failed to post payment. Please try again.')
+                        : 'Failed to post payment. Please try again.';
+                    notify(safeMessage, 'error');
                 } finally {
                     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Post Payment'; }
                 }

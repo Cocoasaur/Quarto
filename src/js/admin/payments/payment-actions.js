@@ -270,21 +270,10 @@
     }
 
     function getErrorMessage(error) {
-        const code = normalizeText(error?.code);
-        const message = normalizeText(error?.message) || 'Unknown error';
-        const details = (() => {
-            const raw = error?.details;
-            if (typeof raw === 'string') return raw.trim();
-            if (raw == null) return '';
-            try {
-                return JSON.stringify(raw);
-            } catch (_) {
-                return '';
-            }
-        })();
-
-        const merged = details ? `${message} | details: ${details}` : message;
-        return code ? `${code}: ${merged}` : merged;
+        if (typeof window.getFriendlyErrorMessage === 'function') {
+            return window.getFriendlyErrorMessage(error, 'An unexpected error occurred. Please try again.');
+        }
+        return 'An unexpected error occurred. Please try again.';
     }
 
     async function requireAdminActor() {
@@ -555,7 +544,7 @@
                     }
                 } catch (error) {
                     console.error('Void payment client flow failed:', error);
-                    notify(`Failed to void payment: ${getErrorMessage(error)}`, 'error');
+                    notify(getErrorMessage(error), 'error');
                 } finally {
                     if (confirmBtn) {
                         confirmBtn.disabled = false;

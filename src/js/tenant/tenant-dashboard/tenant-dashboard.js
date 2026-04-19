@@ -64,6 +64,15 @@ function serializeFirestoreValue(value) {
     return value;
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function getSnapshotCacheKey(prefix, identity) {
     return `${prefix}${String(identity || '').trim()}`;
 }
@@ -120,6 +129,18 @@ async function fetchWithTTL({ cacheKey, fallback, fetcher, label, ttlMs = TENANT
         const value = await fetcher();
         return saveSnapshotCache(cacheKey, value ?? fallback);
     } catch (error) {
+        const isPermissionError = error && (error.code === 'permission-denied' || String(error).includes('permission'));
+        if (isPermissionError) {
+            console.warn(`Permission denied for ${label || cacheKey}. Clearing cache.`);
+            localStorage.removeItem(cacheKey);
+            // Only trigger lockdown for the tenant profile itself (critical).
+            // Non-critical fetches (payments, announcements) should not sign out.
+            const isCritical = (label || '').includes('tenant profile');
+            if (isCritical) {
+                window.dispatchEvent(new CustomEvent('quarto:security-lockdown'));
+            }
+            throw error;
+        }
         console.warn(`Could not load ${label || cacheKey}. Using cached value if available.`, error);
         return cached.value;
     }
@@ -236,10 +257,22 @@ async function fetchTenantData(user) {
                 return fallback;
             }
 
+            const profileData = tenantSnap.data() || {};
+            if (profileData.isDeleted === true) {
+                console.warn('Tenant account is archived/deleted. Revoking access.');
+                if (window.QuartoState?.clearActiveSession) {
+                    window.QuartoState.clearActiveSession();
+                }
+                window.auth.signOut().finally(() => {
+                    window.location.href = '../auth/sign-in.html?reason=disabled';
+                });
+                return null;
+            }
+
             const profile = {
                 uid,
                 email,
-                ...serializeFirestoreValue(tenantSnap.data() || {}),
+                ...serializeFirestoreValue(profileData),
             };
 
             dashboardState?.upsertTenantProfile?.(uid, profile);
@@ -250,6 +283,9 @@ async function fetchTenantData(user) {
 
 function normalizeFlatPaymentDoc(raw, id = '') {
     const amount = Math.max(0, Number(raw?.amount || 0));
+    const amountPaid = Math.max(0, Number(raw?.amountPaid ?? (String(raw?.status).toLowerCase() === 'paid' ? amount : 0)));
+    const balance = Math.max(0, Number(raw?.balance ?? (amount - amountPaid)));
+
     const payment = {
         id: String(raw?.id || id || '').trim(),
         tenantUid: String(raw?.tenantUid || '').trim(),
@@ -257,6 +293,8 @@ function normalizeFlatPaymentDoc(raw, id = '') {
         tenantName: String(raw?.tenantName || raw?.tenant || '').trim(),
         room: String(raw?.room || '').trim(),
         amount,
+        amountPaid,
+        balance,
         totalAmount: amount,
         dueDate: toYmd(raw?.dueDate),
         paidOn: toYmd(raw?.paidOn),
@@ -266,6 +304,10 @@ function normalizeFlatPaymentDoc(raw, id = '') {
         referenceNumber: String(raw?.referenceNumber || '').trim(),
         notes: String(raw?.notes || '').trim(),
     };
+
+    if (payment.status !== 'Paid' && payment.balance <= 0) {
+        payment.status = 'Paid';
+    }
 
     if (payment.status !== 'Paid' && typeof paymentStatusEngine?.derivePaymentStatus === 'function') {
         const todayYmd = typeof paymentStatusEngine?.getCurrentYmdInTimezone === 'function'
@@ -280,7 +322,9 @@ function normalizeFlatPaymentDoc(raw, id = '') {
 function buildRecentPayments(payments) {
     return sortPayments(
         (payments || []).filter((payment) => {
-            return String(payment?.status || '').toLowerCase() === 'paid' && Boolean(payment?.paidOn);
+            const status = String(payment?.status || '').toLowerCase();
+            const hasPaidAmount = Number(payment?.amountPaid || 0) > 0;
+            return (status === 'paid' || hasPaidAmount);
         })
     );
 }
@@ -488,28 +532,30 @@ function populateRecentPayments() {
     }
 
     container.innerHTML = visiblePayments.map((payment) => {
-        const statusClass = String(payment.status || '').toLowerCase();
-        const amount = Number(payment.totalAmount || 0).toLocaleString('en-PH', {
+        const amount = Number(payment.amountPaid > 0 ? payment.amountPaid : payment.amount).toLocaleString('en-PH', {
             style: 'currency',
             currency: 'PHP'
         });
-        const date = formatDate(payment.paidOn);
+        const date = formatDate(payment.paidOn || payment.updatedAt || payment.createdAt);
         const method = payment.method || 'Cash';
+        const isPartial = payment.status !== 'Paid' && payment.amountPaid > 0;
+        const statusLabel = isPartial ? `${payment.status} (Partial)` : (payment.status || 'Paid');
+        const statusClass = String(payment.status || '').toLowerCase().replace(/\s+/g, '-');
 
         return `
             <div class="payment-item">
                 <div class="payment-item-left">
                     <div class="payment-item-icon ${statusClass}">✅</div>
                     <div class="payment-item-details">
-                        <span class="payment-item-type">Payment Received</span>
+                        <span class="payment-item-type">Payment Received ${isPartial ? '<span style="font-size:10px; color:#0369a1; font-weight:800; margin-left:4px;">(PARTIAL)</span>' : ''}</span>
                         <span class="payment-item-date">${date} • ${method}</span>
                     </div>
                 </div>
                 <div class="payment-item-right">
                     <span class="payment-item-amount">${amount}</span>
-                    <span class="payment-item-status ${statusClass}">${payment.status || 'Paid'}</span>
+                    <span class="payment-item-status ${statusClass}">${escapeHtml(statusLabel)}</span>
                 </div>
-                <button type="button" class="dismiss-item-btn" data-action="dismiss-payment" data-item-id="${getPaymentDismissId(payment)}" aria-label="Dismiss payment entry">✕</button>
+                <button type="button" class="dismiss-item-btn" data-action="dismiss-payment" data-item-id="${getPaymentDismissId(payment)}" aria-label="Dismiss payment entry">Dismiss</button>
             </div>
         `;
     }).join('');
@@ -541,7 +587,7 @@ function populateAnnouncements() {
 
         return `
             <div class="announcement-item ${priorityClass}">
-                <button type="button" class="dismiss-item-btn" data-action="dismiss-announcement" data-item-id="${getAnnouncementDismissId(ann)}" aria-label="Dismiss announcement">✕</button>
+                <button type="button" class="dismiss-item-btn" data-action="dismiss-announcement" data-item-id="${getAnnouncementDismissId(ann)}" aria-label="Dismiss announcement">Dismiss</button>
                 <div class="announcement-item-header">
                     <span class="announcement-type-badge ${typeClass}">${ann.noticeType || 'General'}</span>
                     <span class="announcement-date">${date}</span>

@@ -38,6 +38,13 @@ function notifyUser(message, type = "info") {
   console.log(String(message || ""));
 }
 
+function getErrorMessage(error, fallback = "An unexpected error occurred.") {
+  if (typeof window.getFriendlyErrorMessage === "function") {
+    return window.getFriendlyErrorMessage(error, fallback);
+  }
+  return fallback;
+}
+
 function getTenantAuditActor(user) {
   const state = window.QuartoState || null;
   const session = state?.getActiveSession ? state.getActiveSession() : {};
@@ -323,11 +330,6 @@ function initContactNumberInput() {
 function startMyRequestsListener(user) {
   if (!window.db) return;
 
-  if (typeof unsubscribeMyRequests === "function") {
-    unsubscribeMyRequests();
-    unsubscribeMyRequests = null;
-  }
-
   const dataStore = window.QuartoDataStore;
   const applyRequestRows = (rows) => {
     myRequests = (Array.isArray(rows) ? rows : [])
@@ -337,60 +339,26 @@ function startMyRequestsListener(user) {
     renderMyRequests();
   };
 
-  if (dataStore?.subscribe && dataStore?.getData) {
-    usingFallbackMyRequestsQuery = false;
-    applyRequestRows(dataStore.getData("promissory_request"));
-    unsubscribeMyRequests = dataStore.subscribe("promissory_request", applyRequestRows);
+  if (dataStore?.fetchWithTTL) {
+    dataStore.fetchWithTTL("promissory_request").then(applyRequestRows).catch(err => {
+      console.error("Failed to fetch My Requests:", err);
+      notifyUser(getErrorMessage(err, "Could not load your requests."), "error");
+    });
     return;
   }
 
-  const bindSortedQuery = () =>
-    window.db
-      .collection("promissory_request")
-      .where("tenantID", "==", user.uid)
-      .orderBy("createdAt", "desc")
-      .onSnapshot(
-        (snap) => {
-          myRequests = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          updateMyRequestBadge();
-          renderMyRequests();
-        },
-        (err) => {
-          const isMissingIndex = err?.code === "failed-precondition";
-          if (isMissingIndex && !usingFallbackMyRequestsQuery) {
-            usingFallbackMyRequestsQuery = true;
-            console.warn("Missing composite index for My Requests query. Falling back to client-side sort.", err);
-            if (typeof unsubscribeMyRequests === "function") {
-              unsubscribeMyRequests();
-            }
-            unsubscribeMyRequests = bindFallbackQuery();
-            return;
-          }
-          console.error("My Requests listener error:", err);
-          notifyUser("Failed to load My Requests. Check console (F12) for Firestore index/rules error.", "error");
-        }
-      );
-
-  const bindFallbackQuery = () =>
-    window.db
-      .collection("promissory_request")
-      .where("tenantID", "==", user.uid)
-      .onSnapshot(
-        (snap) => {
-          myRequests = snap.docs
-            .map((d) => ({ id: d.id, ...d.data() }))
-            .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-          updateMyRequestBadge();
-          renderMyRequests();
-        },
-        (err) => {
-          console.error("My Requests fallback listener error:", err);
-          notifyUser("Failed to load My Requests. Check console (F12) for Firestore rules error.", "error");
-        }
-      );
-
-  usingFallbackMyRequestsQuery = false;
-  unsubscribeMyRequests = bindSortedQuery();
+  // Fallback: One-time fetch if DataStore is unavailable
+  window.db
+    .collection("promissory_request")
+    .where("tenantID", "==", user.uid)
+    .get()
+    .then((snap) => {
+      applyRequestRows(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    })
+    .catch((err) => {
+      console.error("My Requests fetch error:", err);
+      notifyUser(getErrorMessage(err, "Failed to load My Requests."), "error");
+    });
 }
 
 /* -----------------------
@@ -594,7 +562,7 @@ async function cancelTenantRequest(requestId) {
     if (activeRequestId === requestId) closeTenantDetailsModal();
   } catch (err) {
     console.error("Cancel failed:", err);
-    notifyUser("Cancel failed. Check Firestore rules (delete allowed only when status is pending).", "error");
+    notifyUser(getErrorMessage(err, "Cancel failed. Please check your connection."), "error");
   }
 }
 
@@ -606,7 +574,7 @@ async function handleSubmit(e) {
   e.preventDefault();
 
   if (!window.auth || !window.db) {
-    notifyUser("Firebase not initialized. Check firebase-config.js", "error");
+    notifyUser("Promissory requests are unavailable right now. Please try again.", "error");
     return;
   }
 
@@ -677,6 +645,7 @@ async function handleSubmit(e) {
       detailedExplaination: explanation,
 
       status: "pending",
+      isDeleted: false,
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     };
 
@@ -706,7 +675,7 @@ async function handleSubmit(e) {
     openSubmitSuccessModal();
   } catch (err) {
     console.error("Submit failed:", err);
-    notifyUser("Submit failed. Check console (F12) for Firestore rules/index errors.", "error");
+    notifyUser(getErrorMessage(err, "Submit failed. Please try again."), "error");
   }
 }
 

@@ -11,24 +11,17 @@
     display: inline-block;
 }
 
-.status-badge.active {
-    background: #d1fae5;
-    color: #065f46;
-}
-
-.status-badge.paid {
+.status-badge.active, .status-badge.paid {
     background: #d1fae5;
     color: #065f46;
 }
 
 .status-badge.overdue {
     background-color: #fce8e6;
-    /* Light Red */
     color: #d93025;
-    /* Dark Red */
 }
 
-.status-badge.unpaid {
+.status-badge.unpaid, .status-badge.pending {
     background-color: #fef7e0;
     color: #a16207;
 }
@@ -36,13 +29,6 @@
 .status-badge.partially-paid {
     background-color: #fef3c7;
     color: #92400e;
-}
-
-.status-badge.pending {
-    background-color: #fef7e0;
-    /* Light Orange */
-    color: #f9ab00;
-    /* Dark Orange */
 }
 
 .tenant-status-stack {
@@ -61,44 +47,37 @@
     display: inline-block;
 }
 
-.downpayment-badge.paid,
-.downpayment-badge.exempt {
+.downpayment-badge.paid, .downpayment-badge.exempt {
     background: #d1fae5;
     color: #065f46;
 }
 
-.downpayment-badge.pending,
-.downpayment-badge.missing {
+.downpayment-badge.pending, .downpayment-badge.missing {
     background: #fef3c7;
     color: #92400e;
-}
-
-.downpayment-badge.partially-paid {
-    background: #fde68a;
-    color: #7c2d12;
-}
-
-.downpayment-badge.overdue {
-    background: #fee2e2;
-    color: #991b1b;
 }
 
 /* Action Buttons */
 .actions {
     display: flex;
-    gap: 8px;
+    gap: 12px;
+    flex-wrap: nowrap;
+    min-width: max-content;
 }
 
 .btn-action {
-    width: 36px;
-    height: 36px;
+    min-height: 38px;
     border: none;
     border-radius: 8px;
     cursor: pointer;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 16px;
+    padding: 0 16px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
     transition: all 0.2s;
 }
 
@@ -117,12 +96,10 @@
     color: white;
 }
 
-.btn-action.check {
-    background: #10b981;
-    color: white;
+.btn-action:hover {
+    opacity: 0.9;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
-.btn-action:hover {
-    opacity: 0.8;
-    transform: scale(1.05);
-}
+

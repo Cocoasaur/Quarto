@@ -263,11 +263,11 @@ window.showNotification = function (message, type = 'info', options = {}) {
                 background:transparent;
                 cursor:pointer;
                 color:${tone.color};
-                font-size:16px;
+                font-size:12px;
                 font-weight:700;
-                line-height:1;
-                padding:0;
-            ">&times;</button>
+                line-height:1.2;
+                padding:4px 0;
+            ">Dismiss</button>
         </div>
     `;
 
@@ -289,6 +289,62 @@ window.showNotification = function (message, type = 'info', options = {}) {
     const dismissBtn = toast.querySelector('button');
     dismissBtn?.addEventListener('click', dismiss);
     window.setTimeout(dismiss, autoHideMs);
+};
+
+/**
+ * Maps technical Firestore/Firebase error codes to user-friendly messages.
+ * @param {any} error The error object or string.
+ * @param {string} fallback A fallback message if no mapping is found.
+ */
+window.getFriendlyErrorMessage = function (error, fallback = 'Action failed. Please try again.') {
+    if (!error) return fallback;
+
+    if (error && error.isUserFacing && typeof error.message === 'string' && error.message.trim()) {
+        return error.message.trim();
+    }
+
+    // Handle strings
+    if (typeof error === 'string') {
+        const lower = error.toLowerCase();
+        if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+            return 'You do not have permission to perform this action.';
+        }
+        if (lower.includes('not-found')) {
+            return 'The requested record was not found.';
+        }
+        if (lower.includes('already-exists')) {
+            return 'This record already exists.';
+        }
+        if (lower.includes('unavailable')) {
+            return 'The service is temporarily unavailable. Please check your connection.';
+        }
+        if (lower.includes('network')) {
+            return 'Network error. Please check your connection and try again.';
+        }
+        if (lower.includes('timeout') || lower.includes('deadline-exceeded')) {
+            return 'The request timed out. Please try again.';
+        }
+        if (lower.includes('too-many-requests')) {
+            return 'Too many attempts were made. Please try again later.';
+        }
+        return fallback;
+    }
+
+    // Handle Firebase error objects
+    const code = String(error.code || '').toLowerCase();
+    const mappings = {
+        'permission-denied': 'You do not have permission to perform this action.',
+        'unauthenticated': 'Your session has expired. Please sign in again.',
+        'already-exists': 'This record already exists.',
+        'not-found': 'The requested record was not found.',
+        'resource-exhausted': 'System quota exceeded. Please try again later.',
+        'failed-precondition': 'The action could not be completed due to current system state.',
+        'unavailable': 'The service is temporarily unavailable. Please check your connection.',
+        'deadline-exceeded': 'The request timed out. Please try again.',
+        'cancelled': 'The action was cancelled.',
+    };
+
+    return mappings[code] || fallback;
 };
 
 /**

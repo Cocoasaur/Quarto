@@ -497,6 +497,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         try {
+            // Force token refresh to ensure Firestore recognizes the email_verified claim immediately
+            await user.getIdToken(true);
+
             const [adminDoc, tenantDoc, pendingDocInitial] = await Promise.all([
                 window.db.collection('admins').doc(user.uid).get(),
                 window.db.collection('tenants').doc(user.uid).get(),

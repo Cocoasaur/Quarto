@@ -37,39 +37,66 @@
             </div>
         </div>
 
-        <div class="search-filter-bar">
-            <input type="text" id="searchTenants" placeholder="Search tenants by name, email, or room...">
-            <select id="filterRoom" aria-label="filter">
-                <option value="all">All Rooms</option>
-            </select>
+        <div class="tenants-section">
+            <h2 class="section-title">Active Tenants</h2>
+            <div class="search-filter-bar">
+                <input type="text" id="searchTenants" placeholder="Search tenants by name, email, or room...">
+                <select id="filterRoom" aria-label="filter">
+                    <option value="all">All Rooms</option>
+                </select>
+                <button type="button" id="refreshTenantsBtn" class="audit-refresh-btn" onclick="window.refreshTenants()">Refresh</button>
+            </div>
+
+            <div class="tenants-table-container">
+                <table class="data-table" id="tenantsTable">
+                    <thead>
+                        <tr>
+                            <th>Tenant</th>
+                            <th>Room</th>
+                            <th>Monthly Rent</th>
+                            <th>Check In Date</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tenantsTableBody">
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="tenants-pagination">
+                <button type="button" id="tenantsPrevBtn" class="pagination-btn" disabled>Previous</button>
+                <span id="tenantsPaginationLabel" class="pagination-label">Loading...</span>
+                <button type="button" id="tenantsNextBtn" class="pagination-btn" disabled>Next</button>
+            </div>
         </div>
 
-        <div class="tenants-table-container">
-            <table class="data-table" id="tenantsTable">
-                <thead>
-                    <tr>
-                        <th>Tenant</th>
-                        <th>Room</th>
-                        <th>Monthly Rent</th>
-                        <th>Check In Date</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody id="tenantsTableBody">
-                </tbody>
-            </table>
-        </div>
-
-        <div class="tenants-pagination">
-            <button type="button" id="tenantsPrevBtn" class="pagination-btn" disabled>Previous</button>
-            <span id="tenantsPaginationLabel" class="pagination-label">Loading...</span>
-            <button type="button" id="tenantsNextBtn" class="pagination-btn" disabled>Next</button>
+        <div class="archived-section" style="margin-top: 60px;">
+            <h2 class="section-title">Archived Tenants</h2>
+            <p class="section-subtitle">Tenants deleted in the last 30 days. You can restore them before they are permanently removed.</p>
+            
+            <div class="tenants-table-container archived-container" style="height: auto; max-height: 400px; margin-top: 20px;">
+                <table class="data-table" id="archivedTable">
+                    <thead>
+                        <tr>
+                            <th>Tenant</th>
+                            <th>Room</th>
+                            <th>Deleted On</th>
+                            <th>Expires On</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="archivedTableBody">
+                        <tr><td colspan="5" style="text-align:center; padding: 40px;">Loading archived tenants...</td></tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </main>
 
 
     <script src="../js/components/modal.js"></script>
     <script src="../js/admin/tenants/render-tenants.js"></script>
+    <script src="../js/admin/tenants/archived-tenants.js"></script>
     <script src="../js/admin/tenants/pending-approvals.js"></script>
     <script src="../js/admin/tenants/search-tenant.js"></script>
     <script src="../js/admin/tenants/view-tenant.js"></script>
@@ -79,6 +106,7 @@
     <script src="../js/admin/payments/payments-simplified.js"></script>
     <script src="../js/admin/tenants/record-payment.js"></script>
     <script src="../js/admin/tenants/send-notice.js"></script>
+    <script src="../js/admin/tenants/archived-tenants.js"></script>
 
     <!-- Firebase SDKs -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>

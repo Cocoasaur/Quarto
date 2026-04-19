@@ -57,12 +57,13 @@
 
         <div class="search-filter-bar">
             <input type="text" id="searchPayments" placeholder="Search tenants by name, email, or room...">
-            <select id="filterStatus" aria-label="filter">
-                <option value="all">All Tenants</option>
+            <select id="filterPaymentsStatus" aria-label="filter status">
+                <option value="all">All Status</option>
                 <option value="pending">Pending</option>
                 <option value="overdue">Overdue</option>
                 <option value="paid">Paid</option>
             </select>
+            <button type="button" id="refreshPaymentsBtn" class="audit-refresh-btn" onclick="window.refreshPayments()">Refresh</button>
         </div>
 
         <div class="payments-table-container">

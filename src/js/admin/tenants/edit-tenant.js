@@ -652,7 +652,12 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
         leaseEnd,
         duration,
         rent,
-        updatedAt
+        updatedAt,
+        uid: tenantUid,
+        email: nextTenant?.email || previousTenant?.email || '',
+        firstName: nextTenant?.firstName || previousTenant?.firstName || '',
+        lastName: nextTenant?.lastName || previousTenant?.lastName || '',
+        isDeleted: false
     };
     if (roomReceiptTransition) managedPayload.roomReceiptTransition = roomReceiptTransition;
     else if (roomChanged) managedPayload.roomReceiptTransition = null;
@@ -672,7 +677,16 @@ async function persistTenantEditToFirestore(previousTenant, nextTenant) {
             leaseEnd,
             duration,
             rent,
-            updatedAt
+            updatedAt,
+            // Self-repairing fields: If the tenant profile was accidentally deleted,
+            // this ensures the newly created stub has all required security fields to prevent lockouts.
+            uid: tenantUid,
+            email: nextTenant?.email || previousTenant?.email || '',
+            firstName: nextTenant?.firstName || previousTenant?.firstName || '',
+            lastName: nextTenant?.lastName || previousTenant?.lastName || '',
+            approvalState: "approved",
+            isDeleted: false,
+            role: "tenant"
         };
         if (roomReceiptTransition) tenantPayload.roomReceiptTransition = roomReceiptTransition;
         else if (roomChanged) tenantPayload.roomReceiptTransition = null;

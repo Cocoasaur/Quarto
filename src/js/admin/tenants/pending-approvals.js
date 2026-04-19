@@ -468,9 +468,23 @@
                 const existingData = existingDoc.data() || {};
                 managedDocId = String(existingDoc.id || '').trim();
                 managedTenantId = Number(existingData.id || managedDocId || 0) || Date.now();
+            } else if (email) {
+                // Also check by email in case the uid field differs
+                const emailSnap = await window.db
+                    .collection(MANAGED_TENANTS_COLLECTION)
+                    .where('email', '==', email)
+                    .limit(1)
+                    .get();
+
+                if (!emailSnap.empty) {
+                    const emailDoc = emailSnap.docs[0];
+                    const emailData = emailDoc.data() || {};
+                    managedDocId = String(emailDoc.id || '').trim();
+                    managedTenantId = Number(emailData.id || managedDocId || 0) || Date.now();
+                }
             }
         } catch (error) {
-            console.warn('Could not query existing managed_tenants by uid:', error);
+            console.warn('Could not query existing managed_tenants:', error);
         }
 
         if (!managedDocId) {
@@ -495,7 +509,8 @@
             room: '',
             status: 'No Status',
             uid: tenantUid,
-            updatedAt: now
+            updatedAt: now,
+            isDeleted: false
         };
 
         await window.db.collection(MANAGED_TENANTS_COLLECTION).doc(managedDocId).set(payload, { merge: true });
@@ -537,7 +552,8 @@
             createdAt: record?.createdAt || now,
             updatedAt: now,
             approvedAt: now,
-            approvedBy: String(window.auth?.currentUser?.uid || '').trim()
+            approvedBy: String(window.auth?.currentUser?.uid || '').trim(),
+            isDeleted: false
         };
 
         const tenantRef = window.db.collection(TENANTS_COLLECTION).doc(tenantUid);
@@ -565,15 +581,36 @@
                 });
             } catch (error) {
                 const message = getCallableErrorMessage(error);
-                console.warn(`approvePendingApplication failed: ${message}. Falling back to direct Firestore flow.`);
+                console.warn(`approvePendingApplication failed: ${message}. Checking if server already approved...`);
+
+                // ── Guard: Check if the Cloud Function ALREADY approved on the server ──
+                // The function may have succeeded in Firestore but failed returning the
+                // HTTP response (e.g. IAM / timeout). Don't create duplicates.
+                let alreadyApproved = false;
                 try {
-                    await approvePendingDirect(record);
-                } catch (directError) {
-                    const directMessage = getCallableErrorMessage(directError);
-                    throw new Error(
-                        `approvePendingApplication failed: ${message}. Direct fallback failed: ${directMessage}. ` +
-                        'If this is permission-denied, allow admin create on /tenants/{tenantId} in Firestore rules.'
-                    );
+                    const tenantUid = getTenantUidFromRecord(record);
+                    if (tenantUid) {
+                        const tenantSnap = await window.db.collection(TENANTS_COLLECTION).doc(tenantUid).get();
+                        if (tenantSnap.exists && tenantSnap.data()?.approvalState === 'approved') {
+                            alreadyApproved = true;
+                        }
+                    }
+                } catch (checkError) {
+                    console.warn('Could not verify server-side approval status:', checkError);
+                }
+
+                if (alreadyApproved) {
+                    console.info('Tenant already approved on server. Skipping fallback to avoid duplicates.');
+                } else {
+                    try {
+                        await approvePendingDirect(record);
+                    } catch (directError) {
+                        const directMessage = getCallableErrorMessage(directError);
+                        throw new Error(
+                            `approvePendingApplication failed: ${message}. Direct fallback failed: ${directMessage}. ` +
+                            'If this is permission-denied, allow admin create on /tenants/{tenantId} in Firestore rules.'
+                        );
+                    }
                 }
             }
         }
@@ -691,7 +728,7 @@
                 try {
                     await rejectPendingDirect(record);
                     notify(
-                        'Application rejected. Note: the user\'s login account could not be removed automatically — please delete it manually from Firebase Console if needed.',
+                        'Application rejected. The user account may still need manual review.',
                         'warning'
                     );
                 } catch (directError) {
@@ -741,7 +778,7 @@
 
     function openPendingApprovalsModal() {
         if (typeof window.Modal !== 'function') {
-            notify('Modal component not available.', 'error');
+            notify('Unable to open this dialog right now.', 'error');
             return;
         }
 
@@ -808,7 +845,10 @@
                 }
             } catch (error) {
                 console.error('Pending approval action failed:', error);
-                notify(String(error?.message || 'Action failed. Check console for details.'), 'error');
+                const msg = typeof window.getFriendlyErrorMessage === 'function'
+                    ? window.getFriendlyErrorMessage(error, 'Action failed. Please try again.')
+                    : 'Action failed. Please try again.';
+                notify(msg, 'error');
             } finally {
                 actionButton.disabled = false;
             }

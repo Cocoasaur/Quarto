@@ -152,17 +152,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (loginForm.dataset.quartoInit === '1') return;
         loginForm.dataset.quartoInit = '1';
 
-        // Prevent autofill and clear inputs on load
-        window.addEventListener('pageshow', () => {
-            setTimeout(() => {
-                emailInput.value = '';
-                passwordInput.value = '';
-            }, 50);
-        });
-
         // Set attributes to discourage autofill
         emailInput.setAttribute('autocomplete', 'off');
-        passwordInput.setAttribute('autocomplete', 'new-password');
+        passwordInput.setAttribute('autocomplete', 'current-password');
 
         // Role toggle behavior
         function syncForgotPasswordLink(selectedRole) {
@@ -238,7 +230,8 @@ document.addEventListener('DOMContentLoaded', () => {
             signInBtn.textContent = 'Signing in...';
 
             try {
-                const userCredential = await auth.signInWithEmailAndPassword(emailInput.value.trim(), passwordInput.value);
+                const email = emailInput.value.trim().toLowerCase();
+                const userCredential = await auth.signInWithEmailAndPassword(email, passwordInput.value);
                 const user = userCredential.user;
 
                 if (!user.emailVerified) {
@@ -266,6 +259,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         window.location.href = '../admin/dashboard.html';
                     } else {
                         const tenantProfile = doc.data() || {};
+                        
+                        // NEW: Strict check for isDeleted flag
+                        if (tenantProfile.isDeleted === true) {
+                            if (state) state.clearActiveSession();
+                            await auth.signOut();
+                            throw createUserFacingError('This account has been disabled. Please contact support.');
+                        }
+
                         const destination = getTenantDestinationPath(user, tenantProfile);
 
                         if (destination === 'rejected') {
@@ -360,20 +361,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const passwordInput = document.getElementById('regPassword');
         const confirmPasswordInput = document.getElementById('regConfirmPassword');
 
-        // Prevent autofill and clear inputs on load
-        window.addEventListener('pageshow', () => {
-            setTimeout(() => {
-                signupForm.reset();
-                [firstNameInput, lastNameInput, emailInput, phoneEl, genderInput, passwordInput, confirmPasswordInput].forEach(input => {
-                    if (input) input.value = '';
-                });
-            }, 50);
-        });
-
         // Set attributes to discourage autofill
-        [firstNameInput, lastNameInput, emailInput, phoneEl, genderInput].forEach(input => {
-            if (input) input.setAttribute('autocomplete', 'off');
-        });
+        if (firstNameInput) firstNameInput.setAttribute('autocomplete', 'off');
+        if (lastNameInput) lastNameInput.setAttribute('autocomplete', 'off');
+        if (emailInput) emailInput.setAttribute('autocomplete', 'off');
+        if (phoneEl) phoneEl.setAttribute('autocomplete', 'off');
+        if (genderInput) genderInput.setAttribute('autocomplete', 'off');
         if (passwordInput) passwordInput.setAttribute('autocomplete', 'new-password');
         if (confirmPasswordInput) confirmPasswordInput.setAttribute('autocomplete', 'new-password');
 
@@ -529,7 +522,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 submitBtn.textContent = 'Creating Account...';
 
                 try {
-                    const email = emailInput.value.trim();
+                    const email = emailInput.value.trim().toLowerCase();
                     const password = passwordInput.value;
                     const firstName = firstNameInput.value.trim();
                     const lastName = lastNameInput.value.trim();

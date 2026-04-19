@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const STRICT_SUCCESS_MESSAGE = 'If this email matches a tenant account, a reset link has been sent.';
     const FALLBACK_SUCCESS_MESSAGE = 'If this email matches an account, a reset link has been sent.';
     const RECOVERABLE_ERROR_MESSAGE = 'We could not process your request right now. Please try again.';
-    const CONTINUE_URI_ERROR_MESSAGE = 'Password reset is not fully configured yet. Add this app domain to Firebase Authentication Authorized Domains.';
+    const CONTINUE_URI_ERROR_MESSAGE = 'Password reset is unavailable right now. Please try again later.';
 
     if (!form || !emailInput || !emailError || !statusEl || !submitBtn) return;
 

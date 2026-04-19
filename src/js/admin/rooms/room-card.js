@@ -206,9 +206,9 @@
             </div>
 
             <div class="room-card-actions">
-                <button class="btn-card-action btn-view" title="View Details" onclick="viewRoomDetails('${room.id}')">👁️</button>
-                <button class="btn-card-action btn-edit" title="Edit Room" onclick="window.editRoom('${room.id}')">📝</button>
-                <button class="btn-card-action btn-delete" title="Delete Room" onclick="window.deleteRoom('${room.id}')">🗑️</button>
+                <button class="btn-card-action btn-view" title="View Details" onclick="viewRoomDetails('${room.id}')">View</button>
+                <button class="btn-card-action btn-edit" title="Edit Room" onclick="window.editRoom('${room.id}')">Edit</button>
+                <button class="btn-card-action btn-delete" title="Delete Room" onclick="window.deleteRoom('${room.id}')">Delete</button>
             </div>
         `;
 

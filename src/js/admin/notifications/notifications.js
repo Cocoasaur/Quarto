@@ -568,14 +568,10 @@
         }
     }
 
-    function startFirestoreInboxListeners() {
-        // All Firestore listeners are now managed centrally by QuartoDataStore.
-        // We subscribe to data-store events instead of creating our own onSnapshot listeners.
+    async function startFirestoreInboxListeners() {
+        // Background listeners disabled to reduce reads. Data is fetched on-demand with TTL cache.
         const ds = window.QuartoDataStore;
-        if (!ds) {
-            // Fallback: if data-store isn't loaded yet, skip — data will come from localStorage
-            return;
-        }
+        if (!ds) return;
 
         stopFirestoreInboxListeners();
 
@@ -589,58 +585,33 @@
             void maybeBackfillAnnouncementAudience();
         };
 
-        state.unsubscribeProfileUpdates = ds.subscribe('admin_notifications', (rows) => {
-            state.firestoreProfileUpdates = rows.filter((r) => r.type === 'tenant_profile_updated');
-            state.hasLoadedFirestoreProfileUpdates = true;
-            setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
-            refreshInboxData();
-        });
+        try {
+            // Use fetchWithTTL to get a snapshot from the cache (or fresh fetch if expired)
+            const [adminNotifs, profileRows, ticketRows, promissoryRows] = await Promise.all([
+                ds.fetchWithTTL('admin_notifications'),
+                ds.fetchWithTTL('tenants'),
+                ds.fetchWithTTL('supportTickets'),
+                ds.fetchWithTTL('promissory_request')
+            ]);
 
-        state.unsubscribeTenants = ds.subscribe('tenants', applyTenantRows);
-
-        state.unsubscribeSupportTickets = ds.subscribe('supportTickets', (rows) => {
-            state.firestoreTickets = rows;
-            state.hasLoadedFirestoreTickets = true;
-            refreshInboxData();
-        });
-
-        state.unsubscribePromissory = ds.subscribe('promissory_request', (rows) => {
-            state.firestorePromissory = rows;
-            state.hasLoadedFirestorePromissory = true;
-            refreshInboxData();
-        });
-
-        // Seed with whatever data-store already has cached
-        const adminNotifs = ds.getData('admin_notifications');
-        if (adminNotifs.length > 0) {
             state.firestoreProfileUpdates = adminNotifs.filter((r) => r.type === 'tenant_profile_updated');
             state.hasLoadedFirestoreProfileUpdates = true;
             setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
-        }
 
-        const tickets = ds.getData('supportTickets');
-        if (tickets.length > 0) {
-            state.firestoreTickets = tickets;
+            applyTenantRows(profileRows || []);
+
+            state.firestoreTickets = ticketRows || [];
             state.hasLoadedFirestoreTickets = true;
-        }
 
-        const promissory = ds.getData('promissory_request');
-        if (promissory.length > 0) {
-            state.firestorePromissory = promissory;
+            state.firestorePromissory = promissoryRows || [];
             state.hasLoadedFirestorePromissory = true;
-        }
 
-        // Tenant directory data is sourced from datastore cache events plus a bounded refresh.
-        const cachedTenants = ds.getData('tenants');
-        if (cachedTenants.length > 0) {
-            applyTenantRows(cachedTenants);
+            refreshInboxData();
+        } catch (error) {
+            console.warn('Could not refresh Admin Inbox data:', error);
+            // Fallback to existing cache if available
+            refreshInboxData();
         }
-
-        void ds.fetchWithTTL('tenants').then((rows) => {
-            applyTenantRows(rows || []);
-        }).catch((error) => {
-            console.warn('Could not refresh tenant directory for admin inbox:', error);
-        });
     }
 
     function resolveTicketStatus(ticket) {

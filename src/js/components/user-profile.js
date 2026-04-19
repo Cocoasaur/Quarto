@@ -7,6 +7,12 @@
         const userAvatarEl = document.querySelector('.user-profile img');
         const logoutBtn = document.getElementById('logoutBtn');
 
+        function isPermissionDeniedError(error) {
+            const code = String(error?.code || '').trim().toLowerCase();
+            const message = String(error?.message || '').trim().toLowerCase();
+            return code.includes('permission-denied') || message.includes('permission-denied');
+        }
+
         // CACHE HANDLING: Load from storage immediately
         const cachedUser = localStorage.getItem('quartoUserParams');
         if (cachedUser) {
@@ -41,13 +47,21 @@
 
                 try {
                     // Try to find user in 'admins' first
-                    let doc = await db.collection('admins').doc(user.uid).get();
+                    let doc = null;
+                    try {
+                        doc = await db.collection('admins').doc(user.uid).get();
+                    } catch (adminError) {
+                        // Ignore permission-denied for admins collection check
+                        // This is expected for tenants.
+                        console.log("Admin collection check skipped (likely tenant role)");
+                    }
+
                     let role = 'admin';
 
-                    if (!doc.exists) {
+                    if (!doc || !doc.exists) {
                         // Try 'tenants'
                         doc = await db.collection('tenants').doc(user.uid).get();
-                        if (doc.exists) {
+                        if (doc && doc.exists) {
                             role = 'tenant';
                         }
                     }
@@ -115,6 +129,29 @@
 
                 } catch (error) {
                     console.error("Error fetching user profile:", error);
+                    // Only trigger lockdown if we definitely have a permission issue on the user's own data
+                    // and we haven't already identified them as a valid user.
+                    if (isPermissionDeniedError(error)) {
+                        // Retry once after token refresh — newly approved tenants
+                        // may hit this before their auth token has propagated.
+                        let retryOk = false;
+                        try {
+                            await user.getIdToken(true);
+                            await new Promise(r => setTimeout(r, 1500));
+                            const retrySnap = await db.collection('tenants').doc(user.uid).get();
+                            if (retrySnap.exists && retrySnap.data()?.approvalState === 'approved') {
+                                retryOk = true;
+                                console.info("Retry succeeded — tenant is approved. Reloading page.");
+                                window.location.reload();
+                            }
+                        } catch (retryErr) {
+                            console.warn("Profile retry also failed:", retryErr);
+                        }
+                        if (!retryOk) {
+                            console.warn("Permission denied for user profile. Triggering security lockdown.");
+                            window.dispatchEvent(new Event('quarto:security-lockdown'));
+                        }
+                    }
                 }
 
             } else {

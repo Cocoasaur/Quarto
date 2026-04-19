@@ -56,17 +56,21 @@
         },
         tenant: {
             supportTickets: function (ref, context) {
-                return ref.where('tenantID', '==', context.uid);
+                return ref.where('tenantID', '==', context.uid).where('isDeleted', '==', false);
             },
             promissory_request: function (ref, context) {
-                return ref.where('tenantID', '==', context.uid);
+                return ref.where('tenantID', '==', context.uid).where('isDeleted', '==', false);
             },
         },
     };
 
-    // TTL cache for one-shot .get() reads (30 seconds), persisted across same-tab navigations.
-    const TTL_CACHE_MS = 30000;
+    // TTL cache for one-shot .get() reads (2 minutes), persisted across same-tab navigations.
+    const TTL_CACHE_MS = 120000;
     const FRESHNESS_STORAGE_PREFIX = 'quarto_ds_fetched_at_';
+    
+    // PRODUCTION HARDENING: Set this to true to eliminate ALL background onSnapshot listeners.
+    // This forces the entire system to use fetchWithTTL (cached one-shot reads).
+    const DISABLE_REALTIME = true; 
 
     // ── Internal State ────────────────────────────────────────
     const dataCache = {};        // collectionName → { rows: [], fetchedAt: number }
@@ -326,6 +330,14 @@
     // ── Listener Management ───────────────────────────────────
 
     function attachListener(collectionName, queryBuilder) {
+        if (DISABLE_REALTIME) {
+            // Log once for awareness in development console
+            if (!window.__QuartoDS_Realtime_Logged) {
+                console.info('[DataStore] Real-time listeners are GLOBALLY DISABLED to save reads. Using fetchWithTTL instead.');
+                window.__QuartoDS_Realtime_Logged = true;
+            }
+            return;
+        }
         if (listeners[collectionName]) return; // already attached
         if (!window.db || !window.db.collection) return;
 
@@ -352,14 +364,10 @@
                 }
                 
                 if (isFromCache) {
-                    if (readCount > 0) {
-                        console.log('%c[Local Cache] %cResolved ' + readCount + ' docs from memory (0 cost) %col: ' + collectionName, 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;');
-                    }
+                    // Cache hits are 0 cost - no log needed for production cleanup
                 } else {
                     window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + readCount;
-                    if (readCount > 0) {
-                        console.log('%c[Firestore Read] %c+' + readCount + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[onSnapshot]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
-                    }
+                    // Technical log removed to clean up interface
                 }
 
                 var rows = serializeSnapshotRows(snapshot);
@@ -560,24 +568,46 @@
             return Promise.resolve(getData(collectionName));
         }
 
-        inFlightFetches[collectionName] = fetchPage({ collectionName: collectionName, pageSize: DEFAULT_PAGE_SIZE }).then(function (page) {
+        var queryBuilder = getLiveQueryBuilder(collectionName);
+        inFlightFetches[collectionName] = fetchPage({
+            collectionName: collectionName,
+            pageSize: DEFAULT_PAGE_SIZE,
+            baseQueryBuilder: queryBuilder
+        }).then(function (page) {
             var rows = page && Array.isArray(page.rows) ? page.rows : [];
             var isFromCache = Boolean(page && page.fromCache);
 
             if (rows.length > 0) {
                 if (isFromCache) {
-                    console.log('%c[Local Cache] %cResolved ' + rows.length + ' docs from memory (0 cost) %col: ' + collectionName + ' %c[paged get()]', 'color: #4caf50; font-weight: bold;', 'color: #888;', 'color: #9c27b0;', 'color: #4caf50;');
+                    // Cache hit - 0 cost
                 } else {
                     window.__FirestoreReadCount = (window.__FirestoreReadCount || 0) + rows.length;
-                    console.log('%c[Firestore Read] %c+' + rows.length + ' %c(Total: ' + window.__FirestoreReadCount + ') %col: ' + collectionName + ' %c[paged get()]', 'color: #ff9800; font-weight: bold;', 'color: #f44336; font-weight: bold;', 'color: #2196f3;', 'color: #9c27b0;', 'color: #4caf50;');
                 }
             }
 
             setCacheAndEmit(collectionName, rows);
             return rows;
         }).catch(function (error) {
+            var isPermissionError = error && (error.code === 'permission-denied' || String(error).includes('permission'));
+            if (isPermissionError) {
+                console.warn('[DataStore] Permission Denied for ' + collectionName + '. Clearing cache.');
+                localStorage.removeItem(COLLECTION_STORAGE_PREFIX + collectionName);
+                localStorage.removeItem(FRESHNESS_STORAGE_PREFIX + collectionName);
+                delete dataCache[collectionName];
+                
+                // Only trigger lockdown for critical auth-gate collections.
+                // Non-critical collections (announcements, notifications, etc.)
+                // should NOT sign the user out — they may just be a race condition
+                // where the tenant doc hasn't fully propagated yet.
+                var criticalCollections = ['tenants', 'admins'];
+                var isCritical = criticalCollections.indexOf(collectionName) !== -1;
+                if (isCritical) {
+                    window.dispatchEvent(new CustomEvent('quarto:security-lockdown'));
+                }
+                return []; 
+            }
             console.warn('[DataStore] fetchWithTTL failed for ' + collectionName + ':', error);
-            return getData(collectionName); // fallback to cache
+            return getData(collectionName); // fallback to cache for network errors
         }).finally(function () {
             delete inFlightFetches[collectionName];
         });
@@ -594,6 +624,13 @@
 
     // ── Export ─────────────────────────────────────────────────
     window.QuartoDataStore = {
+        invalidate: function (collectionName) {
+            if (!collectionName) return;
+            delete dataCache[collectionName];
+            localStorage.removeItem(FRESHNESS_STORAGE_PREFIX + collectionName);
+            var storageKey = STORAGE_KEY_MAP[collectionName];
+            if (storageKey) localStorage.removeItem(storageKey);
+        },
         init: init,
         getData: getData,
         getAnnouncementsForTenant: getAnnouncementsForTenant,

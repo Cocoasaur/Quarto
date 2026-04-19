@@ -241,14 +241,16 @@
 }
 
 .audit-view-btn {
-    width: 36px;
-    height: 36px;
+    min-height: 36px;
     border: 1px solid #cbd5e1;
     border-radius: 10px;
     background: #ffffff;
     color: #0f172a;
     cursor: pointer;
-    font-size: 16px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 0 12px;
     transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
 }
 

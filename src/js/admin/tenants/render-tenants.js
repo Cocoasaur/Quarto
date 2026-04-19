@@ -425,9 +425,9 @@ function renderTenantsTableNow() {
             <td>${dueDateDisplay}</td>
             <td>
                 <div class="actions">
-                    <button class="btn-action view" onclick="viewTenant(this.closest('tr'))" title="View Tenant" aria-label="View Tenant">👁️</button>
-                    <button class="btn-action edit" onclick="editTenant(this.closest('tr'))" title="Edit Tenant" aria-label="Edit Tenant">✏️</button>
-                    <button class="btn-action delete" onclick="deleteTenant(this.closest('tr'))" title="Delete Tenant" aria-label="Delete Tenant">🗑️</button>
+                    <button class="btn-action view" onclick="viewTenant(this.closest('tr'))" title="View Tenant" aria-label="View Tenant">View</button>
+                    <button class="btn-action edit" onclick="editTenant(this.closest('tr'))" title="Edit Tenant" aria-label="Edit Tenant">Edit</button>
+                    <button class="btn-action delete" onclick="deleteTenant(this.closest('tr'))" title="Delete Tenant" aria-label="Delete Tenant">Delete</button>
                 </div>
             </td>
         `;
@@ -558,30 +558,21 @@ async function subscribeRealtimeTenantsTable() {
         }
         rerenderFromRealtimeState();
 
-        tenantsRealtimeState.unsubTenants = ds.subscribe('managed_tenants', (rows) => {
-            tenantsRealtimeState.rawTenants = rows.map((row) => normalizeTenantDoc(row, row.id));
-            setFallbackIndicator(false);
-            rerenderFromRealtimeState();
-        });
-
-        tenantsRealtimeState.unsubTenantProfiles = ds.subscribe('tenants', (rows) => {
-            tenantsRealtimeState.rawTenantProfiles = rows.map((row) => normalizeTenantDoc(row, row.id));
-            setFallbackIndicator(false);
-            rerenderFromRealtimeState();
-        });
-
-        tenantsRealtimeState.unsubCharges = ds.subscribe('managed_payments', (rows) => {
-            tenantsRealtimeState.charges = rows;
-            setFallbackIndicator(false);
-            rerenderFromRealtimeState();
-        });
+        // Data is fetched once with a 2-minute cache. Background listeners are disabled to reduce reads.
+        rerenderFromRealtimeState();
 
         try {
-            await Promise.all([
+            const [managedRows, profileRows, paymentRows] = await Promise.all([
                 ds.fetchWithTTL('managed_tenants'),
                 ds.fetchWithTTL('tenants'),
                 ds.fetchWithTTL('managed_payments'),
             ]);
+
+            tenantsRealtimeState.rawTenants = managedRows.map((row) => normalizeTenantDoc(row, row.id));
+            tenantsRealtimeState.rawTenantProfiles = profileRows.map((row) => normalizeTenantDoc(row, row.id));
+            tenantsRealtimeState.charges = paymentRows;
+
+            rerenderFromRealtimeState();
         } catch (error) {
             console.warn('Could not refresh tenant table data via QuartoDataStore.', error);
             if (!tenantsRealtimeState.rawTenants.length && !tenantsRealtimeState.rawTenantProfiles.length && !tenantsRealtimeState.charges.length) {
@@ -654,6 +645,35 @@ window.injectApprovedTenantLocally = function (record) {
 
 window.reloadTenantsTable = async function () {
     await subscribeRealtimeTenantsTable();
+};
+
+window.refreshTenants = async function () {
+    const refreshBtn = document.getElementById('refreshTenantsBtn');
+    if (refreshBtn) {
+        refreshBtn.classList.add('spinning');
+        refreshBtn.disabled = true;
+    }
+
+    try {
+        if (window.QuartoDataStore?.invalidate) {
+            window.QuartoDataStore.invalidate('managed_tenants');
+            window.QuartoDataStore.invalidate('tenants');
+            window.QuartoDataStore.invalidate('managed_payments');
+        }
+        await window.reloadTenantsTable();
+        
+        // Also refresh archived tenants table
+        if (window.refreshArchivedTenants) {
+            await window.refreshArchivedTenants();
+        }
+    } catch (error) {
+        console.error('Failed to refresh tenant data:', error);
+    } finally {
+        if (refreshBtn) {
+            refreshBtn.classList.remove('spinning');
+            refreshBtn.disabled = false;
+        }
+    }
 };
 
 document.addEventListener('DOMContentLoaded', async () => {

@@ -2326,7 +2326,7 @@ body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:#f8fafc;col
             content.innerHTML = documentData.pagesHtml || '<p style="text-align:center;padding:60px 20px;color:#64748b;">No report data available.</p>';
         } catch (error) {
             console.error('Report generation failed:', error);
-            content.innerHTML = `<p style="text-align:center;padding:60px 20px;color:#dc2626;">Failed to generate report: ${esc(error.message)}</p>`;
+            content.innerHTML = '<p style="text-align:center;padding:60px 20px;color:#dc2626;">Unable to generate the report right now. Please try again.</p>';
         }
     }
 

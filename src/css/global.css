@@ -157,3 +157,47 @@ textarea.form-error {
     white-space: nowrap !important;
     border: 0 !important;
 }
+
+/* Shared Refresh Button Style (Audit Logs style) */
+.audit-refresh-btn {
+    flex: 0 0 auto;
+    min-width: 112px;
+    padding: 12px 18px;
+    border: 1px solid #0f4c81;
+    border-radius: 10px;
+    background: #0f4c81;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.audit-refresh-btn:hover {
+    background: #0c3c65;
+    border-color: #0c3c65;
+}
+
+.audit-refresh-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.65;
+}
+
+.audit-refresh-btn.spinning {
+    opacity: 0.8;
+}
+
+.audit-refresh-btn.spinning::after {
+    content: " 🔄";
+    animation: spin 1s linear infinite;
+    display: inline-block;
+    margin-left: 8px;
+}
+
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}

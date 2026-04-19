@@ -410,10 +410,23 @@ ${bodyHtml}
 
     <div class="qp-total-box">
         <div class="qp-total-inner">
-            <div class="qp-total-label">Total Due</div>
+            <div class="qp-total-label">Total Amount Due</div>
             <div class="qp-total-value">${formatCurrency(totalAmount)}</div>
         </div>
     </div>
+
+    ${roundMoney(payment?.amountPaid) > 0 ? `
+    <div class="qp-grid" style="margin-top: 14px;">
+        <div class="qp-card">
+            <span class="qp-card-label">Amount Paid So Far</span>
+            <span class="qp-card-value">${formatCurrency(payment.amountPaid)}</span>
+        </div>
+        <div class="qp-card" style="border-color: ${roundMoney(payment.balance) > 0 ? '#f59e0b' : '#e2e8f0'}">
+            <span class="qp-card-label">Remaining Balance</span>
+            <span class="qp-card-value" style="color: ${roundMoney(payment.balance) > 0 ? '#d97706' : '#0f172a'}">${formatCurrency(payment.balance)}</span>
+        </div>
+    </div>
+    ` : ''}
 
     <div class="qp-status-row">
         <div class="qp-status-pill status-${escapeHtml(statusClass)}">Payment Status: ${escapeHtml(paymentStatus)}</div>
@@ -423,6 +436,12 @@ ${bodyHtml}
     <div class="qp-grid">
         ${paymentDetailsRows}
     </div>
+
+    ${roundMoney(payment?.balance) > 0 ? `
+    <div class="qp-note" style="border-left-color: #f59e0b; background: #fffbeb;">
+        <strong>Balance Note:</strong> This payment is not yet fully settled. A remaining balance of <strong>${formatCurrency(payment.balance)}</strong> is still outstanding for this billing period.
+    </div>
+    ` : ''}
 
     ${normalizeText(payment?.notes) ? `
     <div class="qp-note">

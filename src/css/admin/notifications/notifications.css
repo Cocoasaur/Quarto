@@ -542,12 +542,15 @@
 }
 
 .modal-x-btn {
-    border: none;
-    background: transparent;
-    font-size: 30px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
     line-height: 1;
     color: #64748b;
     cursor: pointer;
+    border-radius: 999px;
+    padding: 6px 12px;
 }
 
 .request-modal-body {

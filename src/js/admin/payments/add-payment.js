@@ -336,21 +336,10 @@
     }
 
     function getErrorMessage(error) {
-        const code = normalizeText(error?.code);
-        const message = normalizeText(error?.message) || 'Unknown error';
-        const details = (() => {
-            const raw = error?.details;
-            if (typeof raw === 'string') return raw.trim();
-            if (raw == null) return '';
-            try {
-                return JSON.stringify(raw);
-            } catch (_) {
-                return '';
-            }
-        })();
-
-        const merged = details ? `${message} | details: ${details}` : message;
-        return code ? `${code}: ${merged}` : merged;
+        if (typeof window.getFriendlyErrorMessage === 'function') {
+            return window.getFriendlyErrorMessage(error, 'An unexpected error occurred. Please try again.');
+        }
+        return 'An unexpected error occurred. Please try again.';
     }
 
     async function requireAdminActor() {
@@ -1532,7 +1521,7 @@
             notify(
                 guidedBackfillOnly
                     ? 'No tenants need downpayment setup backfill.'
-                    : 'No active tenant records with UID found.',
+                    : 'No active tenant records found.',
                 guidedBackfillOnly ? 'success' : 'error'
             );
             return;
@@ -1697,7 +1686,7 @@
                     }
                 } catch (error) {
                     console.error('createInitialCharge client flow failed:', error);
-                    notify(`Failed to save initial setup: ${getErrorMessage(error)}`, 'error');
+                    notify(getErrorMessage(error), 'error');
                 } finally {
                     if (confirmBtn) {
                         confirmBtn.disabled = false;
@@ -1797,7 +1786,7 @@
     async function openRecordPaymentModal() {
         const tenants = await loadTenantOptions();
         if (tenants.length === 0) {
-            notify('No tenant records with UID found. Assign tenant UIDs first.', 'error');
+            notify('No tenant records found. Please complete tenant setup first.', 'error');
             return;
         }
 

@@ -4,7 +4,7 @@ const nodemailer = require("nodemailer");
 const logger = require("firebase-functions/logger");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
-const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 
 initializeApp();
 
@@ -353,148 +353,185 @@ exports.approvePendingApplication = onCall({ region: REGION, cors: true }, async
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
 
-  await assertAdmin(request.auth.uid);
+  try {
+    await assertAdmin(request.auth.uid);
 
-  const pendingId = normalizeText(request.data?.pendingId || request.data?.uid, 160);
-  if (!pendingId) {
-    throw new HttpsError("invalid-argument", "pendingId is required.");
-  }
+    const pendingId = normalizeText(request.data?.pendingId || request.data?.uid, 160);
+    if (!pendingId) {
+      throw new HttpsError("invalid-argument", "pendingId is required.");
+    }
 
-  const pendingRef = db.collection(COLLECTIONS.PENDING_APPLICATION).doc(pendingId);
-  const counterRef = db.collection(COLLECTIONS.META).doc("managed_tenants_counter");
-  const precheckSnap = await pendingRef.get();
-  if (!precheckSnap.exists) {
-    throw new HttpsError("not-found", "Pending application not found.");
-  }
-  const precheckPendingData = precheckSnap.data() || {};
-  const resolvedTenantUid = await resolveTenantUid(pendingId, precheckPendingData);
-
-  let resultPayload = {
-    pendingId,
-    tenantUid: "",
-    managedTenantId: "",
-  };
-
-  await db.runTransaction(async (tx) => {
-    const pendingSnap = await tx.get(pendingRef);
-    if (!pendingSnap.exists) {
+    const pendingRef = db.collection(COLLECTIONS.PENDING_APPLICATION).doc(pendingId);
+    const counterRef = db.collection(COLLECTIONS.META).doc("managed_tenants_counter");
+    const precheckSnap = await pendingRef.get();
+    if (!precheckSnap.exists) {
       throw new HttpsError("not-found", "Pending application not found.");
     }
+    const precheckPendingData = precheckSnap.data() || {};
+    const resolvedTenantUid = await resolveTenantUid(pendingId, precheckPendingData);
 
-    const pending = pendingSnap.data() || {};
-    const tenantUid = normalizeText(pending.uid || resolvedTenantUid || pendingId, 160);
-    const firstName = normalizeText(pending.firstName, 80);
-    const lastName = normalizeText(pending.lastName, 80);
-    const email = normalizeEmail(pending.email);
-    const phone = normalizeText(pending.phone, 40);
-
-    if (!tenantUid || !email) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Pending application has incomplete data."
-      );
-    }
-    const safeFirstName = firstName || "Tenant";
-    const safeLastName = lastName || "";
-
-    const now = FieldValue.serverTimestamp();
-    const createdAt = pending.createdAt || now;
-    const registrationDate =
-      pending.createdAt && typeof pending.createdAt.toDate === "function"
-        ? pending.createdAt.toDate().toISOString()
-        : new Date().toISOString();
-
-    const counterSnap = await tx.get(counterRef);
-    let managedTenantId = Date.now();
-    if (counterSnap.exists) {
-      const current = Number(counterSnap.data()?.lastManagedTenantId);
-      if (Number.isFinite(current) && current > 0) {
-        managedTenantId = current + 1;
-      }
-    }
-
-    tx.set(
-      counterRef,
-      {
-        lastManagedTenantId: managedTenantId,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-
-    const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(tenantUid);
-    tx.set(
-      tenantRef,
-      {
-        uid: tenantUid,
-        firstName: safeFirstName,
-        lastName: safeLastName,
-        email,
-        phone,
-        role: "tenant",
-        approvalState: "approved",
-        createdAt,
-        updatedAt: now,
-        approvedAt: now,
-        approvedBy: request.auth.uid,
-      },
-      { merge: true }
-    );
-
-    const managedTenantRef = db
-      .collection(COLLECTIONS.MANAGED_TENANTS)
-      .doc(String(managedTenantId));
-
-    tx.set(
-      managedTenantRef,
-      {
-        id: managedTenantId,
-        uid: tenantUid,
-        firstName: safeFirstName,
-        lastName: safeLastName,
-        email,
-        phone,
-        room: "",
-        checkin: "",
-        leaseEnd: "",
-        duration: "",
-        rent: 0,
-        status: "No Status",
-        paymentStatus: "No Status",
-        registrationDate,
-        createdAt,
-        updatedAt: now,
-        approvalState: "approved",
-        approvedAt: now,
-        approvedBy: request.auth.uid,
-      },
-      { merge: true }
-    );
-
-    tx.delete(pendingRef);
-
-    if (tenantUid && tenantUid !== pendingId) {
-      tx.delete(db.collection(COLLECTIONS.PENDING_APPLICATION).doc(tenantUid));
-    }
-
-    resultPayload = {
+    let resultPayload = {
       pendingId,
-      tenantUid,
-      managedTenantId: String(managedTenantId),
+      tenantUid: "",
+      managedTenantId: "",
     };
-  });
 
-  logger.info("Pending application approved", {
-    pendingId: resultPayload.pendingId,
-    tenantUid: resultPayload.tenantUid,
-    managedTenantId: resultPayload.managedTenantId,
-    adminUid: request.auth.uid,
-  });
+    await db.runTransaction(async (tx) => {
+      const pendingSnap = await tx.get(pendingRef);
+      if (!pendingSnap.exists) {
+        throw new HttpsError("not-found", "Pending application not found.");
+      }
 
-  return {
-    ok: true,
-    ...resultPayload,
-  };
+      const pending = pendingSnap.data() || {};
+      const tenantUid = normalizeText(pending.uid || resolvedTenantUid || pendingId, 160);
+      const firstName = normalizeText(pending.firstName, 80);
+      const lastName = normalizeText(pending.lastName, 80);
+      const email = normalizeEmail(pending.email);
+      const phone = normalizeText(pending.phone, 40);
+
+      if (!tenantUid || !email) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Pending application has incomplete data."
+        );
+      }
+      const safeFirstName = firstName || "Tenant";
+      const safeLastName = lastName || "";
+
+      const now = FieldValue.serverTimestamp();
+      const createdAt = pending.createdAt || now;
+      const registrationDate =
+        pending.createdAt && typeof pending.createdAt.toDate === "function"
+          ? pending.createdAt.toDate().toISOString()
+          : new Date().toISOString();
+
+      // ── Duplicate Prevention: check if managed_tenants already exists ──
+      const existingManagedSnap = await db
+        .collection(COLLECTIONS.MANAGED_TENANTS)
+        .where("uid", "==", tenantUid)
+        .limit(1)
+        .get();
+
+      let managedTenantId;
+      let reusingExisting = false;
+
+      if (!existingManagedSnap.empty) {
+        // Reuse the existing managed tenant doc instead of creating a duplicate
+        const existingDoc = existingManagedSnap.docs[0];
+        managedTenantId = Number(existingDoc.id) || Number(existingDoc.data()?.id) || Date.now();
+        reusingExisting = true;
+        logger.info("Reusing existing managed_tenants doc", {
+          existingDocId: existingDoc.id,
+          tenantUid,
+        });
+      } else {
+        const counterSnap = await tx.get(counterRef);
+        managedTenantId = Date.now();
+        if (counterSnap.exists) {
+          const current = Number(counterSnap.data()?.lastManagedTenantId);
+          if (Number.isFinite(current) && current > 0) {
+            managedTenantId = current + 1;
+          }
+        }
+      }
+
+      if (!reusingExisting) {
+        tx.set(
+          counterRef,
+          {
+            lastManagedTenantId: managedTenantId,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+      }
+
+      const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(tenantUid);
+      tx.set(
+        tenantRef,
+        {
+          uid: tenantUid,
+          firstName: safeFirstName,
+          lastName: safeLastName,
+          email,
+          phone,
+          role: "tenant",
+          approvalState: "approved",
+          createdAt,
+          updatedAt: now,
+          approvedAt: now,
+          approvedBy: request.auth.uid,
+        },
+        { merge: true }
+      );
+
+      const managedTenantRef = db
+        .collection(COLLECTIONS.MANAGED_TENANTS)
+        .doc(String(managedTenantId));
+
+      tx.set(
+        managedTenantRef,
+        {
+          id: managedTenantId,
+          uid: tenantUid,
+          firstName: safeFirstName,
+          lastName: safeLastName,
+          email,
+          phone,
+          room: "",
+          checkin: "",
+          leaseEnd: "",
+          duration: "",
+          rent: 0,
+          status: "No Status",
+          paymentStatus: "No Status",
+          registrationDate,
+          createdAt,
+          updatedAt: now,
+          approvalState: "approved",
+          approvedAt: now,
+          approvedBy: request.auth.uid,
+          isDeleted: false,
+        },
+        { merge: true }
+      );
+
+      tx.delete(pendingRef);
+
+      if (tenantUid && tenantUid !== pendingId) {
+        tx.delete(db.collection(COLLECTIONS.PENDING_APPLICATION).doc(tenantUid));
+      }
+
+      resultPayload = {
+        pendingId,
+        tenantUid,
+        managedTenantId: String(managedTenantId),
+      };
+    });
+
+    logger.info("Pending application approved", {
+      pendingId: resultPayload.pendingId,
+      tenantUid: resultPayload.tenantUid,
+      managedTenantId: resultPayload.managedTenantId,
+      adminUid: request.auth.uid,
+    });
+
+    return {
+      ok: true,
+      ...resultPayload,
+    };
+  } catch (error) {
+    if (error instanceof HttpsError) {
+      throw error;
+    }
+    const detail = error?.message || String(error);
+    logger.error("approvePendingApplication internal failure", {
+      error: detail,
+      adminUid: request?.auth?.uid || "",
+      pendingId: request?.data?.pendingId || request?.data?.uid,
+    });
+    throw new HttpsError("internal", `Failed to approve application: ${detail}`);
+  }
 });
 
 exports.rejectPendingApplication = onCall({ region: REGION, cors: true }, async (request) => {
@@ -685,7 +722,7 @@ exports.rejectPendingApplication = onCall({ region: REGION, cors: true }, async 
   }
 });
 
-exports.deleteTenantCascade = onCall({ region: REGION, cors: true }, async (request) => {
+exports.deleteTenantCascade = onCall({ region: REGION, cors: true, timeoutSeconds: 120, memory: "512MiB" }, async (request) => {
   try {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "You must be signed in.");
@@ -833,20 +870,23 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true }, async (requ
         if (resolvedEmail) {
           const userByEmail = await getAuth().getUserByEmail(resolvedEmail);
           authUidDeleted = normalizeText(userByEmail?.uid, 160);
-          if (authUidDeleted) {
-            await getAuth().deleteUser(authUidDeleted);
-          }
         } else if (resolvedUid) {
           const userByUid = await getAuth().getUser(resolvedUid);
           authUidDeleted = normalizeText(userByUid?.uid, 160);
-          if (authUidDeleted) {
-            await getAuth().deleteUser(authUidDeleted);
+        }
+
+        if (authUidDeleted) {
+          if (request.data?.permanent === true) {
+             await getAuth().deleteUser(authUidDeleted);
+             logger.info(`Permanently deleted auth user ${authUidDeleted}`);
+          } else {
+             await getAuth().updateUser(authUidDeleted, { disabled: true });
+             logger.info(`Disabled auth user ${authUidDeleted}`);
           }
+          authDeleted = true;
         } else {
-          throw new HttpsError(
-            "failed-precondition",
-            "Cannot resolve auth account for deletion (missing uid/email)."
-          );
+          logger.info("No auth account resolved, skipping auth modification.");
+          authDeleted = true; // Mark as successful since it's already "gone"
         }
       } catch (error) {
         if (error instanceof HttpsError) {
@@ -948,12 +988,17 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true }, async (requ
     for (let start = 0; start < allRefs.length; start += chunkSize) {
       const chunk = allRefs.slice(start, start + chunkSize);
       const batch = db.batch();
+      const isPermanent = request.data?.permanent === true;
       chunk.forEach((ref) => {
-        batch.set(ref, {
-          isDeleted: true,
-          deletionTimestamp,
-          expirationDate: expirationDateObj
-        }, { merge: true });
+        if (isPermanent) {
+          batch.delete(ref);
+        } else {
+          batch.set(ref, {
+            isDeleted: true,
+            deletedAt: deletionTimestamp,
+            expiresAt: Timestamp.fromDate(expirationDateObj),
+          }, { merge: true });
+        }
       });
       await batch.commit();
       deletedDocs += chunk.length;
@@ -2693,8 +2738,11 @@ exports.sendPaymentNotification = onCall({ region: REGION, cors: true }, async (
   const tenantEmail = normalizeEmail(tenantProfile?.email || request.data?.tenantEmail);
   const propertyName = await getPropertyName();
 
+  const amountJustPaid = normalizeNumber(request.data?.amountPaid, totalAmount);
+  const totalPaidSoFar = normalizeNumber(request.data?.newTotalPaid, totalAmount);
+
   const notifTitle = "Payment Confirmed";
-  const notifMessage = `Your payment of ${formatCurrencyPHP(totalAmount)} via ${method} on ${formatDateReadable(paidOn)} has been confirmed.${remainingBalance > 0 ? ` Remaining balance: ${formatCurrencyPHP(remainingBalance)}.` : " Your account is fully paid."}`;
+  const notifMessage = `Your payment of ${formatCurrencyPHP(amountJustPaid)} via ${method} on ${formatDateReadable(paidOn)} has been confirmed.${remainingBalance > 0 ? ` Remaining balance: ${formatCurrencyPHP(remainingBalance)}.` : " Your account is fully paid."}`;
 
   let emailResult = { sent: false, error: "Email disabled" };
 
@@ -2704,10 +2752,13 @@ exports.sendPaymentNotification = onCall({ region: REGION, cors: true }, async (
       title: "Payment Confirmation",
       greeting: `Hi ${normalizeText(tenantProfile?.firstName, 80) || "Tenant"},`,
       bodyLines: [
-        "We've recorded your payment successfully.",
-        { label: "Amount Paid", value: formatCurrencyPHP(totalAmount) },
+        "We've recorded your payment successfully. Here is your payment breakdown:",
+        { label: "Amount Just Paid", value: formatCurrencyPHP(amountJustPaid) },
         { label: "Payment Method", value: method },
         { label: "Date", value: formatDateReadable(paidOn) },
+        "---",
+        { label: "Total Amount Due", value: formatCurrencyPHP(totalAmount) },
+        { label: "Total Paid So Far", value: formatCurrencyPHP(totalPaidSoFar) },
         { label: "Remaining Balance", value: remainingBalance > 0 ? formatCurrencyPHP(remainingBalance) : "₱0.00 (Fully Paid)" },
         { label: "Account Status", value: tenantStatus },
       ],
@@ -3346,3 +3397,110 @@ exports.getArchivedTenantData = onCall({ region: REGION, cors: true }, async (re
   };
 });
 
+
+/**
+ * RESTORE SOFT DELETED TENANT
+ * Re-enables the Auth account and sets 'isDeleted: false' on all related documents.
+ */
+exports.restoreTenantSoftDelete = onCall({ region: REGION, timeoutSeconds: 120, memory: "256MiB", cors: true }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in.");
+  }
+
+  await assertAdmin(request.auth.uid);
+
+  const { tenantUid, tenantEmail } = request.data || {};
+  if (!tenantUid && !tenantEmail) {
+    throw new HttpsError("invalid-argument", "Either tenantUid or tenantEmail is required.");
+  }
+
+  try {
+    let resolvedUid = tenantUid;
+    let resolvedEmail = tenantEmail;
+
+    // Resolve UID if only email is provided
+    if (!resolvedUid && resolvedEmail) {
+      const user = await getAuth().getUserByEmail(resolvedEmail);
+      resolvedUid = user.uid;
+    }
+
+    if (!resolvedUid) {
+      throw new HttpsError("not-found", "Could not resolve tenant identity.");
+    }
+
+    // 1. Re-enable the Auth account (if it exists)
+    try {
+      logger.info(`Checking Auth account for UID: ${resolvedUid}`);
+      const authUser = await getAuth().getUser(resolvedUid);
+      if (authUser.disabled) {
+        await getAuth().updateUser(resolvedUid, { disabled: false });
+        logger.info(`Auth account re-enabled for UID: ${resolvedUid}`);
+      } else {
+        logger.info(`Auth account was already enabled for UID: ${resolvedUid}`);
+      }
+    } catch (authError) {
+      if (authError.code === 'auth/user-not-found') {
+        logger.warn(`Auth account not found for UID: ${resolvedUid}. Skipping auth restoration but proceeding with data recovery.`);
+      } else {
+        logger.error(`Unexpected error during Auth restoration: ${authError.message}`);
+        // We still proceed with Firestore restoration even if Auth fails
+      }
+    }
+
+    // 2. Find all documents with isDeleted: true for this tenant
+    const refsToRestore = new Map();
+
+    const addQueryRefs = async (collectionName, field, value) => {
+      if (!value) return;
+      const snap = await db.collection(collectionName)
+        .where(field, "==", value)
+        .where("isDeleted", "==", true)
+        .get();
+      snap.docs.forEach((doc) => refsToRestore.set(doc.ref.path, doc.ref));
+    };
+
+    // Gather refs across all collections
+    await addQueryRefs(COLLECTIONS.TENANTS, "__name__", resolvedUid);
+    await addQueryRefs(COLLECTIONS.MANAGED_TENANTS, "uid", resolvedUid);
+    await addQueryRefs(COLLECTIONS.MANAGED_TENANTS, "email", resolvedEmail);
+    await addQueryRefs(COLLECTIONS.PENDING_APPLICATION, "uid", resolvedUid);
+    await addQueryRefs(COLLECTIONS.PAYMENTS, "tenantUid", resolvedUid);
+    await addQueryRefs(COLLECTIONS.MANAGED_PAYMENTS, "tenantUid", resolvedUid);
+    await addQueryRefs(COLLECTIONS.CHARGES, "tenantUid", resolvedUid);
+    await addQueryRefs("supportTickets", "tenantID", resolvedUid);
+    await addQueryRefs("promissory_request", "tenantID", resolvedUid);
+
+    const allRefs = [...refsToRestore.values()];
+    const chunkSize = 400;
+    let restoredDocs = 0;
+
+    for (let start = 0; start < allRefs.length; start += chunkSize) {
+      const chunk = allRefs.slice(start, start + chunkSize);
+      const batch = db.batch();
+      chunk.forEach((ref) => {
+        batch.set(ref, {
+          isDeleted: false,
+          deletedAt: null,
+          expiresAt: null,
+          deletionTimestamp: null,
+          expirationDate: null,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedBy: request.auth.uid
+        }, { merge: true });
+      });
+      await batch.commit();
+      restoredDocs += chunk.length;
+    }
+
+    logger.info("Tenant restore completed", {
+      adminUid: request.auth.uid,
+      tenantUid: resolvedUid,
+      restoredDocs
+    });
+
+    return { ok: true, restoredDocs, tenantUid: resolvedUid };
+  } catch (error) {
+    logger.error("restoreTenantSoftDelete failure", error);
+    throw new HttpsError("internal", error.message || "Failed to restore tenant.");
+  }
+});

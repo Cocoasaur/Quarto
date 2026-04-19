@@ -211,7 +211,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (!window.db?.collection) {
-            notify('Firestore is not available right now. Please try again.', 'error');
+            notify('Profile updates are unavailable right now. Please try again.', 'error');
             return;
         }
 
@@ -284,11 +284,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             notify('Profile updated successfully.', 'success');
         } catch (error) {
             console.error('Failed to save tenant profile:', error);
-            if (String(error?.code || '').trim().toLowerCase() === 'permission-denied') {
-                notify('You do not have permission to update this profile right now.', 'error');
-            } else {
-                notify('Failed to update profile. Please try again.', 'error');
-            }
+            const msg = typeof window.getFriendlyErrorMessage === 'function'
+                ? window.getFriendlyErrorMessage(error, 'Failed to update profile. Please try again.')
+                : 'Failed to update profile. Please try again.';
+            notify(msg, 'error');
         } finally {
             setSubmitState(false);
         }

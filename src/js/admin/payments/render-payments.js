@@ -532,7 +532,7 @@
             state.paymentEvents = readArrayCache(CACHE_KEYS.PAYMENT_EVENTS);
 
             if (window.showNotification) {
-                window.showNotification('Using local cache: Firestore sync unavailable.', 'error');
+                window.showNotification('Unable to refresh payment data right now. Showing saved data instead.', 'warning');
             }
         }
 

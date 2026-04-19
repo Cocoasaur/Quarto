@@ -32,6 +32,10 @@
         return String(value || '').trim();
     }
 
+    function normalizeEmail(value) {
+        return String(value || '').trim().toLowerCase();
+    }
+
     function toNumber(value, fallback = 0) {
         const parsed = Number(String(value ?? '').replace(/,/g, '').trim());
         return Number.isFinite(parsed) ? parsed : fallback;
@@ -191,6 +195,13 @@
         console.log(String(message || ''));
     }
 
+    function getErrorMessage(error, fallback = 'Action failed. Please try again.') {
+        if (typeof window.getFriendlyErrorMessage === 'function') {
+            return window.getFriendlyErrorMessage(error, fallback);
+        }
+        return fallback;
+    }
+
     function getCurrentYmd() {
         if (typeof paymentPrinting?.getCurrentYmd === 'function') {
             return paymentPrinting.getCurrentYmd();
@@ -344,23 +355,27 @@
         return cached;
     }
 
-    function normalizePaymentDoc(raw, docId = '') {
-        const amount = Math.max(0, toNumber(raw?.amount, 0));
-        const payment = {
-            id: normalizeText(raw?.id || docId),
-            tenantUid: normalizeText(raw?.tenantUid),
-            tenantName: normalizeText(raw?.tenantName || raw?.tenant),
-            room: normalizeText(raw?.room),
-            roomReassignmentFrom: normalizeText(raw?.roomReassignmentFrom),
-            roomReassignmentNote: normalizeText(raw?.roomReassignmentNote),
-            type: normalizeText(raw?.type) || 'Monthly Rent',
+    function normalizePaymentDoc(raw, id = '') {
+        const amount = toNumber(raw?.amount, 0);
+        const amountPaid = toNumber(raw?.amountPaid ?? (String(raw?.status).toLowerCase() === 'paid' ? amount : 0), 0);
+        const balance = toNumber(raw?.balance ?? Math.max(0, amount - amountPaid), 0);
+
+        return {
+            id: String(raw?.id || id || '').trim(),
+            tenantUid: String(raw?.tenantUid || '').trim(),
+            tenantEmail: normalizeEmail(raw?.tenantEmail),
+            tenantName: String(raw?.tenantName || raw?.tenant || '').trim(),
+            room: String(raw?.room || '').trim(),
             amount,
+            amountPaid,
+            balance,
             dueDate: toYmd(raw?.dueDate),
             paidOn: toYmd(raw?.paidOn),
-            status: normalizeText(raw?.status) || 'Pending',
-            method: normalizeText(raw?.method) || 'Cash',
-            referenceNumber: normalizeText(raw?.referenceNumber),
-            notes: normalizeText(raw?.notes),
+            status: String(raw?.status || 'Pending').trim(),
+            type: String(raw?.type || '').trim(),
+            method: String(raw?.method || 'Cash').trim() || 'Cash',
+            referenceNumber: String(raw?.referenceNumber || '').trim(),
+            notes: String(raw?.notes || '').trim(),
             billingYear: toNumber(raw?.billingYear, 0),
             billingMonth: toNumber(raw?.billingMonth, 0),
             lineItems: normalizeStoredLineItems(raw?.lineItems),
@@ -368,19 +383,33 @@
             receivedByUid: normalizeText(raw?.receivedByUid),
             receivedByName: normalizeText(raw?.receivedByName),
         };
-
-        const derivedBillingPeriod = getBillingPeriod(payment);
-        payment.billingYear = derivedBillingPeriod.year;
-        payment.billingMonth = derivedBillingPeriod.month;
-        return payment;
     }
 
     function deriveStatus(payment) {
-        if (payment.status === 'Paid') return 'Paid';
-        const dueDate = toYmd(payment.dueDate);
+        const amountPaid = toNumber(payment?.amountPaid, 0);
+        const amount = toNumber(payment?.amount, 0);
+        const balance = Math.max(0, amount - amountPaid);
+        const status = String(payment?.status || 'Pending').trim();
+
+        if (status.toLowerCase() === 'paid' || balance <= 0) return 'Paid';
+
+        const dueDate = toYmd(payment?.dueDate);
         const today = getCurrentYmd();
-        if (dueDate && dueDate < today) return 'Overdue';
-        return 'Pending';
+        const isOverdue = dueDate && dueDate < today;
+
+        return isOverdue ? 'Overdue' : 'Pending';
+    }
+
+    function getStatusLabel(payment) {
+        const status = deriveStatus(payment);
+        const amountPaid = toNumber(payment?.amountPaid, 0);
+        const amount = toNumber(payment?.amount, 0);
+        const balance = Math.max(0, amount - amountPaid);
+
+        if (status !== 'Paid' && amountPaid > 0) {
+            return `${status} (Partial)`;
+        }
+        return status;
     }
 
     function statusClass(status) {
@@ -397,10 +426,10 @@
     }
 
     function comparePaymentRows(a, b) {
-        const bucketDiff = getPaymentSortBucket(a?.status) - getPaymentSortBucket(b?.status);
+        const bucketDiff = getPaymentSortBucket(deriveStatus(a)) - getPaymentSortBucket(deriveStatus(b));
         if (bucketDiff !== 0) return bucketDiff;
 
-        const sharedBucket = getPaymentSortBucket(a?.status);
+        const sharedBucket = getPaymentSortBucket(deriveStatus(a));
         const aDueDate = String(a?.dueDate || '').trim();
         const bDueDate = String(b?.dueDate || '').trim();
 
@@ -421,11 +450,12 @@
         return String(a?.type || '').localeCompare(String(b?.type || ''));
     }
 
-    function summarizePayments(payments) {
-        const unpaid = payments.filter((payment) => payment.status !== 'Paid');
-        const dueBalance = unpaid.reduce((sum, payment) => sum + payment.amount, 0);
+    function summarizePayments(rows) {
+        const unpaid = rows.filter((row) => deriveStatus(row) !== 'Paid');
+        const paid = rows.filter((row) => deriveStatus(row) === 'Paid');
 
-        const paid = payments.filter((payment) => payment.status === 'Paid');
+        const dueBalance = unpaid.reduce((sum, row) => sum + toNumber(row.balance, 0), 0);
+
         const lastPaid = [...paid]
             .sort((left, right) => String(right.paidOn || '').localeCompare(String(left.paidOn || '')))[0];
 
@@ -494,15 +524,28 @@
                 description,
             ].join(' ').toLowerCase();
 
+            const statusLabel = getStatusLabel(payment);
+            const statusTag = (payment.status !== 'Paid' && payment.amountPaid > 0)
+                ? `<div style="font-size:10px; color:#0369a1; font-weight:700; text-transform:uppercase; margin-top:2px;">Initial Payment</div>`
+                : '';
+
             row.innerHTML = `
                 <td>${escapeHtml(dateLabel)}</td>
                 <td>${escapeHtml(description)}</td>
-                <td>${formatCurrency(payment.amount)}</td>
-                <td><span class="payment-status ${statusClass(payment.status)}">${escapeHtml(payment.status)}</span></td>
-                <td>${isPaid
-                    ? `<button class="action-print-btn" type="button" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print Receipt</button>`
-                    : '<span style="color:#94a3b8; font-size:12px;">Available after payment is marked paid</span>'
-                }</td>
+                <td>${formatCurrency(payment.amountPaid > 0 ? payment.amountPaid : payment.amount)}${payment.amountPaid > 0 ? ` <span style="color:#64748b; font-size:11px;">/ ${formatCurrency(payment.amount)}</span>` : ''}</td>
+                <td>
+                    <span class="payment-status ${statusClass(deriveStatus(payment))}">${escapeHtml(statusLabel)}</span>
+                    ${statusTag}
+                </td>
+                <td>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <button class="action-view-btn" type="button" onclick="window.viewTenantPaymentDetails('${payment.id}')" style="background:#f1f5f9; color:#475569; border:1px solid #e2e8f0; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer;">View</button>
+                        ${isPaid
+                            ? `<button class="action-print-btn" type="button" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print Receipt</button>`
+                            : '<span style="color:#94a3b8; font-size:11px;">Receipt pending full payment</span>'
+                        }
+                    </div>
+                </td>
             `;
             tbody.appendChild(row);
         });
@@ -553,7 +596,7 @@
 
     function showTenantPaymentHistoryModal() {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
         if (typeof window.Modal !== 'function') {
@@ -655,7 +698,7 @@
 
     async function printTenantPaymentHistory(selection = getTenantHistoryDefaultSelection()) {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
 
@@ -684,9 +727,72 @@
         });
     }
 
+    window.viewTenantPaymentDetails = function (paymentId) {
+        const payment = pageState.payments.find((p) => p.id === paymentId);
+        if (!payment) return;
+
+        const modal = new Modal({
+            title: 'Payment Details',
+            width: 'medium',
+            content: `
+                <div class="pvm-details" style="display:grid; gap:20px;">
+                    <div class="pvm-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Type</span><span class="pvm-value" style="display:block; font-size:14px; color:#1e293b; font-weight:600;">${escapeHtml(payment.type || 'Monthly Rent')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Status</span><span class="payment-status ${statusClass(deriveStatus(payment))}" style="display:inline-block; margin-top:4px;">${escapeHtml(getStatusLabel(payment))}</span></div>
+
+                        <div class="pvm-info-block" style="grid-column: span 2; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px;">
+                            <span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700; margin-bottom:8px;">Financial Breakdown</span>
+                            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; text-align:center;">
+                                <div>
+                                    <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">TOTAL DUE</div>
+                                    <div style="font-size:16px; font-weight:800; color:#0f172a;">${formatCurrency(payment.amount)}</div>
+                                </div>
+                                <div>
+                                    <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">PAID</div>
+                                    <div style="font-size:16px; font-weight:800; color:#059669;">${formatCurrency(payment.amountPaid)}</div>
+                                </div>
+                                <div>
+                                    <div style="font-size:10px; color:#94a3b8; margin-bottom:2px;">BALANCE</div>
+                                    <div style="font-size:16px; font-weight:800; color:${payment.balance > 0 ? '#d97706' : '#059669'};">${formatCurrency(payment.balance)}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Due Date</span><span class="pvm-value" style="display:block; font-size:14px; color:#1e293b; font-weight:600;">${formatDate(payment.dueDate)}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Paid On</span><span class="pvm-value" style="display:block; font-size:14px; color:#1e293b; font-weight:600;">${payment.paidOn ? formatDate(payment.paidOn) : 'Not fully paid'}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Method</span><span class="pvm-value" style="display:block; font-size:14px; color:#1e293b; font-weight:600;">${escapeHtml(payment.method || 'N/A')}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label" style="display:block; font-size:11px; color:#64748b; text-transform:uppercase; font-weight:700;">Reference #</span><span class="pvm-value" style="display:block; font-size:14px; color:#1e293b; font-weight:600;">${escapeHtml(payment.referenceNumber || 'N/A')}</span></div>
+                    </div>
+
+                    ${payment.notes ? `
+                    <div class="pvm-notes" style="background:#eff6ff; border-left:4px solid #3b82f6; padding:12px; border-radius:0 8px 8px 0;">
+                        <span class="pvm-label" style="display:block; font-size:11px; color:#1e40af; text-transform:uppercase; font-weight:700; margin-bottom:4px;">Notes</span>
+                        <p style="margin:0; font-size:13px; color:#1e3a8a; line-height:1.5;">${escapeHtml(payment.notes)}</p>
+                    </div>
+                    ` : ''}
+
+                    ${payment.balance > 0 ? `
+                    <div style="background:#fffbeb; border:1px solid #fef3c7; border-radius:8px; padding:12px; color:#92400e; font-size:12px; display:flex; gap:10px; align-items:center;">
+                        <span style="font-size:18px;">⚠️</span>
+                        <div><strong>Attention:</strong> You still have a remaining balance of <strong>${formatCurrency(payment.balance)}</strong> for this billing. Please settle it to avoid late fees.</div>
+                    </div>
+                    ` : ''}
+                </div>
+            `,
+            showFooter: true,
+            confirmText: 'Print Details',
+            cancelText: 'Close',
+            onConfirm: () => {
+                window.printTenantPaymentReceipt(paymentId);
+            }
+        });
+
+        modal.open();
+    };
+
     window.printTenantPaymentReceipt = async function (paymentId) {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
 
@@ -806,7 +912,7 @@
 
     async function initPage() {
         if (!window.auth || !window.db) {
-            notify('Firebase is not initialized.', 'error');
+            notify('Payments are unavailable right now. Please try again.', 'error');
             return;
         }
 
@@ -826,7 +932,6 @@
             } catch (error) {
                 console.error('Failed to load tenant profile for my-payments page:', error);
                 await loadPaymentsSnapshot(user);
-                notify('Loaded payment history with cached tenant profile details.', 'info');
             }
         });
     }

@@ -5,6 +5,13 @@
 
 const tenantDeleteState = window.QuartoState || null;
 
+function getDeleteErrorMessage(error, fallback = 'Delete failed. Please try again.') {
+    if (typeof window.getFriendlyErrorMessage === 'function') {
+        return window.getFriendlyErrorMessage(error, fallback);
+    }
+    return fallback;
+}
+
 function escapeDeleteText(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -400,15 +407,15 @@ window.deleteTenant = function (row) {
         || tenantName.trim();
 
     const modal = new Modal({
-        title: 'Delete Tenant',
+        title: 'Archive Tenant',
         content: `
             <div class="delete-tenant-confirmation">
                 <p style="margin-bottom: 12px;">
-                    Are you sure you want to delete <strong>${escapeDeleteText(tenantName)}</strong>?
-                    This action is <strong>permanent</strong> and cannot be undone.
+                    Are you sure you want to archive <strong>${escapeDeleteText(tenantName)}</strong>?
+                    Their records will be hidden from the active list for 30 days before being permanently removed.
                 </p>
                 <p style="margin-bottom: 4px; color: #dc2626; font-weight: 600; font-size: 0.9em;">
-                    ⚠️ The tenant's account, records, and login access will be permanently removed.
+                    ⚠️ The tenant's login access will be disabled immediately.
                 </p>
                 <p style="margin-bottom: 16px; font-size: 0.88em; color: #6b7280;">
                     To confirm, type the tenant's full name below:
@@ -431,7 +438,7 @@ window.deleteTenant = function (row) {
             </div>
         `,
         width: 'small',
-        confirmText: 'Delete Permanently',
+        confirmText: 'Archive Tenant',
         cancelText: 'Cancel',
         showCloseButton: false,
         onConfirm: async () => {
@@ -455,7 +462,7 @@ window.deleteTenant = function (row) {
 
             if (confirmBtn) {
                 confirmBtn.disabled = true;
-                confirmBtn.textContent = 'Deleting...';
+                confirmBtn.textContent = 'Archiving...';
             }
 
             try {
@@ -520,26 +527,25 @@ window.deleteTenant = function (row) {
 
                 if (typeof window.showNotification === 'function') {
                     const authMessage = authDeleted
-                        ? ' Login access has been revoked.'
-                        : ' Note: login account may need manual removal from Firebase Console.';
+                        ? ' Login access has been disabled.'
+                        : ' Login account status may still need manual review.';
                     const roomMessage = roomSync?.roomVacated && roomSync?.assignedRoom
                         ? ` Room ${roomSync.assignedRoom} is now set to Vacant.`
                         : roomSync?.roomCheckFailed && roomSync?.assignedRoom
                             ? ` Room ${roomSync.assignedRoom} could not be rechecked automatically, so please verify its status.`
                             : '';
-                    window.showNotification(`Tenant deleted.${authMessage}${roomMessage}`, 'success');
+                    window.showNotification(`Tenant archived.${authMessage}${roomMessage}`, 'success');
                 }
 
                 modal.close();
             } catch (error) {
                 console.error('Tenant delete failed:', error);
-                const message = error?.message || 'Unknown error occurred';
                 if (typeof window.showNotification === 'function') {
-                    window.showNotification(`Delete failed: ${message}`, 'error');
+                    window.showNotification(getDeleteErrorMessage(error), 'error');
                 }
                 if (confirmBtn) {
                     confirmBtn.disabled = false;
-                    confirmBtn.textContent = 'Delete Permanently';
+                    confirmBtn.textContent = 'Archive Tenant';
                 }
             }
         }

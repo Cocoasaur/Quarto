@@ -50,7 +50,7 @@ window.showAddRoomModal = function () {
                 <div class="amenities-section-header">
                     <label>Amenities</label>
                     <button type="button" class="btn-icon-small" id="editAmenitiesBtn" title="Edit Amenities List">
-                        ✏️
+                        Manage
                     </button>
                 </div>
 
@@ -249,7 +249,7 @@ window.showAddRoomModal = function () {
 	            if (window.showNotification) window.showNotification("Room added successfully!", "success");
         } catch (error) {
             console.error('Failed to add room:', error);
-            if (window.showNotification) window.showNotification('Failed to add room. Check Firestore rules.', 'error');
+            if (window.showNotification) window.showNotification('Failed to add room. Please try again.', 'error');
             isSubmitting = false;
         }
     });

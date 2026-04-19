@@ -659,7 +659,7 @@
                     <p class="activity-text">${escapeHtml(row.text)}</p>
                     <span class="activity-time">${escapeHtml(row.time)}</span>
                 </div>
-                <button type="button" class="activity-dismiss" data-activity-id="${escapeHtml(row.id)}" aria-label="Dismiss recent activity">&times;</button>
+                <button type="button" class="activity-dismiss" data-activity-id="${escapeHtml(row.id)}" aria-label="Dismiss recent activity">Dismiss</button>
             </div>
         `).join('');
     }

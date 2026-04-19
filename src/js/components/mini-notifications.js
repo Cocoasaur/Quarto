@@ -354,16 +354,9 @@
         // We simply subscribe to data-store events and call render() when data changes.
         // This eliminates the duplicate onSnapshot listeners that were here before.
 
+        // Background listeners disabled to reduce reads. Data is fetched on-demand.
         stopRealtimeDataSync();
-        if (!isTenant) return;
-
-        const ds = window.QuartoDataStore;
-        if (!ds) return;
-
-        // Subscribe to the collections we care about — data-store handles
-        // the actual Firestore listener; we just re-render on updates.
-        pushRealtimeUnsubscriber(ds.subscribe('supportTickets', render));
-        pushRealtimeUnsubscriber(ds.subscribe('promissory_request', render));
+        render();
     }
 
     function closePopup(popup) {
@@ -714,7 +707,7 @@
                         <div class="mini-notif-subtitle">${escapeHtml(item.subtitle)}</div>
                         <div class="mini-notif-time">${escapeHtml(item.timestampLabel)}</div>
                     </div>
-                    <button type="button" class="mini-notif-dismiss" data-item-key="${escapeHtml(item.key)}" aria-label="Dismiss notification">✕</button>
+                    <button type="button" class="mini-notif-dismiss" data-item-key="${escapeHtml(item.key)}" aria-label="Dismiss notification">Dismiss</button>
                 </div>
             `)
             .join('');

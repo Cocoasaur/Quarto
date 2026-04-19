@@ -820,18 +820,19 @@
             const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
             if (!context?.collectionRef || adminRecentActivitySubscriptionCount <= 0) return;
 
-            adminRecentActivityLiveUnsubscribe = context.collectionRef
+            const snap = await context.collectionRef
                 .orderBy('createdAt', 'desc')
                 .limit(ADMIN_RECENT_ACTIVITY_LIMIT)
-                .onSnapshot((snapshot) => {
-                    const rows = snapshot.docs.map((doc) => normalizeAuditLogEntry({
-                        id: doc.id,
-                        ...(doc.data() || {})
-                    }));
-                    saveAdminRecentActivity(actor, rows);
-                }, (error) => {
-                    console.warn('Could not subscribe to audit logs:', error);
-                });
+                .get();
+
+            const rows = snap.docs.map((doc) => normalizeAuditLogEntry({
+                id: doc.id,
+                ...(doc.data() || {})
+            }));
+            saveAdminRecentActivity(actor, rows);
+            
+            // Return a no-op unsubscribe
+            adminRecentActivityLiveUnsubscribe = () => {};
         })().catch((error) => {
             console.warn('Could not initialize audit-log subscription:', error);
         }).finally(() => {

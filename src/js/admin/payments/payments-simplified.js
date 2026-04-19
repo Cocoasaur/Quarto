@@ -314,6 +314,13 @@
         console.log(String(message || ''));
     }
 
+    function getErrorMessage(error) {
+        if (typeof window.getFriendlyErrorMessage === 'function') {
+            return window.getFriendlyErrorMessage(error, 'An unexpected error occurred. Please try again.');
+        }
+        return 'An unexpected error occurred. Please try again.';
+    }
+
     function composeTenantName(tenant) {
         const parts = [tenant?.firstName, tenant?.lastName]
             .map((p) => normalizeText(p))
@@ -723,13 +730,34 @@
     /* ── Payment Status Derivation ───────────────────────────────── */
 
     function derivePaymentStatus(payment) {
+        const amountPaid = toNumber(payment?.amountPaid, 0);
+        const amount = toNumber(payment?.amount, 0);
+        const balance = Math.max(0, amount - amountPaid);
         const status = normalizeText(payment?.status).toLowerCase();
-        if (status === 'paid') return 'Paid';
+
+        if (status === 'paid' || balance <= 0) return 'Paid';
 
         const dueDate = toYmd(payment?.dueDate);
         const today = getCurrentYmd();
-        if (dueDate && dueDate < today) return 'Overdue';
-        return 'Pending';
+        const isOverdue = dueDate && dueDate < today;
+
+        if (amountPaid > 0) {
+            return isOverdue ? 'Overdue' : 'Pending';
+        }
+
+        return isOverdue ? 'Overdue' : 'Pending';
+    }
+
+    function getStatusLabel(payment) {
+        const status = derivePaymentStatus(payment);
+        const amountPaid = toNumber(payment?.amountPaid, 0);
+        const amount = toNumber(payment?.amount, 0);
+        const balance = Math.max(0, amount - amountPaid);
+
+        if (status !== 'Paid' && amountPaid > 0) {
+            return `${status} (Partial)`;
+        }
+        return status;
     }
 
     function getStatusClass(status) {
@@ -777,6 +805,9 @@
 
     function normalizePaymentDoc(raw, docId = '') {
         const amount = roundMoney(raw?.amount);
+        const amountPaid = roundMoney(raw?.amountPaid ?? (normalizeText(raw?.status).toLowerCase() === 'paid' ? amount : 0));
+        const balance = roundMoney(raw?.balance ?? Math.max(0, amount - amountPaid));
+
         const payment = {
             id: normalizeText(raw?.id || docId),
             tenantUid: normalizeText(raw?.tenantUid),
@@ -787,6 +818,8 @@
             roomReassignmentNote: normalizeText(raw?.roomReassignmentNote),
             type: normalizeText(raw?.type) || 'Monthly Rent',
             amount,
+            amountPaid,
+            balance,
             dueDate: toYmd(raw?.dueDate),
             paidOn: toYmd(raw?.paidOn),
             status: normalizeText(raw?.status) || 'Pending',
@@ -872,9 +905,9 @@
         const pending = payments.filter((p) => p.status === 'Pending');
         const overdue = payments.filter((p) => p.status === 'Overdue');
 
-        const totalRevenue = paid.reduce((sum, p) => sum + p.amount, 0);
-        const pendingAmount = pending.reduce((sum, p) => sum + p.amount, 0);
-        const overdueAmount = overdue.reduce((sum, p) => sum + p.amount, 0);
+        const totalRevenue = payments.reduce((sum, p) => sum + toNumber(p.amountPaid, 0), 0);
+        const pendingAmount = pending.reduce((sum, p) => sum + toNumber(p.balance, 0), 0);
+        const overdueAmount = overdue.reduce((sum, p) => sum + toNumber(p.balance, 0), 0);
 
         const setText = (id, text) => {
             const el = document.getElementById(id);
@@ -952,24 +985,36 @@
             row.dataset.status = payment.status.toLowerCase();
             row.dataset.tenantUid = payment.tenantUid;
 
+            const amountDisplay = payment.amountPaid > 0
+                ? `<div style="font-size:13px; font-weight:600;">${formatCurrency(payment.amountPaid)} <span style="color:#64748b; font-weight:400; font-size:11px;">/ ${formatCurrency(payment.amount)}</span></div>`
+                : formatCurrency(payment.amount);
+
+            const statusLabel = getStatusLabel(payment);
+            const statusTag = (payment.status !== 'Paid' && payment.amountPaid > 0)
+                ? `<div style="font-size:10px; color:#0369a1; font-weight:700; text-transform:uppercase; margin-top:2px;">Initial Payment</div>`
+                : '';
+
             row.innerHTML = `
                 <td>${escapeHtml(payment.displayTenantName || payment.tenantName || '-')}</td>
                 <td>${escapeHtml(payment.displayRoom || payment.room || '-')}</td>
                 <td>${escapeHtml(getPaymentDescription(payment) || payment.type || '-')}</td>
-                <td>${formatCurrency(payment.amount)}</td>
+                <td>${amountDisplay}</td>
                 <td>${payment.dueDate || '-'}</td>
                 <td>${payment.paidOn || '-'}</td>
-                <td><span class="payment-status ${sc}">${escapeHtml(payment.status)}</span></td>
+                <td>
+                    <span class="payment-status ${sc}">${escapeHtml(statusLabel)}</span>
+                    ${statusTag}
+                </td>
                 <td class="actions">
                     <button class="btn btn-sm btn-info" onclick="window.viewPaymentDetails('${payment.id}')" title="View">View</button>
                     ${isPaid
                     ? `<button class="btn btn-sm btn-secondary" onclick="window.printPaymentReceipt('${payment.id}')" title="Print Receipt">Print Receipt</button>`
-                    : '<button class="btn btn-sm btn-secondary" disabled title="Available after payment is marked as paid">Print Receipt</button>'
+                    : '<button class="btn btn-sm btn-secondary" disabled title="Available after full payment is recorded">Print Receipt</button>'
                 }
                     ${buildManualReminderButtonHtml(payment)}
                     ${isPaid
-                    ? '<button class="btn btn-sm btn-success" disabled title="Already Paid">✓</button>'
-                    : `<button class="btn btn-sm btn-success" onclick="window.markPaymentAsPaid('${payment.id}')" title="Mark as Paid">✓</button>`
+                    ? '<button class="btn btn-sm btn-success" disabled title="Already Paid">Paid</button>'
+                    : `<button class="btn btn-sm btn-success" onclick="window.recordPaymentForCharge('${payment.id}')" title="Record Payment">Record Payment</button>`
                 }
                     <button class="btn btn-sm btn-danger" onclick="window.deletePaymentRecord('${payment.id}')" title="Delete">Delete</button>
                 </td>
@@ -1056,7 +1101,7 @@
 
     window.showAdminPaymentHistoryModal = function () {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
         if (typeof window.Modal !== 'function') {
@@ -1193,7 +1238,7 @@
 
     window.printAdminPaymentHistory = async function (selection = getAdminHistoryDefaultSelection()) {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
 
@@ -1232,6 +1277,12 @@
     /* ── Refresh ─────────────────────────────────────────────────── */
 
     async function refresh() {
+        const refreshBtn = document.getElementById('refreshPaymentsBtn');
+        if (refreshBtn) {
+            refreshBtn.classList.add('spinning');
+            refreshBtn.disabled = true;
+        }
+
         try {
             const [payments, tenants, tenantProfiles] = await Promise.all([
                 loadPayments(),
@@ -1249,12 +1300,16 @@
             if (repaired) {
                 pageState.payments = [...pageState.payments].sort(comparePaymentRows);
             }
+            renderAll();
         } catch (error) {
             console.error('Failed to load payment data:', error);
             notify('Failed to load payment data.', 'error');
+        } finally {
+            if (refreshBtn) {
+                refreshBtn.classList.remove('spinning');
+                refreshBtn.disabled = false;
+            }
         }
-
-        renderAll();
     }
 
     window.refreshPayments = refresh;
@@ -1264,7 +1319,16 @@
         try {
             const result = await sendManualReminderForPaymentId(paymentId);
             const payment = pageState.payments.find((item) => String(item?.id) === String(paymentId));
-            await refresh();
+            
+            if (payment) {
+                payment.manualReminderLastSentAtMs = Date.now();
+            }
+            
+            if (window.QuartoDataStore?.invalidate) {
+                window.QuartoDataStore.invalidate('managed_payments');
+            }
+            
+            renderAll();
             if (payment) {
                 logRecentActivity({
                     type: 'payment_reminder_sent',
@@ -1277,9 +1341,12 @@
             return result;
         } catch (error) {
             console.error('Manual payment reminder failed:', error);
-            const message = error?.message || 'Unknown error';
-            const type = message.toLowerCase().includes('cooldown') ? 'info' : 'error';
-            notify(`Failed to send reminder: ${message}`, type);
+            const rawMessage = String(error?.message || '').toLowerCase();
+            const isCooldown = rawMessage.includes('cooldown');
+            const safeMessage = isCooldown
+                ? 'A reminder was already sent recently. Please wait before sending another one.'
+                : getErrorMessage(error);
+            notify(safeMessage, isCooldown ? 'info' : 'error');
             return null;
         }
     };
@@ -2080,10 +2147,34 @@
                     await updateTenantPaymentStatus(tenantUid);
                     modal.close();
                     notify('Payment added successfully.', 'success');
-                    await refresh();
+                    // Local state update for instant UI feedback
+                    if (createdPayment) {
+                        const fullDoc = {
+                            ...createdPayment,
+                            tenantUid,
+                            tenantName: normalizeText(tenantName),
+                            dueDate,
+                            status,
+                            lineItems: paymentDraft.lineItems,
+                            otherLabel: paymentDraft.otherLabel,
+                            updatedAt: new Date().toISOString(),
+                        };
+                        const hydrated = hydratePaymentDoc(fullDoc, createdPayment.id);
+                        const lookups = buildReminderTenantLookups();
+                        const resolved = applyResolvedPaymentIdentity(hydrated, lookups);
+                        
+                        pageState.payments = [resolved, ...pageState.payments].sort(comparePaymentRows);
+                    }
+
+                    if (window.QuartoDataStore?.invalidate) {
+                        window.QuartoDataStore.invalidate('managed_payments');
+                        window.QuartoDataStore.invalidate('managed_tenants');
+                    }
+                    renderAll();
+
                 } catch (error) {
                     console.error('Failed to add payment:', error);
-                    notify('Failed to add payment: ' + (error.message || 'Unknown error'), 'error');
+                    notify(getErrorMessage(error), 'error');
                 } finally {
                     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Add Payment'; }
                 }
@@ -2134,7 +2225,9 @@
                     <div class="pvm-grid">
                         <div class="pvm-info-block"><span class="pvm-label">Room</span><span class="pvm-value">${escapeHtml(payment.displayRoom || payment.room || 'N/A')}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Type</span><span class="pvm-value">${escapeHtml(payment.type || 'N/A')}</span></div>
-                        <div class="pvm-info-block"><span class="pvm-label">Amount</span><span class="pvm-amount">${formatCurrency(payment.amount)}</span></div>
+                        <div class="pvm-info-block" style="grid-column: span 2;"><span class="pvm-label">Total Amount Due</span><span class="pvm-amount" style="color:#0f172a;">${formatCurrency(payment.amount)}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Amount Paid</span><span class="pvm-amount" style="color:#059669;">${formatCurrency(payment.amountPaid)}</span></div>
+                        <div class="pvm-info-block"><span class="pvm-label">Remaining Balance</span><span class="pvm-amount" style="color:${payment.balance > 0 ? '#d97706' : '#059669'};">${formatCurrency(payment.balance)}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Due Date</span><span class="pvm-value">${formatDate(payment.dueDate)}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Paid On</span><span class="pvm-value">${payment.paidOn ? formatDate(payment.paidOn) : 'Not yet'}</span></div>
                         <div class="pvm-info-block"><span class="pvm-label">Method</span><span class="pvm-value">${escapeHtml(payment.method || 'N/A')}</span></div>
@@ -2158,7 +2251,7 @@
 
     window.printPaymentReceipt = async function (paymentId) {
         if (!paymentPrinting) {
-            notify('Payment printing helper is not available.', 'error');
+            notify('Printing is not available right now.', 'error');
             return;
         }
 
@@ -2194,23 +2287,38 @@
         });
     };
 
-    /* ── Mark as Paid ────────────────────────────────────────────── */
+    /* ── Record Payment ──────────────────────────────────────────── */
 
-    window.markPaymentAsPaid = function (paymentId) {
+    window.recordPaymentForCharge = function (paymentId) {
         const payment = pageState.payments.find((p) => p.id === paymentId);
         if (!payment) { notify('Payment record not found.', 'error'); return; }
 
         if (payment.status === 'Paid') {
-            notify('This payment is already marked as paid.', 'info');
+            notify('This payment is already paid.', 'info');
             return;
         }
 
         const modal = new Modal({
-            title: 'Mark as Paid',
+            title: 'Record Payment',
             width: 'small',
             content: `
                 <div style="display:grid; gap:12px;">
-                    <p style="margin:0; color:#374151;">Mark <strong>${escapeHtml(payment.displayTenantName || payment.tenantName)}</strong>'s payment of <strong>${formatCurrency(payment.amount)}</strong> as paid?</p>
+                    <p style="margin:0; color:#374151;">Recording payment for <strong>${escapeHtml(payment.displayTenantName || payment.tenantName)}</strong>.</p>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                        <div>
+                            <label style="display:block; font-size:10px; color:#64748b; text-transform:uppercase; font-weight:700;">Total Due</label>
+                            <div style="font-weight:700; color:#1e293b;">${formatCurrency(payment.amount)}</div>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:10px; color:#64748b; text-transform:uppercase; font-weight:700;">Balance</label>
+                            <div style="font-weight:700; color:#d97706;">${formatCurrency(payment.balance)}</div>
+                        </div>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Amount Received</label>
+                        <input type="number" id="markPaidAmount" value="${payment.balance}" min="0.01" max="${payment.balance}" step="0.01" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px; font-weight:700; font-size:16px;" />
+                        <p style="margin:6px 0 0; font-size:12px; color:#64748b;">Enter the amount received. This can be full or partial payment.</p>
+                    </div>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
                         <input type="date" id="markPaidDate" value="${getCurrentYmd()}" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
@@ -2226,19 +2334,29 @@
                     </div>
                 </div>
             `,
-            confirmText: 'Confirm Paid',
+            confirmText: 'Record Payment',
             cancelText: 'Cancel',
             onConfirm: async () => {
+                const inputAmount = toNumber(document.getElementById('markPaidAmount')?.value, 0);
                 const paidOn = normalizeText(document.getElementById('markPaidDate')?.value) || getCurrentYmd();
                 const method = normalizeText(document.getElementById('markPaidMethod')?.value) || 'Cash';
                 const actor = await getAdminActorInfo().catch(() => ({ uid: '', name: '' }));
 
+                if (inputAmount <= 0) { notify('Please enter a valid amount.', 'error'); return; }
+                if (inputAmount > payment.balance + 0.01) { notify('Amount exceeds remaining balance.', 'error'); return; }
+
+                const newAmountPaid = roundMoney(payment.amountPaid + inputAmount);
+                const newBalance = roundMoney(payment.amount - newAmountPaid);
+                const newStatus = newBalance <= 0 ? 'Paid' : 'Pending'; // User requested "still pending"
+
                 const confirmBtn = modal.overlay?.querySelector('.confirm-action');
-                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Saving...'; }
+                if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Recording...'; }
 
                 try {
                     await window.db.collection('managed_payments').doc(paymentId).set({
-                        status: 'Paid',
+                        status: newStatus,
+                        amountPaid: newAmountPaid,
+                        balance: newBalance,
                         paidOn,
                         method,
                         receivedByUid: normalizeText(actor?.uid),
@@ -2250,10 +2368,10 @@
                     logRecentActivity({
                         type: 'payment_marked_paid',
                         icon: '✅',
-                        text: `Marked payment as paid for ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
+                        text: `Recorded payment of ${formatCurrency(inputAmount)} for ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')}. Remaining: ${formatCurrency(newBalance)}`,
                     });
                     modal.close();
-                    notify('Payment marked as paid.', 'success');
+                    notify('Payment recorded.', 'success');
 
                     // Semi-automated payment notification (fire-and-forget)
                     if (window.functions && paymentId) {
@@ -2265,10 +2383,12 @@
                                     tenantUid: payment.tenantUid,
                                     paymentId: paymentId,
                                     totalAmount: payment.amount,
+                                    amountPaid: inputAmount,
+                                    newTotalPaid: newAmountPaid,
                                     method: method,
                                     paidOn: paidOn,
-                                    remainingBalance: 0,
-                                    tenantStatus: 'Paid',
+                                    remainingBalance: newBalance,
+                                    tenantStatus: newStatus,
                                     tenantEmail: payment.tenantEmail || '',
                                 }).then((notifResult) => {
                                     if (notifResult?.data?.emailSent) {
@@ -2283,12 +2403,26 @@
                         }
                     }
 
-                    await refresh();
+                    // Local state update for instant UI feedback
+                    payment.amountPaid = newAmountPaid;
+                    payment.balance = newBalance;
+                    payment.status = newStatus;
+                    payment.paidOn = paidOn;
+                    payment.method = method;
+                    payment.receivedByUid = normalizeText(actor?.uid);
+                    payment.receivedByName = normalizeText(actor?.name);
+
+                    if (window.QuartoDataStore?.invalidate) {
+                        window.QuartoDataStore.invalidate('managed_payments');
+                        window.QuartoDataStore.invalidate('managed_tenants');
+                    }
+                    renderAll();
+
                 } catch (error) {
-                    console.error('Failed to mark as paid:', error);
-                    notify('Failed to update: ' + (error.message || 'Unknown error'), 'error');
+                    console.error('Failed to record payment:', error);
+                    notify(getErrorMessage(error), 'error');
                 } finally {
-                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm Paid'; }
+                    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Record Payment'; }
                 }
             },
         });
@@ -2325,10 +2459,18 @@
                     });
                     modal.close();
                     notify('Payment deleted.', 'success');
-                    await refresh();
+                    // Local state update for instant UI feedback
+                    pageState.payments = pageState.payments.filter((p) => p.id !== paymentId);
+
+                    if (window.QuartoDataStore?.invalidate) {
+                        window.QuartoDataStore.invalidate('managed_payments');
+                        window.QuartoDataStore.invalidate('managed_tenants');
+                    }
+                    renderAll();
+
                 } catch (error) {
                     console.error('Failed to delete payment:', error);
-                    notify('Failed to delete: ' + (error.message || 'Unknown error'), 'error');
+                    notify(getErrorMessage(error), 'error');
                 } finally {
                     if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Delete'; }
                 }

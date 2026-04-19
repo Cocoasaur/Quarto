@@ -23,6 +23,7 @@ service cloud.firestore {
     function isApprovedTenant() {
       return isLoggedIn()
         && exists(/databases/$(database)/documents/tenants/$(request.auth.uid))
+        && get(/databases/$(database)/documents/tenants/$(request.auth.uid)).data.isDeleted != true
         && get(/databases/$(database)/documents/tenants/$(request.auth.uid)).data.approvalState == "approved";
     }
 
@@ -50,52 +51,6 @@ service cloud.firestore {
         || value == "prefer-not-to-say";
     }
 
-    function hasRequiredPendingApplicantFields() {
-      return request.resource.data.keys().hasAll([
-        "uid",
-        "email",
-        "firstName",
-        "lastName",
-        "phone",
-        "role",
-        "status",
-        "termsCondition",
-        "createdAt",
-        "updatedAt"
-      ]);
-    }
-
-    function hasOnlyPendingApplicantCreateFields() {
-      return request.resource.data.keys().hasOnly([
-        "uid",
-        "email",
-        "firstName",
-        "lastName",
-        "phone",
-        "gender",
-        "role",
-        "status",
-        "termsCondition",
-        "createdAt",
-        "updatedAt"
-      ]);
-    }
-
-    function hasOnlyPendingApplicantChangedFields() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-        "uid",
-        "email",
-        "firstName",
-        "lastName",
-        "phone",
-        "gender",
-        "role",
-        "status",
-        "termsCondition",
-        "createdAt",
-        "updatedAt"
-      ]);
-    }
 
     function isValidPendingApplicantPayload(applicationId) {
       return isVerified()
@@ -113,7 +68,11 @@ service cloud.firestore {
         && request.resource.data.termsCondition is bool
         && request.resource.data.createdAt is timestamp
         && request.resource.data.updatedAt is timestamp
-        && hasRequiredPendingApplicantFields();
+        && request.resource.data.keys().hasOnly([
+          "uid", "email", "firstName", "lastName", "phone", "gender", 
+          "role", "status", "termsCondition", "createdAt", "updatedAt",
+          "profileComplete", "missingProfileFields"
+        ]);
     }
 
     function canWriteOwnPendingApplication() {
@@ -273,35 +232,24 @@ service cloud.firestore {
     // Verified applicants can create/update their own pending doc.
     // Admins can review and remove submissions.
     match /pendingApproval/{applicationId} {
-      allow read: if isAdmin()
-        || isOwner(applicationId)
-        || (isLoggedIn() && resource.data.uid == request.auth.uid);
-
-      allow create: if isValidPendingApplicantPayload(applicationId)
-        && canWriteOwnPendingApplication()
-        && hasOnlyPendingApplicantCreateFields();
-
-      allow update: if isAdmin()
-        || (isValidPendingApplicantPayload(applicationId)
-          && canWriteOwnPendingApplication()
-          && resource.data.uid == request.auth.uid
-          && resource.data.status == "pending"
-          && hasOnlyPendingApplicantChangedFields());
-
-      allow delete: if isAdmin();
+      allow read: if isAdmin() || isOwner(applicationId);
+      allow write: if isAdmin();
+      allow create, update: if isValidPendingApplicantPayload(applicationId)
+        && canWriteOwnPendingApplication();
+      allow delete: if false; // Only admins or via update status
     }
 
     // TENANTS
     match /tenants/{tenantId} {
       allow create: if isAdmin();
       allow read: if isAdmin() || isOwner(tenantId);
-      allow update: if isAdmin() || isValidTenantProfileOwnerUpdate(tenantId);
+      allow update: if isAdmin() || (isValidTenantProfileOwnerUpdate(tenantId) && resource.data.isDeleted != true);
       allow delete: if isAdmin();
     }
 
     // ADMIN-MANAGED DASHBOARD DATA
     match /managed_tenants/{docId} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || isOwner(docId);
       allow write: if isAdmin();
     }
 

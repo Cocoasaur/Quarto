@@ -189,7 +189,7 @@ window.editRoom = function (roomId) {
                 <div class="amenities-section-header">
                     <label>Amenities</label>
                     <button type="button" class="btn-icon-small" id="editAmenitiesBtn" title="Edit Amenities List">
-                        ✏️
+                        Manage
                     </button>
                 </div>
 
@@ -398,7 +398,7 @@ window.editRoom = function (roomId) {
 	            if (window.showNotification) window.showNotification("Room updated successfully!", "success");
         } catch (error) {
             console.error('Failed to update room:', error);
-            if (window.showNotification) window.showNotification("Failed to update room. Check Firestore rules.", "error");
+            if (window.showNotification) window.showNotification("Failed to update room. Please try again.", "error");
         }
     });
 };
