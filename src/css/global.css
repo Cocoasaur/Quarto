@@ -186,18 +186,7 @@ textarea.form-error {
     opacity: 0.65;
 }
 
-.audit-refresh-btn.spinning {
+.audit-refresh-btn.spinning,
+.audit-refresh-btn.is-loading {
     opacity: 0.8;
-}
-
-.audit-refresh-btn.spinning::after {
-    content: " 🔄";
-    animation: spin 1s linear infinite;
-    display: inline-block;
-    margin-left: 8px;
-}
-
-@keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
 }

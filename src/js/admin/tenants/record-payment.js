@@ -196,7 +196,25 @@
         }
 
         await batch.commit();
-        return docRef.id;
+        return {
+            id: docRef.id,
+            tenantUid,
+            tenantName: normalizeText(tenantSnapshot.tenantName),
+            tenantEmail: normalizeEmail(tenantSnapshot.tenantEmail),
+            room: normalizeText(roomSnapshot.room),
+            roomReassignmentFrom: normalizeText(roomSnapshot.roomReassignmentFrom),
+            roomReassignmentNote: normalizeText(roomSnapshot.roomReassignmentNote),
+            type: normalizeText(payload?.type) || 'Monthly Rent',
+            amount: roundMoney(payload?.amount),
+            dueDate: normalizeText(payload?.dueDate),
+            paidOn: normalizeText(payload?.paidOn),
+            status: normalizeText(payload?.status) || 'Pending',
+            method: normalizeText(payload?.method) || 'Cash',
+            referenceNumber: normalizeText(payload?.referenceNumber),
+            notes: normalizeText(payload?.notes),
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+        };
     }
 
     window.showRecordPaymentModal = function (tenantData) {
@@ -274,7 +292,7 @@
                 try {
                     const today = getCurrentYmd();
 
-                    const paymentId = await createManagedPaymentEntry({
+                    const createdPayment = await createManagedPaymentEntry({
                         tenantUid,
                         tenantName: normalizeText(tenantName),
                         tenantEmail: normalizeText(tenantData?.email) || '',
@@ -296,7 +314,7 @@
                         summaryText: `Recorded payment for ${normalizeText(tenantName)} (${formatCurrency(roundMoney(amount))})`,
                         details: `Recorded a ${type} payment via ${method}.`,
                         targetType: 'payment',
-                        targetId: paymentId,
+                        targetId: createdPayment?.id || '',
                         targetLabel: normalizeText(tenantName) || 'Tenant Payment',
                         before: null,
                         after: {
@@ -331,10 +349,11 @@
                         }
                     } catch (_) { /* status update is best-effort */ }
 
-                    if (typeof window.refreshPayments === 'function') {
-                        await window.refreshPayments();
-                    } else if (typeof window.refreshPaymentsV2 === 'function') {
-                        await window.refreshPaymentsV2();
+                    if (typeof window.injectAdminPaymentLocally === 'function' && createdPayment) {
+                        window.injectAdminPaymentLocally(createdPayment);
+                    }
+                    if (typeof window.injectTenantPaymentChargeLocally === 'function' && createdPayment) {
+                        window.injectTenantPaymentChargeLocally(createdPayment);
                     }
                 } catch (error) {
                     console.error('Record payment failed:', error);

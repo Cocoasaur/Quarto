@@ -9,7 +9,7 @@
 
 (function () {
     const TENANT_TIME_ZONE = 'Asia/Manila';
-    const TENANT_SNAPSHOT_TTL_MS = 60000;
+    const TENANT_SNAPSHOT_TTL_MS = 30000;
     const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
     const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
     const sharedState = window.QuartoState || null;
@@ -20,12 +20,18 @@
         tenantData: null,
     };
     let authUnsub = null;
+    let paymentsRefreshPromise = null;
 
     document.addEventListener('DOMContentLoaded', () => {
         initPage();
         window.addEventListener('beforeunload', clearPageSubscriptions);
         document.getElementById('searchPaymentHistory')?.addEventListener('input', filterRows);
         document.getElementById('tenantPrintPaymentHistoryBtn')?.addEventListener('click', showTenantPaymentHistoryModal);
+        document.getElementById('refreshTenantPaymentsBtn')?.addEventListener('click', () => {
+            const user = window.auth?.currentUser || null;
+            if (!user) return;
+            void refreshPaymentsHistory(user, { force: true });
+        });
     });
 
     function normalizeText(value) {
@@ -541,9 +547,9 @@
                     <div style="display:flex; gap:8px; align-items:center;">
                         <button class="action-view-btn" type="button" onclick="window.viewTenantPaymentDetails('${payment.id}')" style="background:#f1f5f9; color:#475569; border:1px solid #e2e8f0; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer;">View</button>
                         ${isPaid
-                            ? `<button class="action-print-btn" type="button" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print Receipt</button>`
-                            : '<span style="color:#94a3b8; font-size:11px;">Receipt pending full payment</span>'
-                        }
+                    ? `<button class="action-print-btn" type="button" onclick="window.printTenantPaymentReceipt('${payment.id}')">Print Receipt</button>`
+                    : '<span style="color:#94a3b8; font-size:11px;">Receipt pending full payment</span>'
+                }
                     </div>
                 </td>
             `;
@@ -670,8 +676,8 @@
         monthSelect.innerHTML = `
             <option value="all">All Months</option>
             ${(paymentPrinting.MONTHS || []).map((month) =>
-                `<option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>`
-            ).join('')}
+            `<option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>`
+        ).join('')}
         `;
         monthSelect.value = defaultSelection.month;
 
@@ -843,11 +849,21 @@
         authUnsub = null;
     }
 
-    async function fetchTenantProfileSnapshot(user) {
+    function setRefreshButtonState(isLoading) {
+        const refreshBtn = document.getElementById('refreshTenantPaymentsBtn');
+        if (!refreshBtn) return;
+
+        refreshBtn.disabled = isLoading;
+        refreshBtn.classList.toggle('is-loading', isLoading);
+        refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+    }
+
+    async function fetchTenantProfileSnapshot(user, options = {}) {
         const uid = normalizeText(user?.uid);
         const email = normalizeText(user?.email);
         const cachedProfile = sharedState?.getTenantProfile?.(uid) || null;
         const session = sharedState?.getActiveSession?.() || {};
+        const force = options?.force === true;
         const fallback = {
             uid,
             email,
@@ -864,11 +880,17 @@
             cacheKey: getSnapshotCacheKey(TENANT_PROFILE_CACHE_PREFIX, uid),
             fallback,
             label: 'tenant profile',
+            ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
             fetcher: async () => {
-                const doc = await window.db.collection('tenants').doc(uid).get();
-                if (!doc.exists) {
+                const snapshot = await window.db.collection('tenants')
+                    .where('uid', '==', uid)
+                    .limit(1)
+                    .get();
+                if (snapshot.empty) {
                     return fallback;
                 }
+
+                const doc = snapshot.docs[0];
 
                 const profile = {
                     uid,
@@ -882,17 +904,20 @@
         });
     }
 
-    async function loadPaymentsSnapshot(user) {
+    async function loadPaymentsSnapshot(user, options = {}) {
         if (!window.db?.collection) {
             pageState.payments = [];
             renderPageState();
             return;
         }
 
+        const force = options?.force === true;
+
         const rows = await fetchWithTTL({
             cacheKey: getSnapshotCacheKey(TENANT_PAYMENTS_CACHE_PREFIX, user.uid),
             fallback: [],
             label: 'tenant managed payments',
+            ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
             fetcher: async () => {
                 const snapshot = await window.db.collection('managed_payments')
                     .where('tenantUid', '==', user.uid)
@@ -908,6 +933,30 @@
 
         pageState.payments = (Array.isArray(rows) ? rows : []).map((row) => normalizePaymentDoc(row, row.id));
         renderPageState();
+    }
+
+    async function refreshPaymentsHistory(user, options = {}) {
+        if (!user) return;
+        if (paymentsRefreshPromise) return paymentsRefreshPromise;
+
+        const force = options?.force === true;
+        paymentsRefreshPromise = (async () => {
+            setRefreshButtonState(true);
+
+            try {
+                const profile = await fetchTenantProfileSnapshot(user, { force });
+                pageState.tenantData = buildTenantPageIdentity(user, profile || {});
+                await loadPaymentsSnapshot(user, { force });
+            } catch (error) {
+                console.error('Failed to refresh tenant payment history:', error);
+                notify(getErrorMessage(error, 'Could not refresh your payment history.'), 'error');
+            } finally {
+                setRefreshButtonState(false);
+                paymentsRefreshPromise = null;
+            }
+        })();
+
+        return paymentsRefreshPromise;
     }
 
     async function initPage() {
@@ -926,9 +975,7 @@
             pageState.tenantData = buildTenantPageIdentity(user);
 
             try {
-                const profile = await fetchTenantProfileSnapshot(user);
-                pageState.tenantData = buildTenantPageIdentity(user, profile || {});
-                await loadPaymentsSnapshot(user);
+                await refreshPaymentsHistory(user);
             } catch (error) {
                 console.error('Failed to load tenant profile for my-payments page:', error);
                 await loadPaymentsSnapshot(user);

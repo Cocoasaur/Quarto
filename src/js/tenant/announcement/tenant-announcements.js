@@ -7,6 +7,7 @@ let currentTypeFilter = 'general';
 let activeAnnouncementId = null;
 let tenantAnnouncementContext = null;
 let tenantAnnouncementContextLoading = false;
+let tenantAnnouncementRefreshPromise = null;
 
 const VALID_ANNOUNCEMENT_TABS = new Set(['payment', 'maintenance', 'general']);
 const TENANT_ANNOUNCEMENT_READ_EVENT = 'quarto:tenant-announcement-read-updated';
@@ -555,9 +556,118 @@ function showNotificationOrAlert(message, type = 'success') {
     console.log(String(message || ''));
 }
 
+function setTenantInboxRefreshButtonState(isLoading) {
+    const refreshBtn = document.getElementById('refreshTenantInboxBtn');
+    if (!refreshBtn) return;
+
+    refreshBtn.disabled = isLoading;
+    refreshBtn.classList.toggle('is-loading', isLoading);
+    refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+}
+
+async function fetchTenantAnnouncementRows(user) {
+    if (!window.db?.collection || !user?.uid) {
+        return announcementState?.getCachedAnnouncements
+            ? announcementState.getCachedAnnouncements()
+            : (JSON.parse(localStorage.getItem('quarto_announcements')) || []);
+    }
+
+    const uid = String(user.uid || '').trim();
+    const email = String(user.email || '').trim().toLowerCase();
+    const queries = [
+        window.db.collection('managed_announcements')
+            .where('visibility', '==', 'public')
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get(),
+        window.db.collection('managed_announcements')
+            .where('recipientTenantUid', '==', uid)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get(),
+    ];
+
+    if (email) {
+        queries.push(
+            window.db.collection('managed_announcements')
+                .where('recipientTenantEmail', '==', email)
+                .orderBy('createdAt', 'desc')
+                .limit(20)
+                .get()
+        );
+    }
+
+    const snapshots = await Promise.all(queries);
+    const rows = snapshots.flatMap((snapshot) => (snapshot?.docs || []).map((doc) => ({
+        id: doc.id,
+        ...(doc.data() || {}),
+    })));
+
+    if (announcementState?.mergeAnnouncementRowsById) {
+        return announcementState.mergeAnnouncementRowsById(rows);
+    }
+
+    const mergedById = new Map();
+    rows.forEach((row) => {
+        const id = String(row?.id || '').trim();
+        if (!id) return;
+        mergedById.set(id, row);
+    });
+
+    return Array.from(mergedById.values()).sort((left, right) => toMillis(right?.createdAt || right?.timestamp || right?.id) - toMillis(left?.createdAt || left?.timestamp || left?.id));
+}
+
+async function refreshTenantAnnouncements(options = {}) {
+    const user = window.auth?.currentUser || null;
+    if (!user) {
+        renderTenantAnnouncements();
+        return [];
+    }
+    if (tenantAnnouncementRefreshPromise) return tenantAnnouncementRefreshPromise;
+
+    tenantAnnouncementRefreshPromise = (async () => {
+        setTenantInboxRefreshButtonState(true);
+
+        try {
+            const rows = await fetchTenantAnnouncementRows(user);
+            if (announcementState?.setCachedAnnouncements) {
+                announcementState.setCachedAnnouncements(rows || [], { source: 'tenant-refresh' });
+            } else {
+                localStorage.setItem('quarto_announcements', JSON.stringify(Array.isArray(rows) ? rows : []));
+                window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
+                    detail: {
+                        storageKey: 'quarto_announcements',
+                        count: Array.isArray(rows) ? rows.length : 0,
+                        source: 'tenant-refresh',
+                    },
+                }));
+            }
+
+            await ensureTenantAnnouncementContext();
+            renderTenantAnnouncements();
+            return rows;
+        } catch (error) {
+            console.error('Failed to refresh tenant announcements:', error);
+            if (options?.showError !== false) {
+                showNotificationOrAlert('Could not refresh inbox right now.', 'error');
+            }
+            renderTenantAnnouncements();
+            return [];
+        } finally {
+            setTenantInboxRefreshButtonState(false);
+            tenantAnnouncementRefreshPromise = null;
+        }
+    })();
+
+    return tenantAnnouncementRefreshPromise;
+}
+
 function bindTenantAnnouncementEvents() {
     document.getElementById('searchAnnouncements')?.addEventListener('input', renderTenantAnnouncements);
     document.getElementById('filterPriority')?.addEventListener('change', renderTenantAnnouncements);
+    document.getElementById('refreshTenantInboxBtn')?.addEventListener('click', () => {
+        void refreshTenantAnnouncements({ showError: true });
+    });
 
     document.getElementById('tenantAnnouncementsList')?.addEventListener('click', (event) => {
         const viewBtn = event.target.closest('[data-action="view-announcement"]');
@@ -622,4 +732,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderTenantAnnouncements();
     await ensureTenantAnnouncementContext();
     renderTenantAnnouncements();
+    await refreshTenantAnnouncements({ showError: false });
+
+    if (!window.auth?.currentUser && typeof window.auth?.onAuthStateChanged === 'function') {
+        const unsubscribeAuth = window.auth.onAuthStateChanged((user) => {
+            if (!user) return;
+            if (typeof unsubscribeAuth === 'function') {
+                unsubscribeAuth();
+            }
+            void refreshTenantAnnouncements({ showError: false });
+        });
+    }
 });

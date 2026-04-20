@@ -12,6 +12,7 @@
  *      window.db = firebase.firestore();
  */
 
+const PROMISSORY_STORAGE_KEY = "quarto_promissory_requests";
 let myRequests = [];
 let unsubscribeMyRequests = null;
 let activeRequestId = null;
@@ -20,6 +21,7 @@ let myRequestsDateFilter = { from: "", to: "" };
 let cachedAssignedRoomNumber = "";
 let cachedTenantProfile = null;
 let authStateUnsubscribe = null;
+let promissoryRefreshPromise = null;
 
 /* -----------------------
    Helpers
@@ -132,6 +134,46 @@ function getSortableTimestamp(value) {
   }
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function parseStoredRequests() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PROMISSORY_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.warn("Could not parse stored promissory requests:", error);
+    return [];
+  }
+}
+
+function saveStoredRequests(rows) {
+  try {
+    localStorage.setItem(PROMISSORY_STORAGE_KEY, JSON.stringify(Array.isArray(rows) ? rows : []));
+  } catch (error) {
+    console.warn("Could not persist promissory requests:", error);
+  }
+}
+
+function applyRequestRows(rows, options = {}) {
+  myRequests = (Array.isArray(rows) ? rows : [])
+    .map((row) => ({ id: row.id, ...row }))
+    .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+
+  if (!options.skipStorageSync) {
+    saveStoredRequests(myRequests);
+  }
+
+  updateMyRequestBadge();
+  renderMyRequests();
+}
+
+function setPromissoryRefreshButtonState(isLoading) {
+  const refreshBtn = document.getElementById("refreshTenantPromissoryBtn");
+  if (!refreshBtn) return;
+
+  refreshBtn.disabled = isLoading;
+  refreshBtn.classList.toggle("is-loading", isLoading);
+  refreshBtn.textContent = isLoading ? "Refreshing..." : "Refresh";
 }
 
 function parseDateInputToTimestamp(dateValue, endOfDay = false) {
@@ -329,36 +371,52 @@ function initContactNumberInput() {
 
 function startMyRequestsListener(user) {
   if (!window.db) return;
+  void refreshMyRequests(user, { showError: true });
+}
 
-  const dataStore = window.QuartoDataStore;
-  const applyRequestRows = (rows) => {
-    myRequests = (Array.isArray(rows) ? rows : [])
-      .map((row) => ({ id: row.id, ...row }))
-      .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-    updateMyRequestBadge();
-    renderMyRequests();
-  };
-
-  if (dataStore?.fetchWithTTL) {
-    dataStore.fetchWithTTL("promissory_request").then(applyRequestRows).catch(err => {
-      console.error("Failed to fetch My Requests:", err);
-      notifyUser(getErrorMessage(err, "Could not load your requests."), "error");
-    });
-    return;
+async function fetchMyRequestsOnce(user) {
+  if (!window.db || !user?.uid) {
+    return [];
   }
 
-  // Fallback: One-time fetch if DataStore is unavailable
-  window.db
+  const snapshot = await window.db
     .collection("promissory_request")
     .where("tenantID", "==", user.uid)
-    .get()
-    .then((snap) => {
-      applyRequestRows(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    })
-    .catch((err) => {
+    .where("isDeleted", "==", false)
+    .orderBy("createdAt", "desc")
+    .limit(20)
+    .get();
+
+  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+}
+
+async function refreshMyRequests(user, options = {}) {
+  if (!user?.uid) return [];
+  if (promissoryRefreshPromise) return promissoryRefreshPromise;
+
+  promissoryRefreshPromise = (async () => {
+    setPromissoryRefreshButtonState(true);
+
+    try {
+      const rows = await fetchMyRequestsOnce(user);
+      applyRequestRows(rows);
+      return rows;
+    } catch (err) {
       console.error("My Requests fetch error:", err);
-      notifyUser(getErrorMessage(err, "Failed to load My Requests."), "error");
-    });
+      const cachedRows = parseStoredRequests();
+      applyRequestRows(cachedRows, { skipStorageSync: true });
+
+      if (options?.showError !== false) {
+        notifyUser(getErrorMessage(err, "Failed to load My Requests."), "error");
+      }
+      return cachedRows;
+    } finally {
+      setPromissoryRefreshButtonState(false);
+      promissoryRefreshPromise = null;
+    }
+  })();
+
+  return promissoryRefreshPromise;
 }
 
 /* -----------------------
@@ -558,6 +616,7 @@ async function cancelTenantRequest(requestId) {
       before: r,
       after: null,
     }, actor);
+    applyRequestRows(myRequests.filter((item) => item.id !== requestId));
     notifyUser("Request cancelled.", "success");
     if (activeRequestId === requestId) closeTenantDetailsModal();
   } catch (err) {
@@ -650,6 +709,13 @@ async function handleSubmit(e) {
     };
 
     const docRef = await window.db.collection("promissory_request").add(requestPayload);
+    const localRequest = {
+      id: docRef.id,
+      ...requestPayload,
+      originalDueDate: originalDueDateRaw,
+      proposedDate: proposedDateRaw,
+      createdAt: new Date().toISOString(),
+    };
     const actor = getTenantAuditActor(user);
     window.QuartoState?.recordAuditLog?.({
       action: "promissory_submitted",
@@ -664,13 +730,11 @@ async function handleSubmit(e) {
       actorName: actor.actorName,
       before: null,
       after: {
-        ...requestPayload,
-        originalDueDate: originalDueDateRaw,
-        proposedDate: proposedDateRaw,
-        createdAt: new Date().toISOString(),
+        ...localRequest,
       },
     }, actor);
 
+    applyRequestRows([localRequest, ...myRequests]);
     resetForm();
     openSubmitSuccessModal();
   } catch (err) {
@@ -684,12 +748,18 @@ async function handleSubmit(e) {
 ----------------------- */
 
 document.addEventListener("DOMContentLoaded", function () {
+  applyRequestRows(parseStoredRequests(), { skipStorageSync: true });
   // Wire submit
   document.getElementById("promissoryForm")?.addEventListener("submit", handleSubmit);
 
   setPromissoryRoomInput(cachedAssignedRoomNumber);
   initContactNumberInput();
   bindMyRequestDateFilter();
+  document.getElementById("refreshTenantPromissoryBtn")?.addEventListener("click", () => {
+    const user = window.auth?.currentUser || null;
+    if (!user) return;
+    void refreshMyRequests(user, { showError: true });
+  });
 
   // Wire My Requests click handlers (View/Cancel)
   document.getElementById("requestsList")?.addEventListener("click", (e) => {
@@ -723,10 +793,6 @@ document.addEventListener("DOMContentLoaded", function () {
         startMyRequestsListener(user);
         populateAssignedRoomForPromissory(user);
       } else {
-        if (typeof unsubscribeMyRequests === "function") {
-          unsubscribeMyRequests();
-          unsubscribeMyRequests = null;
-        }
         myRequests = [];
         updateMyRequestBadge();
         renderMyRequests();
@@ -739,10 +805,6 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   const cleanupRealtimePromissory = () => {
-    if (typeof unsubscribeMyRequests === "function") {
-      unsubscribeMyRequests();
-      unsubscribeMyRequests = null;
-    }
     if (typeof authStateUnsubscribe === "function") {
       authStateUnsubscribe();
       authStateUnsubscribe = null;

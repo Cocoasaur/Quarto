@@ -57,6 +57,12 @@
     color: var(--text-gray);
 }
 
+.header-actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
 /* Status Grid */
 .status-grid {
     display: grid;
@@ -309,6 +315,10 @@
         align-items: flex-start;
         gap: 15px;
         margin-bottom: 20px;
+    }
+
+    .header-actions {
+        width: 100%;
     }
 
     .page-title {

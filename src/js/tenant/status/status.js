@@ -1,18 +1,24 @@
 document.addEventListener('DOMContentLoaded', () => {
     initStatusPage();
     window.addEventListener('beforeunload', clearStatusPageSubscriptions);
+    document.getElementById('refreshTenantStatusBtn')?.addEventListener('click', () => {
+        const user = window.auth?.currentUser || null;
+        if (!user) return;
+        void refreshTenantStatusSnapshot(user, { force: true });
+    });
 });
 
 const tenantStatusState = window.QuartoState || null;
 const paymentStatusEngine = window.QuartoPaymentStatus || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
-const TENANT_SNAPSHOT_TTL_MS = 60000;
+const TENANT_SNAPSHOT_TTL_MS = 30000;
 const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
 const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
 const TENANT_MANAGED_PROFILE_CACHE_PREFIX = 'quarto_tenant_managed_profile_snapshot_';
 const TENANT_ROOM_FLOOR_CACHE_PREFIX = 'quarto_tenant_room_floor_snapshot_';
 let statusRealtimeUnsubs = [];
 let statusAuthUnsubscribe = null;
+let statusRefreshPromise = null;
 
 function normalizeEmail(value) {
     return String(value || '').trim().toLowerCase();
@@ -41,6 +47,14 @@ function serializeFirestoreValue(value) {
     }
 
     return value;
+}
+
+function notifyStatus(message, type = 'info') {
+    if (typeof window.showNotification === 'function') {
+        window.showNotification(message, type);
+        return;
+    }
+    console.log(String(message || ''));
 }
 
 function getSnapshotCacheKey(prefix, identity) {
@@ -292,14 +306,17 @@ function resolveMoveInValue(managedTenant, tenantProfile) {
     );
 }
 
-async function fetchFloorByRoom(roomNumber) {
+async function fetchFloorByRoom(roomNumber, options = {}) {
     const normalizedRoom = normalizeText(roomNumber);
     if (!normalizedRoom || !window.db) return '';
+
+    const force = options?.force === true;
 
     return fetchWithTTL({
         cacheKey: getSnapshotCacheKey(TENANT_ROOM_FLOOR_CACHE_PREFIX, normalizedRoom),
         fallback: '',
         label: 'room floor',
+        ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
         fetcher: async () => {
             const queries = [];
             const numericRoom = Number(normalizedRoom);
@@ -392,11 +409,21 @@ function clearStatusPageSubscriptions() {
     }
 }
 
-async function fetchTenantProfileSnapshot(user) {
+function setRefreshButtonState(isLoading) {
+    const refreshBtn = document.getElementById('refreshTenantStatusBtn');
+    if (!refreshBtn) return;
+
+    refreshBtn.disabled = isLoading;
+    refreshBtn.classList.toggle('is-loading', isLoading);
+    refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+}
+
+async function fetchTenantProfileSnapshot(user, options = {}) {
     const uid = normalizeText(user?.uid);
     const email = normalizeEmail(user?.email);
     const cachedProfile = tenantStatusState?.getTenantProfile?.(uid) || null;
     const session = tenantStatusState?.getActiveSession?.() || {};
+    const force = options?.force === true;
     const fallback = {
         uid,
         email,
@@ -413,16 +440,22 @@ async function fetchTenantProfileSnapshot(user) {
         cacheKey: getSnapshotCacheKey(TENANT_PROFILE_CACHE_PREFIX, uid),
         fallback,
         label: 'tenant profile',
+        ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
         fetcher: async () => {
-            const snapshot = await window.db.collection('tenants').doc(uid).get();
-            if (!snapshot.exists) {
+            const snapshot = await window.db.collection('tenants')
+                .where('uid', '==', uid)
+                .limit(1)
+                .get();
+            if (snapshot.empty) {
                 return fallback;
             }
+
+            const doc = snapshot.docs[0];
 
             const profile = {
                 uid,
                 email,
-                ...serializeFirestoreValue(snapshot.data() || {}),
+                ...serializeFirestoreValue(doc.data() || {}),
             };
 
             tenantStatusState?.upsertTenantProfile?.(uid, profile);
@@ -431,38 +464,49 @@ async function fetchTenantProfileSnapshot(user) {
     });
 }
 
-async function fetchManagedTenantSnapshot(uid) {
+async function fetchManagedTenantSnapshot(uid, options = {}) {
     if (!uid || !window.db?.collection) {
         return null;
     }
+
+    const force = options?.force === true;
 
     return fetchWithTTL({
         cacheKey: getSnapshotCacheKey(TENANT_MANAGED_PROFILE_CACHE_PREFIX, uid),
         fallback: null,
         label: 'managed tenant profile',
+        ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
         fetcher: async () => {
-            const snapshot = await window.db.collection('managed_tenants').doc(uid).get();
-            if (!snapshot.exists) {
+            const snapshot = await window.db.collection('managed_tenants')
+                .where('uid', '==', uid)
+                .limit(1)
+                .get();
+            if (snapshot.empty) {
                 return null;
             }
 
+            const doc = snapshot.docs[0];
+
             return {
-                id: snapshot.id,
-                ...serializeFirestoreValue(snapshot.data() || {}),
+                id: doc.id,
+                ...serializeFirestoreValue(doc.data() || {}),
             };
         },
     });
 }
 
-async function fetchManagedPaymentsSnapshot(uid) {
+async function fetchManagedPaymentsSnapshot(uid, options = {}) {
     if (!uid || !window.db?.collection) {
         return [];
     }
+
+    const force = options?.force === true;
 
     return fetchWithTTL({
         cacheKey: getSnapshotCacheKey(TENANT_PAYMENTS_CACHE_PREFIX, uid),
         fallback: [],
         label: 'tenant managed payments',
+        ttlMs: force ? 0 : TENANT_SNAPSHOT_TTL_MS,
         fetcher: async () => {
             const snapshot = await window.db.collection('managed_payments')
                 .where('tenantUid', '==', uid)
@@ -477,17 +521,19 @@ async function fetchManagedPaymentsSnapshot(uid) {
     });
 }
 
-async function loadTenantStatusSnapshot(user) {
+async function loadTenantStatusSnapshot(user, options = {}) {
     const uid = normalizeText(user?.uid);
     if (!uid || !window.db?.collection) {
         renderFallbackFromCache(user);
         return;
     }
 
+    const force = options?.force === true;
+
     const [managedData, baseData, charges] = await Promise.all([
-        fetchManagedTenantSnapshot(uid),
-        fetchTenantProfileSnapshot(user),
-        fetchManagedPaymentsSnapshot(uid),
+        fetchManagedTenantSnapshot(uid, { force }),
+        fetchTenantProfileSnapshot(user, { force }),
+        fetchManagedPaymentsSnapshot(uid, { force }),
     ]);
 
     const tenantProfile = {
@@ -496,7 +542,7 @@ async function loadTenantStatusSnapshot(user) {
     };
 
     const roomNumber = resolveRoomNumber(managedData, tenantProfile);
-    const floor = await fetchFloorByRoom(roomNumber);
+    const floor = await fetchFloorByRoom(roomNumber, { force });
     const moveInDate = resolveMoveInValue(managedData, tenantProfile);
     const todayYmd = paymentStatusEngine?.getCurrentYmdInTimezone
         ? paymentStatusEngine.getCurrentYmdInTimezone(TENANT_TIME_ZONE)
@@ -527,6 +573,29 @@ async function loadTenantStatusSnapshot(user) {
     });
 }
 
+async function refreshTenantStatusSnapshot(user, options = {}) {
+    if (!user) return;
+    if (statusRefreshPromise) return statusRefreshPromise;
+
+    const force = options?.force === true;
+    statusRefreshPromise = (async () => {
+        setRefreshButtonState(true);
+
+        try {
+            await loadTenantStatusSnapshot(user, { force });
+        } catch (error) {
+            console.error('Failed to refresh tenant status:', error);
+            notifyStatus('Could not refresh your status right now.', 'error');
+            renderFallbackFromCache(user);
+        } finally {
+            setRefreshButtonState(false);
+            statusRefreshPromise = null;
+        }
+    })();
+
+    return statusRefreshPromise;
+}
+
 async function initStatusPage() {
     renderLoadingState();
 
@@ -544,7 +613,7 @@ async function initStatusPage() {
 
         try {
             clearStatusSubscriptions();
-            await loadTenantStatusSnapshot(user);
+            await refreshTenantStatusSnapshot(user);
         } catch (error) {
             console.error('Failed to load tenant status from Firestore:', error);
             renderFallbackFromCache(user);

@@ -223,6 +223,25 @@
     /* Adjust percentage based on your number of columns */
 }
 
+/* Give the Actions column more room and avoid content being hidden behind the tbody scrollbar */
+.data-table th:last-child,
+.data-table td:last-child {
+    width: 320px;
+    min-width: 260px;
+}
+
+.data-table td:last-child {
+    /* extra right padding so the action buttons are not obscured by the vertical scrollbar */
+    padding-right: 36px;
+}
+
+/* Reserve more horizontal space for the Actions column so buttons don't get cramped */
+.data-table th:last-child,
+.data-table td:last-child {
+    width: 240px;
+    min-width: 160px;
+}
+
 /* Custom Scrollbar for the tbody only */
 .data-table tbody::-webkit-scrollbar {
     width: 6px;
@@ -366,6 +385,12 @@
     color: #64748b;
 }
 
+.pending-approvals-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 16px;
+}
+
 .read-only-note {
     margin-bottom: 10px;
     font-size: 12px;
@@ -390,6 +415,39 @@
     margin: 0;
     color: #334155;
     line-height: 1.55;
+}
+
+/* Responsive: ensure Actions column adapts when viewport is narrow */
+@media (max-width: 992px) {
+
+    .data-table th:last-child,
+    .data-table td:last-child {
+        width: auto;
+        min-width: 0;
+    }
+
+    .data-table td:last-child {
+        padding-right: 28px;
+    }
+}
+
+@media (max-width: 576px) {
+
+    .data-table th:last-child,
+    .data-table td:last-child {
+        width: auto;
+        min-width: 0;
+    }
+
+    .data-table td:last-child {
+        padding-right: 18px;
+    }
+
+    .btn-action {
+        font-size: 12px;
+        padding: 6px 8px;
+        min-width: 44px;
+    }
 }
 
 
@@ -453,6 +511,7 @@
         gap: 15px;
         /* Adds a gap between search and icons */
     }
+
     .top-actions {
         display: flex !important;
         gap: 10px;
@@ -492,6 +551,10 @@
     .pending-approval-btn {
         flex: 1;
     }
+
+    .pending-approvals-toolbar .audit-refresh-btn {
+        width: 100%;
+    }
 }
 
 /* Small mobile */
@@ -504,6 +567,7 @@
     .page-title {
         font-size: 30px;
     }
+
     .top-bar {
         display: flex !important;
         flex-direction: row !important;
@@ -523,6 +587,7 @@
         flex-shrink: 0;
         /* Prevents icons from disappearing */
     }
+
     /* Adjust main content margin since top-bar is now taller */
     .main-content {
         margin-top: 30px;

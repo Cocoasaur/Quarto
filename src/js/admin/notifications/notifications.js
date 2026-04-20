@@ -40,6 +40,9 @@
         unsubscribeSupportTickets: null,
         unsubscribePromissory: null,
         unsubscribeTenants: null,
+        ticketsRefreshPromise: null,
+        promissoryRefreshPromise: null,
+        announcementsRefreshPromise: null,
         activePromissoryId: null,
         activeAnnouncementId: null,
         activeTicketId: null,
@@ -546,6 +549,84 @@
         return { idMap, emailMap };
     }
 
+    function setInboxRefreshButtonState(buttonId, isLoading) {
+        const button = document.getElementById(buttonId);
+        if (!button) return;
+
+        button.disabled = Boolean(isLoading);
+        button.classList.toggle('spinning', Boolean(isLoading));
+        button.classList.toggle('is-loading', Boolean(isLoading));
+        button.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+    }
+
+    function applyFirestoreTenantRows(rows = [], { rerender = true } = {}) {
+        const snapshot = { docs: (Array.isArray(rows) ? rows : []).map((row) => ({ id: row.id, data: () => row })) };
+        const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
+        state.firestoreTenantMap = idMap;
+        state.firestoreTenantEmailMap = emailMap;
+        state.hasLoadedFirestoreTenants = true;
+
+        if (rerender) {
+            refreshInboxData();
+        }
+        void maybeBackfillAnnouncementAudience();
+    }
+
+    function setProfileUpdatesRows(rows = [], { rerender = true } = {}) {
+        state.firestoreProfileUpdates = (Array.isArray(rows) ? rows : [])
+            .filter((row) => String(row?.type || '').trim() === 'tenant_profile_updated');
+        state.hasLoadedFirestoreProfileUpdates = true;
+        setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
+
+        if (rerender) {
+            refreshInboxData();
+        }
+    }
+
+    function setTicketRows(rows = [], { rerender = true } = {}) {
+        state.firestoreTickets = Array.isArray(rows) ? rows : [];
+        state.hasLoadedFirestoreTickets = true;
+        setAllTicketsToStorage(state.firestoreTickets);
+
+        if (rerender) {
+            refreshInboxData();
+        }
+    }
+
+    function setPromissoryRows(rows = [], { rerender = true } = {}) {
+        state.firestorePromissory = Array.isArray(rows) ? rows : [];
+        state.hasLoadedFirestorePromissory = true;
+        setAllPromissoryToStorage(state.firestorePromissory);
+
+        if (rerender) {
+            refreshInboxData();
+        }
+    }
+
+    function upsertInboxRow(rows, nextRow) {
+        const rowId = String(nextRow?.id || '').trim();
+        if (!rowId) return Array.isArray(rows) ? rows : [];
+
+        const nextRows = Array.isArray(rows) ? [...rows] : [];
+        const index = nextRows.findIndex((row) => String(row?.id || '').trim() === rowId);
+
+        if (index >= 0) {
+            nextRows[index] = {
+                ...nextRows[index],
+                ...nextRow,
+            };
+        } else {
+            nextRows.unshift(nextRow);
+        }
+
+        return nextRows;
+    }
+
+    function removeInboxRow(rows, targetId) {
+        return (Array.isArray(rows) ? rows : [])
+            .filter((row) => String(row?.id || '').trim() !== String(targetId || '').trim());
+    }
+
     function stopFirestoreInboxListeners() {
         if (typeof state.unsubscribeProfileUpdates === 'function') {
             state.unsubscribeProfileUpdates();
@@ -569,48 +650,213 @@
     }
 
     async function startFirestoreInboxListeners() {
-        // Background listeners disabled to reduce reads. Data is fetched on-demand with TTL cache.
-        const ds = window.QuartoDataStore;
-        if (!ds) return;
-
         stopFirestoreInboxListeners();
 
-        const applyTenantRows = (rows) => {
-            const snapshot = { docs: (Array.isArray(rows) ? rows : []).map((r) => ({ id: r.id, data: () => r })) };
-            const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
-            state.firestoreTenantMap = idMap;
-            state.firestoreTenantEmailMap = emailMap;
-            state.hasLoadedFirestoreTenants = true;
+        if (!window.db?.collection) {
             refreshInboxData();
-            void maybeBackfillAnnouncementAudience();
-        };
+            return;
+        }
+
+        const sharedRefreshes = await Promise.allSettled([
+            refreshAdminProfileUpdates({ rerender: false }),
+            refreshAdminTenantDirectory({ rerender: false }),
+        ]);
+        const tableRefreshes = await Promise.allSettled([
+            refreshAdminTickets({ rerender: false }),
+            refreshAdminPromissory({ rerender: false }),
+        ]);
+        const refreshes = [...sharedRefreshes, ...tableRefreshes];
+
+        const failedRefresh = refreshes.find((result) => result.status === 'rejected');
+        if (failedRefresh) {
+            console.warn('Could not fully refresh Admin Inbox data:', failedRefresh.reason);
+        }
+
+        refreshInboxData();
+    }
+
+    async function refreshAdminProfileUpdates({ rerender = true } = {}) {
+        if (!window.db?.collection) {
+            if (rerender) {
+                refreshInboxData();
+            }
+            return getAllProfileUpdatesFromStorage();
+        }
 
         try {
-            // Use fetchWithTTL to get a snapshot from the cache (or fresh fetch if expired)
-            const [adminNotifs, profileRows, ticketRows, promissoryRows] = await Promise.all([
-                ds.fetchWithTTL('admin_notifications'),
-                ds.fetchWithTTL('tenants'),
-                ds.fetchWithTTL('supportTickets'),
-                ds.fetchWithTTL('promissory_request')
-            ]);
-
-            state.firestoreProfileUpdates = adminNotifs.filter((r) => r.type === 'tenant_profile_updated');
-            state.hasLoadedFirestoreProfileUpdates = true;
-            setAllProfileUpdatesToStorage(state.firestoreProfileUpdates);
-
-            applyTenantRows(profileRows || []);
-
-            state.firestoreTickets = ticketRows || [];
-            state.hasLoadedFirestoreTickets = true;
-
-            state.firestorePromissory = promissoryRows || [];
-            state.hasLoadedFirestorePromissory = true;
-
-            refreshInboxData();
+            const snapshot = await window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION)
+                .where('type', '==', 'tenant_profile_updated')
+                .orderBy('createdAt', 'desc')
+                .limit(20)
+                .get();
+            const rows = snapshot.docs.map((doc) => ({
+                id: doc.id,
+                ...normalizeFirestoreValue(doc.data() || {}),
+            }));
+            setProfileUpdatesRows(rows, { rerender });
+            return rows;
         } catch (error) {
-            console.warn('Could not refresh Admin Inbox data:', error);
-            // Fallback to existing cache if available
-            refreshInboxData();
+            console.warn('Could not refresh admin profile updates:', error);
+            if (rerender) {
+                refreshInboxData();
+            }
+            return getAllProfileUpdatesFromStorage();
+        }
+    }
+
+    async function refreshAdminTenantDirectory({ rerender = true } = {}) {
+        if (!window.db?.collection) {
+            if (rerender) {
+                refreshInboxData();
+            }
+            return [];
+        }
+
+        try {
+            const snapshot = await window.db.collection(TENANTS_COLLECTION)
+                .where('isDeleted', '==', false)
+                .orderBy('updatedAt', 'desc')
+                .limit(20)
+                .get();
+            const rows = snapshot.docs.map((doc) => ({
+                id: doc.id,
+                uid: String(doc.data()?.uid || doc.id || '').trim(),
+                ...normalizeFirestoreValue(doc.data() || {}),
+            }));
+            applyFirestoreTenantRows(rows, { rerender });
+            return rows;
+        } catch (error) {
+            console.warn('Could not refresh tenant directory for admin inbox:', error);
+            if (rerender) {
+                refreshInboxData();
+            }
+            return [];
+        }
+    }
+
+    async function fetchAdminTicketRows() {
+        const snapshot = await window.db.collection(SUPPORT_TICKETS_COLLECTION)
+            .where('isDeleted', '==', false)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
+        return snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...normalizeFirestoreValue(doc.data() || {}),
+        }));
+    }
+
+    async function refreshAdminTickets({ rerender = true, showError = false } = {}) {
+        if (state.ticketsRefreshPromise) {
+            return state.ticketsRefreshPromise;
+        }
+
+        state.ticketsRefreshPromise = (async () => {
+            setInboxRefreshButtonState('refreshAdminTicketsBtn', true);
+
+            try {
+                if (!state.hasLoadedFirestoreTenants) {
+                    await refreshAdminTenantDirectory({ rerender: false });
+                }
+                const rows = window.db?.collection ? await fetchAdminTicketRows() : getAllTicketsFromStorage();
+                setTicketRows(rows, { rerender });
+                return rows;
+            } catch (error) {
+                console.warn('Could not refresh admin tickets:', error);
+                if (showError && typeof window.showNotification === 'function') {
+                    window.showNotification('Could not refresh tickets right now.', 'error');
+                }
+                if (rerender) {
+                    refreshInboxData();
+                }
+                throw error;
+            } finally {
+                setInboxRefreshButtonState('refreshAdminTicketsBtn', false);
+            }
+        })();
+
+        try {
+            return await state.ticketsRefreshPromise;
+        } finally {
+            state.ticketsRefreshPromise = null;
+        }
+    }
+
+    async function fetchAdminPromissoryRows() {
+        const snapshot = await window.db.collection(PROMISSORY_COLLECTION)
+            .where('isDeleted', '==', false)
+            .orderBy('createdAt', 'desc')
+            .limit(20)
+            .get();
+        return snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...normalizeFirestoreValue(doc.data() || {}),
+        }));
+    }
+
+    async function refreshAdminPromissory({ rerender = true, showError = false } = {}) {
+        if (state.promissoryRefreshPromise) {
+            return state.promissoryRefreshPromise;
+        }
+
+        state.promissoryRefreshPromise = (async () => {
+            setInboxRefreshButtonState('refreshAdminPromissoryBtn', true);
+
+            try {
+                if (!state.hasLoadedFirestoreTenants) {
+                    await refreshAdminTenantDirectory({ rerender: false });
+                }
+                const rows = window.db?.collection ? await fetchAdminPromissoryRows() : getAllPromissoryFromStorage();
+                setPromissoryRows(rows, { rerender });
+                return rows;
+            } catch (error) {
+                console.warn('Could not refresh admin promissory requests:', error);
+                if (showError && typeof window.showNotification === 'function') {
+                    window.showNotification('Could not refresh promissory requests right now.', 'error');
+                }
+                if (rerender) {
+                    refreshInboxData();
+                }
+                throw error;
+            } finally {
+                setInboxRefreshButtonState('refreshAdminPromissoryBtn', false);
+            }
+        })();
+
+        try {
+            return await state.promissoryRefreshPromise;
+        } finally {
+            state.promissoryRefreshPromise = null;
+        }
+    }
+
+    async function refreshAdminAnnouncements({ rerender = true, showError = false } = {}) {
+        if (state.announcementsRefreshPromise) return state.announcementsRefreshPromise;
+
+        state.announcementsRefreshPromise = (async () => {
+            setInboxRefreshButtonState('refreshAdminInboxBtn', true);
+
+            try {
+                await refreshAdminAnnouncementsCache({ ttlMs: ADMIN_ANNOUNCEMENTS_TTL_MS, rerender });
+                return true;
+            } catch (error) {
+                console.warn('Could not refresh admin announcements:', error);
+                if (showError && typeof window.showNotification === 'function') {
+                    window.showNotification('Could not refresh announcements right now.', 'error');
+                }
+                if (rerender) {
+                    renderAnnouncementsTab();
+                }
+                throw error;
+            } finally {
+                setInboxRefreshButtonState('refreshAdminInboxBtn', false);
+            }
+        })();
+
+        try {
+            return await state.announcementsRefreshPromise;
+        } finally {
+            state.announcementsRefreshPromise = null;
         }
     }
 
@@ -1238,11 +1484,9 @@
         const ticket = getTicketById(ticketId);
         if (window.db) {
             await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).delete();
-        } else {
-            const nextTickets = getAllTicketsFromStorage().filter((ticket) => String(ticket.id) !== String(ticketId));
-            setAllTicketsToStorage(nextTickets);
-            refreshInboxData();
         }
+
+        setTicketRows(removeInboxRow(state.hasLoadedFirestoreTickets ? state.firestoreTickets : getAllTicketsFromStorage(), ticketId));
 
         setInboxItemRead('tickets', ticketId, false);
         localStorage.removeItem(getTicketCancelledKey(ticketId));
@@ -1261,78 +1505,78 @@
 
     async function updateTicketStatus(ticketId, nextStatus) {
         const ticket = getTicketById(ticketId);
+        const normalizedNextStatus = normalizeStatus(nextStatus);
+        const reviewedAt = new Date().toISOString();
         if (window.db) {
             await window.db.collection(SUPPORT_TICKETS_COLLECTION).doc(String(ticketId)).update({
-                status: normalizeStatus(nextStatus),
+                status: normalizedNextStatus,
                 reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
             });
-        } else {
-            const allTickets = getAllTicketsFromStorage();
-            const targetIndex = allTickets.findIndex((ticket) => String(ticket.id) === String(ticketId));
-            if (targetIndex === -1) return;
-
-            allTickets[targetIndex] = {
-                ...allTickets[targetIndex],
-                status: normalizeStatus(nextStatus),
-                reviewedAt: new Date().toISOString(),
-            };
-
-            setAllTicketsToStorage(allTickets);
-            refreshInboxData();
         }
+
+        setTicketRows(upsertInboxRow(
+            state.hasLoadedFirestoreTickets ? state.firestoreTickets : getAllTicketsFromStorage(),
+            {
+                ...(ticket || {}),
+                id: String(ticketId),
+                status: normalizedNextStatus,
+                reviewedAt,
+            }
+        ));
 
         setInboxItemRead('tickets', ticketId);
         logRecentActivity({
-            action: `support_ticket_${normalizeStatus(nextStatus)}`,
-            icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
-            summaryText: `${formatStatusLabel(normalizeStatus(nextStatus))} support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
-            details: `Changed support ticket status to ${formatStatusLabel(normalizeStatus(nextStatus))}.`,
+            action: `support_ticket_${normalizedNextStatus}`,
+            icon: normalizedNextStatus === 'approved' ? '✅' : '❌',
+            summaryText: `${formatStatusLabel(normalizedNextStatus)} support ticket "${safeText(ticket?.subject, 'Untitled')}" from ${getInboxTenantLabel(ticket)}`,
+            details: `Changed support ticket status to ${formatStatusLabel(normalizedNextStatus)}.`,
             targetType: 'support_ticket',
             targetId: String(ticketId),
             targetLabel: safeText(ticket?.subject, 'Untitled'),
             before: ticket || null,
             after: {
                 ...(ticket || {}),
-                status: normalizeStatus(nextStatus),
+                status: normalizedNextStatus,
+                reviewedAt,
             },
         });
     }
 
     async function updatePromissoryStatus(requestId, nextStatus) {
         const request = getPromissoryById(requestId);
+        const normalizedNextStatus = normalizeStatus(nextStatus);
+        const reviewedAt = new Date().toISOString();
         if (window.db) {
             await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).update({
-                status: normalizeStatus(nextStatus),
+                status: normalizedNextStatus,
                 reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
             });
-        } else {
-            const allRequests = getAllPromissoryFromStorage();
-            const targetIndex = allRequests.findIndex((request) => String(request.id) === String(requestId));
-            if (targetIndex === -1) return;
-
-            allRequests[targetIndex] = {
-                ...allRequests[targetIndex],
-                status: normalizeStatus(nextStatus),
-                reviewedAt: new Date().toISOString(),
-            };
-
-            setAllPromissoryToStorage(allRequests);
-            refreshInboxData();
         }
+
+        setPromissoryRows(upsertInboxRow(
+            state.hasLoadedFirestorePromissory ? state.firestorePromissory : getAllPromissoryFromStorage(),
+            {
+                ...(request || {}),
+                id: String(requestId),
+                status: normalizedNextStatus,
+                reviewedAt,
+            }
+        ));
 
         setInboxItemRead('promissory-notes', requestId);
         logRecentActivity({
-            action: `promissory_${normalizeStatus(nextStatus)}`,
-            icon: normalizeStatus(nextStatus) === 'approved' ? '✅' : '❌',
-            summaryText: `${formatStatusLabel(normalizeStatus(nextStatus))} promissory request for ${getInboxTenantLabel(request)}`,
-            details: `Changed promissory request status to ${formatStatusLabel(normalizeStatus(nextStatus))}.`,
+            action: `promissory_${normalizedNextStatus}`,
+            icon: normalizedNextStatus === 'approved' ? '✅' : '❌',
+            summaryText: `${formatStatusLabel(normalizedNextStatus)} promissory request for ${getInboxTenantLabel(request)}`,
+            details: `Changed promissory request status to ${formatStatusLabel(normalizedNextStatus)}.`,
             targetType: 'promissory_request',
             targetId: String(requestId),
             targetLabel: getInboxTenantLabel(request),
             before: request || null,
             after: {
                 ...(request || {}),
-                status: normalizeStatus(nextStatus),
+                status: normalizedNextStatus,
+                reviewedAt,
             },
         });
     }
@@ -1341,11 +1585,12 @@
         const request = getPromissoryById(requestId);
         if (window.db) {
             await window.db.collection(PROMISSORY_COLLECTION).doc(String(requestId)).delete();
-        } else {
-            const nextRequests = getAllPromissoryFromStorage().filter((request) => String(request.id) !== String(requestId));
-            setAllPromissoryToStorage(nextRequests);
-            refreshInboxData();
         }
+
+        setPromissoryRows(removeInboxRow(
+            state.hasLoadedFirestorePromissory ? state.firestorePromissory : getAllPromissoryFromStorage(),
+            requestId
+        ));
 
         setInboxItemRead('promissory-notes', requestId, false);
         localStorage.removeItem(getPromissoryCancelledKey(requestId));
@@ -1367,13 +1612,12 @@
 
         if (window.db) {
             await window.db.collection(ADMIN_NOTIFICATIONS_COLLECTION).doc(String(notificationId)).delete();
-            return;
         }
 
-        const nextNotifications = getAllProfileUpdatesFromStorage()
-            .filter((item) => String(item.id) !== String(notificationId));
-        setAllProfileUpdatesToStorage(nextNotifications);
-        refreshInboxData();
+        setProfileUpdatesRows(removeInboxRow(
+            state.hasLoadedFirestoreProfileUpdates ? state.firestoreProfileUpdates : getAllProfileUpdatesFromStorage(),
+            notificationId
+        ));
     }
 
     function getPromissoryById(requestId) {
@@ -1476,6 +1720,21 @@
     function bindEvents() {
         document.getElementById('searchInbox')?.addEventListener('input', renderActiveTab);
         document.getElementById('filterInboxPriority')?.addEventListener('change', renderActiveTab);
+        document.getElementById('refreshAdminTicketsBtn')?.addEventListener('click', () => {
+            refreshAdminTickets({ showError: true }).catch((error) => {
+                console.error('Failed to refresh admin tickets:', error);
+            });
+        });
+        document.getElementById('refreshAdminInboxBtn')?.addEventListener('click', () => {
+            refreshAdminAnnouncements({ showError: true }).catch((error) => {
+                console.error('Failed to refresh admin announcements:', error);
+            });
+        });
+        document.getElementById('refreshAdminPromissoryBtn')?.addEventListener('click', () => {
+            refreshAdminPromissory({ showError: true }).catch((error) => {
+                console.error('Failed to refresh admin promissory requests:', error);
+            });
+        });
 
         document.getElementById('announcementsCards')?.addEventListener('click', (event) => {
             const viewBtn = event.target.closest('[data-action="view-announcement"]');

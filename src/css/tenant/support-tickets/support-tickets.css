@@ -288,6 +288,11 @@
     padding: 10px 20px;
 }
 
+.my-tickets-search .audit-refresh-btn {
+    min-height: 42px;
+    padding: 10px 20px;
+}
+
 /* Tickets List */
 .tickets-list {
     display: flex;

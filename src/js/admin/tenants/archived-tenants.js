@@ -50,21 +50,27 @@
             const expiryTs = tenant.expiresAt || tenant.expirationDate;
             const deletedDate = deletedTs ? deletedTs.toDate().toLocaleDateString() : 'N/A';
             const expiryDate = expiryTs ? expiryTs.toDate().toLocaleDateString() : 'N/A';
-            
+
+            const safeFirst = tenant.firstName || '';
+            const safeLast = tenant.lastName || '';
+            const safeEmail = tenant.email || '';
+            const safeRoom = tenant.room || 'N/A';
+            const safeId = tenant.id || tenant._docId || tenant._id || '';
+
             return `
                 <tr>
                     <td>
                         <div class="tenant-info">
-                            <span class="tenant-name" style="display:block; font-weight:600; color:#1e293b;">${tenant.firstName} ${tenant.lastName}</span>
-                            <span class="tenant-email" style="display:block; font-size:12px; color:#64748b;">${tenant.email}</span>
+                            <span class="tenant-name" style="display:block; font-weight:600; color:#1e293b;">${safeFirst} ${safeLast}</span>
+                            <span class="tenant-email" style="display:block; font-size:12px; color:#64748b;">${safeEmail}</span>
                         </div>
                     </td>
-                    <td>${tenant.room || 'N/A'}</td>
+                    <td>${safeRoom}</td>
                     <td>${deletedDate}</td>
                     <td>${expiryDate}</td>
                     <td>
                         <div style="display:flex; gap:8px;">
-                            <button class="btn-restore" data-uid="${tenant.uid}" data-email="${tenant.email}" style="
+                            <button class="btn-restore" data-uid="${tenant.uid || ''}" data-email="${safeEmail}" style="
                                 background: #1e3a5f;
                                 color: white;
                                 border: none;
@@ -76,7 +82,7 @@
                             ">
                                 Restore
                             </button>
-                            <button class="btn-hard-delete" data-uid="${tenant.uid}" data-email="${tenant.email}" data-id="${tenant.id}" style="
+                            <button class="btn-hard-delete" data-uid="${tenant.uid || ''}" data-email="${safeEmail}" data-id="${safeId}" style="
                                 background: #ef4444;
                                 color: white;
                                 border: none;
@@ -97,19 +103,21 @@
         // Add event listeners to restore buttons
         tableBody.querySelectorAll('.btn-restore').forEach(btn => {
             btn.addEventListener('click', async (e) => {
-                const uid = e.target.getAttribute('data-uid');
-                const email = e.target.getAttribute('data-email');
-                await handleRestore(uid, email, e.target);
+                const target = e.currentTarget || e.target;
+                const uid = (target.getAttribute('data-uid') || '').trim();
+                const email = (target.getAttribute('data-email') || '').trim();
+                await handleRestore(uid, email, target);
             });
         });
 
         // Add event listeners to hard delete buttons
         tableBody.querySelectorAll('.btn-hard-delete').forEach(btn => {
             btn.addEventListener('click', async (e) => {
-                const uid = e.target.getAttribute('data-uid');
-                const email = e.target.getAttribute('data-email');
-                const id = e.target.getAttribute('data-id');
-                await handlePermanentDelete(uid, email, id, e.target);
+                const target = e.currentTarget || e.target;
+                const uid = (target.getAttribute('data-uid') || '').trim();
+                const email = (target.getAttribute('data-email') || '').trim();
+                const id = (target.getAttribute('data-id') || '').trim();
+                await handlePermanentDelete(uid, email, id, target);
             });
         });
     }
@@ -130,13 +138,13 @@
         try {
             const functionsInstance = window.functions || firebase.functions();
             const deleteTenantCascade = functionsInstance.httpsCallable('deleteTenantCascade');
-            
-            const result = await deleteTenantCascade({ 
-                uid: uid || '', 
+
+            const result = await deleteTenantCascade({
+                uid: uid || '',
                 email: email || '',
                 tenantId: id || '',
                 permanent: true,
-                requireAuthDeletion: true 
+                requireAuthDeletion: true
             });
 
             if (result.data.ok) {
@@ -184,11 +192,11 @@
                 } else {
                     alert('Tenant successfully restored!');
                 }
-                
+
                 // Refresh both tables
                 if (window.reloadTenantsTable) await window.reloadTenantsTable();
                 else if (window.renderTenantsTable) await window.renderTenantsTable();
-                
+
                 initArchivedTenants(); // Refresh the archive table itself
             } else {
                 throw new Error('Restore failed on server.');

@@ -22,7 +22,8 @@
         <div class="page-header">
             <div class="title-group">
                 <h1 class="page-title">Inbox</h1>
-                <p class="page-subtitle">Monitor announcements, profile updates, tenant tickets, and promissory notes in one place.</p>
+                <p class="page-subtitle">Monitor announcements, profile updates, tenant tickets, and promissory notes in
+                    one place.</p>
             </div>
             <div class="header-actions">
                 <button class="btn-primary" id="addAnnouncementBtn">+ Add Announcement</button>
@@ -37,6 +38,7 @@
                 <option value="medium">Medium Priority</option>
                 <option value="low">Low Priority</option>
             </select>
+            <button type="button" id="refreshAdminPromissoryBtn" class="audit-refresh-btn">Refresh</button>
         </div>
 
         <div class="tabs-container">
@@ -58,11 +60,17 @@
             </div>
 
             <div class="tab-content" id="tickets-tab">
+                <div class="tab-content-toolbar">
+                    <button type="button" id="refreshAdminTicketsBtn" class="audit-refresh-btn">Refresh</button>
+                </div>
                 <div class="inbox-card-list" id="ticketsCards"></div>
                 <p class="inbox-empty-state" id="ticketsEmpty">No tickets found.</p>
             </div>
 
             <div class="tab-content" id="promissory-notes-tab">
+                <div class="tab-content-toolbar">
+                    <!-- Refresh button removed (duplicate) -->
+                </div>
                 <div class="inbox-card-list" id="promissoryCards"></div>
                 <p class="inbox-empty-state" id="promissoryEmpty">No promissory note requests found.</p>
             </div>
@@ -70,8 +78,8 @@
     </main>
 
     <!-- Announcement details modal -->
-    <div id="adminAnnouncementDetailsModal" class="request-details-modal admin-inbox-modal" role="dialog" aria-modal="true"
-        aria-labelledby="adminAnnouncementModalTitle">
+    <div id="adminAnnouncementDetailsModal" class="request-details-modal admin-inbox-modal" role="dialog"
+        aria-modal="true" aria-labelledby="adminAnnouncementModalTitle">
         <div class="request-details-modal-content inbox-detail-modal-content">
             <div class="request-modal-header">
                 <h3 id="adminAnnouncementModalTitle">Announcement Details</h3>
@@ -184,8 +192,7 @@
         <div class="request-details-modal-content inbox-detail-modal-content">
             <div class="request-modal-header">
                 <h3 id="adminRequestModalTitle">Promissory Request Details</h3>
-                <button type="button" class="modal-x-btn" id="adminModalXBtn"
-                    aria-label="Close modal">Close</button>
+                <button type="button" class="modal-x-btn" id="adminModalXBtn" aria-label="Close modal">Close</button>
             </div>
 
             <div class="request-modal-body">
@@ -256,8 +263,7 @@
         <div class="request-details-modal-content admin-confirm-content">
             <div class="request-modal-header">
                 <h3 id="adminConfirmTitle">Confirm Action</h3>
-                <button type="button" class="modal-x-btn" id="adminConfirmXBtn"
-                    aria-label="Close modal">Close</button>
+                <button type="button" class="modal-x-btn" id="adminConfirmXBtn" aria-label="Close modal">Close</button>
             </div>
             <div class="request-modal-body">
                 <p class="confirm-message" id="adminConfirmMessage">Please confirm this action.</p>

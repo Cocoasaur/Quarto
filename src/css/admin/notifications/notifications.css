@@ -78,11 +78,13 @@
     display: flex;
     gap: 15px;
     margin-bottom: 20px;
+    align-items: center;
+    flex-wrap: wrap;
 }
 
 .search-filter-bar input,
 .search-filter-bar select {
-    flex: 1;
+    flex: 1 1 260px;
     padding: 12px 15px;
     border: 1px solid #d6dee8;
     border-radius: 8px;
@@ -92,6 +94,10 @@
 
 .search-filter-bar select {
     flex: 0 0 220px;
+}
+
+.search-filter-bar .audit-refresh-btn {
+    min-width: 116px;
 }
 
 .tabs-container {
@@ -146,6 +152,14 @@
 .tab-content.active {
     display: flex;
     flex-direction: column;
+}
+
+.tab-content-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
 }
 
 .main-notifications .notifications-list,
@@ -825,6 +839,14 @@
     .tab-btn {
         flex: 0 0 auto;
         min-width: 150px;
+    }
+
+    .tab-content-toolbar {
+        justify-content: stretch;
+    }
+
+    .tab-content-toolbar .audit-refresh-btn {
+        width: 100%;
     }
 
     .inbox-card-header {

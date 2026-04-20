@@ -19,6 +19,8 @@ const tenantsRealtimeState = {
     unsubCharges: null,
     usingFallback: false,
     bootstrapRetryHandler: null,
+    refreshPromise: null,
+    manualRefreshPromise: null,
 };
 
 function normalizeText(value) {
@@ -393,6 +395,16 @@ function updatePaginationLabel(count) {
     label.textContent = `Showing ${count} tenant${count === 1 ? '' : 's'}`;
 }
 
+function setTenantsRefreshButtonState(isLoading) {
+    const refreshBtn = document.getElementById('refreshTenantsBtn');
+    if (!refreshBtn) return;
+
+    refreshBtn.disabled = isLoading;
+    refreshBtn.classList.toggle('spinning', isLoading);
+    refreshBtn.classList.toggle('is-loading', isLoading);
+    refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+}
+
 function renderTenantsTableNow() {
     const tableBody = document.getElementById('tenantsTableBody');
     if (!tableBody) return;
@@ -465,11 +477,6 @@ function detachRealtimeListeners() {
     tenantsRealtimeState.unsubCharges = null;
 }
 
-function hasReadyDataStore() {
-    const ds = window.QuartoDataStore;
-    return Boolean(ds && typeof ds.getData === 'function' && typeof ds.subscribe === 'function' && typeof ds.fetchWithTTL === 'function');
-}
-
 function clearBootstrapRetry() {
     if (typeof tenantsRealtimeState.bootstrapRetryHandler !== 'function') {
         return;
@@ -519,7 +526,7 @@ async function loadPagedFirestoreFallback() {
         const [managedTenantsSnap, tenantProfilesSnap, chargesSnap] = await Promise.all([
             window.db.collection('managed_tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get(),
             window.db.collection('tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get(),
-            window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get(),
+            window.db.collection('managed_payments').where('dueDate', '>=', '0000-01-01').orderBy('dueDate', 'desc').limit(20).get(),
         ]);
 
         tenantsRealtimeState.rawTenants = managedTenantsSnap.docs.map((doc) => normalizeTenantDoc(doc.data(), doc.id));
@@ -534,64 +541,29 @@ async function loadPagedFirestoreFallback() {
 }
 
 async function subscribeRealtimeTenantsTable() {
-    const ds = hasReadyDataStore() ? window.QuartoDataStore : null;
-
-    detachRealtimeListeners();
-    clearBootstrapRetry();
-    setFallbackIndicator(false);
-
-    // QuartoDataStore is the only source allowed to coordinate Firestore access for this page.
-    // Heavy admin lists are loaded via bounded paged gets; we only subscribe to datastore cache events.
-    if (ds) {
-        // Seed with cached data immediately
-        const cachedManagedTenants = ds.getData('managed_tenants');
-        if (cachedManagedTenants.length > 0) {
-            tenantsRealtimeState.rawTenants = cachedManagedTenants.map((row) => normalizeTenantDoc(row, row.id));
-        }
-        const cachedTenantProfiles = ds.getData('tenants');
-        if (cachedTenantProfiles.length > 0) {
-            tenantsRealtimeState.rawTenantProfiles = cachedTenantProfiles.map((row) => normalizeTenantDoc(row, row.id));
-        }
-        const cachedPayments = ds.getData('managed_payments');
-        if (cachedPayments.length > 0) {
-            tenantsRealtimeState.charges = cachedPayments;
-        }
-        rerenderFromRealtimeState();
-
-        // Data is fetched once with a 2-minute cache. Background listeners are disabled to reduce reads.
-        rerenderFromRealtimeState();
-
-        try {
-            const [managedRows, profileRows, paymentRows] = await Promise.all([
-                ds.fetchWithTTL('managed_tenants'),
-                ds.fetchWithTTL('tenants'),
-                ds.fetchWithTTL('managed_payments'),
-            ]);
-
-            tenantsRealtimeState.rawTenants = managedRows.map((row) => normalizeTenantDoc(row, row.id));
-            tenantsRealtimeState.rawTenantProfiles = profileRows.map((row) => normalizeTenantDoc(row, row.id));
-            tenantsRealtimeState.charges = paymentRows;
-
-            rerenderFromRealtimeState();
-        } catch (error) {
-            console.warn('Could not refresh tenant table data via QuartoDataStore.', error);
-            if (!tenantsRealtimeState.rawTenants.length && !tenantsRealtimeState.rawTenantProfiles.length && !tenantsRealtimeState.charges.length) {
-                loadCacheFallback('Using cached tenant data');
-            } else {
-                setFallbackIndicator(true, 'Using cached tenant data');
-            }
-        }
-
-        return;
+    if (tenantsRealtimeState.refreshPromise) {
+        return tenantsRealtimeState.refreshPromise;
     }
 
-    if (window.db?.collection) {
-        await loadPagedFirestoreFallback();
-        return;
-    }
+    tenantsRealtimeState.refreshPromise = (async () => {
+        detachRealtimeListeners();
+        clearBootstrapRetry();
+        setFallbackIndicator(false);
 
-    loadCacheFallback('Firestore unavailable');
-    scheduleBootstrapRetry();
+        if (window.db?.collection) {
+            await loadPagedFirestoreFallback();
+            return;
+        }
+
+        loadCacheFallback('Firestore unavailable');
+        scheduleBootstrapRetry();
+    })();
+
+    try {
+        await tenantsRealtimeState.refreshPromise;
+    } finally {
+        tenantsRealtimeState.refreshPromise = null;
+    }
 }
 
 window.renderTenantsTable = function () {
@@ -601,8 +573,7 @@ window.renderTenantsTable = function () {
 /**
  * Inject a freshly-approved tenant into the local render state so the UI
  * updates instantly after approval — zero extra Firestore reads.
- * The live onSnapshot listener will eventually deliver the server-confirmed
- * version and rerenderFromRealtimeState() will run again with authoritative data.
+ * A later manual refresh can reconcile the table with Firestore.
  */
 window.injectApprovedTenantLocally = function (record) {
     if (!record) return;
@@ -643,36 +614,76 @@ window.injectApprovedTenantLocally = function (record) {
     rerenderFromRealtimeState();
 };
 
+window.injectTenantPaymentChargeLocally = function (payment) {
+    const paymentId = String(payment?.id || '').trim();
+    if (!paymentId) return;
+
+    const normalizedCharge = { id: paymentId, ...(payment || {}) };
+    const existingIndex = tenantsRealtimeState.charges.findIndex((charge) => String(charge?.id || '') === paymentId);
+    const nextCharges = [...tenantsRealtimeState.charges];
+
+    if (existingIndex >= 0) {
+        nextCharges[existingIndex] = {
+            ...nextCharges[existingIndex],
+            ...normalizedCharge,
+        };
+    } else {
+        nextCharges.unshift(normalizedCharge);
+    }
+
+    const tenantUid = normalizeText(payment?.tenantUid);
+    const tenantEmail = normalizeEmail(payment?.tenantEmail);
+    const nextStatus = normalizeChargeStatus(payment?.status) === 'Paid' ? 'Paid' : normalizeChargeStatus(payment?.status);
+    const nowIso = new Date().toISOString();
+
+    tenantsRealtimeState.charges = nextCharges;
+    tenantsRealtimeState.rawTenants = tenantsRealtimeState.rawTenants.map((tenant) => {
+        const matchesUid = tenantUid && normalizeText(tenant?.uid) === tenantUid;
+        const matchesEmail = tenantEmail && normalizeEmail(tenant?.email) === tenantEmail;
+        if (!matchesUid && !matchesEmail) {
+            return tenant;
+        }
+
+        return {
+            ...tenant,
+            status: nextStatus,
+            paymentStatus: nextStatus,
+            updatedAt: nowIso,
+        };
+    });
+
+    rerenderFromRealtimeState();
+};
+
 window.reloadTenantsTable = async function () {
     await subscribeRealtimeTenantsTable();
 };
 
 window.refreshTenants = async function () {
-    const refreshBtn = document.getElementById('refreshTenantsBtn');
-    if (refreshBtn) {
-        refreshBtn.classList.add('spinning');
-        refreshBtn.disabled = true;
+    if (tenantsRealtimeState.manualRefreshPromise) {
+        return tenantsRealtimeState.manualRefreshPromise;
     }
 
+    tenantsRealtimeState.manualRefreshPromise = (async () => {
+        setTenantsRefreshButtonState(true);
+
+        try {
+            await window.reloadTenantsTable();
+
+            if (window.refreshArchivedTenants) {
+                await window.refreshArchivedTenants();
+            }
+        } catch (error) {
+            console.error('Failed to refresh tenant data:', error);
+        } finally {
+            setTenantsRefreshButtonState(false);
+        }
+    })();
+
     try {
-        if (window.QuartoDataStore?.invalidate) {
-            window.QuartoDataStore.invalidate('managed_tenants');
-            window.QuartoDataStore.invalidate('tenants');
-            window.QuartoDataStore.invalidate('managed_payments');
-        }
-        await window.reloadTenantsTable();
-        
-        // Also refresh archived tenants table
-        if (window.refreshArchivedTenants) {
-            await window.refreshArchivedTenants();
-        }
-    } catch (error) {
-        console.error('Failed to refresh tenant data:', error);
+        await tenantsRealtimeState.manualRefreshPromise;
     } finally {
-        if (refreshBtn) {
-            refreshBtn.classList.remove('spinning');
-            refreshBtn.disabled = false;
-        }
+        tenantsRealtimeState.manualRefreshPromise = null;
     }
 };
 

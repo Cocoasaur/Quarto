@@ -13,6 +13,50 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('beforeunload', cleanupTenantDashboardLifecycle);
     window.addEventListener('pagehide', cleanupTenantDashboardLifecycle);
 
+    // Refresh tenant snapshot when returning to the page (visibility/focus).
+    // This avoids realtime listeners and polling while ensuring updates
+    // made by admins become visible quickly when the tenant interacts.
+    (function setupVisibilityRefresh() {
+        let pending = false;
+
+        async function refreshNow() {
+            if (!dashboardInitialized || !currentTenantSession) return;
+            const uid = String(currentTenantSession.uid || '').trim();
+            if (!uid) return;
+            // Invalidate local snapshot cache for this tenant profile
+            try { localStorage.removeItem(getSnapshotCacheKey(TENANT_PROFILE_CACHE_PREFIX, uid)); } catch (e) { }
+
+            try {
+                const tenantData = await fetchTenantData({ uid: uid, email: currentTenantSession.email });
+                if (tenantData) {
+                    populateRoomNumber(tenantData);
+                    // Refresh billing snapshot and announcements to keep dashboard consistent.
+                    try { await loadBillingSnapshot(currentTenantSession, tenantData); } catch (e) { }
+                    try { const announcements = await fetchAnnouncements({ user: currentTenantSession, tenantData }); cachedAnnouncements = Array.isArray(announcements) ? announcements : []; populateAnnouncements(); } catch (e) { }
+                }
+            } catch (error) {
+                console.warn('Visibility refresh failed:', error);
+            }
+        }
+
+        function scheduleRefresh() {
+            if (pending) return;
+            pending = true;
+            setTimeout(async () => {
+                pending = false;
+                await refreshNow();
+            }, 500);
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') scheduleRefresh();
+        });
+
+        window.addEventListener('focus', () => {
+            scheduleRefresh();
+        });
+    })();
+
     waitForFirebaseReady().then(() => {
         initTenantDashboard();
     });
@@ -24,7 +68,7 @@ const announcementState = window.QuartoAnnouncements || null;
 const TENANT_TIME_ZONE = 'Asia/Manila';
 const DISMISSED_ANNOUNCEMENTS_KEY = 'quarto_tenant_dismissed_dashboard_announcements';
 const DISMISSED_PAYMENTS_KEY = 'quarto_tenant_dismissed_dashboard_payments';
-const TENANT_SNAPSHOT_TTL_MS = 60000;
+const TENANT_SNAPSHOT_TTL_MS = 30000;
 const TENANT_PROFILE_CACHE_PREFIX = 'quarto_tenant_profile_snapshot_';
 const TENANT_PAYMENTS_CACHE_PREFIX = 'quarto_tenant_managed_payments_snapshot_';
 

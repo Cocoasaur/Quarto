@@ -4,11 +4,14 @@
     const MANAGED_TENANTS_COLLECTION = 'managed_tenants';
     const PENDING_STORAGE_KEY = 'quarto_pending_approvals';
     const PENDING_CACHE_UPDATED_EVENT = 'quarto:pending-approvals-updated';
+    const PENDING_SEEN_IDS_SESSION_KEY = 'quarto_pending_seen_submission_ids';
     const state = window.QuartoState || null;
 
     const pendingRecordSubscribers = new Set();
 
     let pendingRecords = [];
+    let pendingRefreshPromise = null;
+    let pendingRefreshLoading = false;
 
     function notify(message, type = 'success') {
         if (typeof window.showNotification === 'function') {
@@ -69,6 +72,72 @@
         return String(record?.id || record?.uid || record?.email || '').trim().toLowerCase();
     }
 
+    function getSeenPendingSubmissionIds() {
+        try {
+            const parsed = JSON.parse(sessionStorage.getItem(PENDING_SEEN_IDS_SESSION_KEY) || '[]');
+            return new Set(Array.isArray(parsed) ? parsed.map((value) => String(value || '').trim().toLowerCase()).filter(Boolean) : []);
+        } catch (error) {
+            console.warn('Could not parse seen pending approval IDs:', error);
+            return new Set();
+        }
+    }
+
+    function saveSeenPendingSubmissionIds(ids) {
+        try {
+            sessionStorage.setItem(PENDING_SEEN_IDS_SESSION_KEY, JSON.stringify(Array.from(ids)));
+        } catch (error) {
+            console.warn('Could not persist seen pending approval IDs:', error);
+        }
+    }
+
+    function markPendingSubmissionIdsSeen(records) {
+        const seenIds = getSeenPendingSubmissionIds();
+        (Array.isArray(records) ? records : []).forEach((record) => {
+            const key = getPendingKey(record);
+            if (key) {
+                seenIds.add(key);
+            }
+        });
+        saveSeenPendingSubmissionIds(seenIds);
+    }
+
+    function maybeNotifyAboutNewPendingSubmissions(records) {
+        const seenIds = getSeenPendingSubmissionIds();
+        const unseenRecords = (Array.isArray(records) ? records : [])
+            .filter((record) => {
+                const key = getPendingKey(record);
+                return key && !seenIds.has(key);
+            });
+
+        if (!unseenRecords.length) {
+            return;
+        }
+
+        unseenRecords.forEach(() => {
+            notify('New tenant submission received. Use Refresh in Pending Approvals to load it.', 'success');
+        });
+
+        unseenRecords.forEach((record) => {
+            const key = getPendingKey(record);
+            if (key) {
+                seenIds.add(key);
+            }
+        });
+        saveSeenPendingSubmissionIds(seenIds);
+    }
+
+    function setPendingRefreshButtonState(isLoading) {
+        pendingRefreshLoading = Boolean(isLoading);
+
+        const button = document.getElementById('refreshPendingApprovalsBtn');
+        if (!button) return;
+
+        button.disabled = pendingRefreshLoading;
+        button.classList.toggle('spinning', pendingRefreshLoading);
+        button.classList.toggle('is-loading', pendingRefreshLoading);
+        button.textContent = pendingRefreshLoading ? 'Refreshing...' : 'Refresh';
+    }
+
     function mergePendingRecordsFromSources(sources) {
         const mergedByKey = new Map();
 
@@ -127,9 +196,24 @@
         const rejectAvailable = isRejectActionAvailable();
         const rejectTitle = rejectAvailable ? 'Reject application' : getRejectUnavailableReason();
         const rejectLabel = rejectAvailable ? 'Reject' : 'Reject (admin required)';
+        const refreshDisabled = pendingRefreshLoading ? 'disabled aria-disabled="true"' : '';
+        const refreshLabel = pendingRefreshLoading ? 'Refreshing...' : 'Refresh';
+
+        const toolbarHtml = `
+            <div class="pending-approvals-toolbar">
+                <button
+                    type="button"
+                    id="refreshPendingApprovalsBtn"
+                    class="audit-refresh-btn"
+                    data-action="refresh-pending-approvals"
+                    ${refreshDisabled}
+                >${escapeHtml(refreshLabel)}</button>
+            </div>
+        `;
 
         if (!records.length) {
             return `
+                ${toolbarHtml}
                 <div class="pending-approvals-empty">
                     <p>No pending approvals at this time.</p>
                 </div>
@@ -163,7 +247,10 @@
             `;
         }).join('');
 
-        return `<div class="pending-approvals-list">${itemsHtml}</div>`;
+        return `
+            ${toolbarHtml}
+            <div class="pending-approvals-list">${itemsHtml}</div>
+        `;
     }
 
     function parseJSONArray(rawValue) {
@@ -249,7 +336,7 @@
 
     function subscribePendingRecords(callback) {
         if (typeof callback !== 'function') {
-            return () => {};
+            return () => { };
         }
 
         pendingRecordSubscribers.add(callback);
@@ -266,14 +353,6 @@
     }
 
     async function fetchPendingApplications() {
-        const ds = window.QuartoDataStore;
-        if (ds?.fetchWithTTL) {
-            const rows = await ds.fetchWithTTL('pendingApproval');
-            return (Array.isArray(rows) ? rows : [])
-                .map((row) => normalizePendingData(row, row?.id || '', 'pendingApproval'))
-                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-        }
-
         if (!window.db) {
             throw new Error('Firestore is not initialized.');
         }
@@ -282,7 +361,11 @@
 
         for (const collectionName of PENDING_APPLICATION_COLLECTIONS) {
             try {
-                const snapshot = await window.db.collection(collectionName).orderBy('createdAt', 'desc').limit(20).get();
+                const snapshot = await window.db.collection(collectionName)
+                    .where('status', '==', 'pending')
+                    .orderBy('createdAt', 'desc')
+                    .limit(20)
+                    .get();
                 sources.push({ collectionName, docs: snapshot.docs || [] });
             } catch (error) {
                 console.warn(`Could not read ${collectionName}:`, error);
@@ -292,9 +375,43 @@
         return mergePendingRecordsFromSources(sources);
     }
 
-    async function refreshPendingApplicationsOnce() {
-        const records = await fetchPendingApplications();
-        return setPendingRecords(records);
+    async function refreshPendingApplicationsOnce(options = {}) {
+        if (pendingRefreshPromise) {
+            return pendingRefreshPromise;
+        }
+
+        const showError = options?.showError === true;
+        const showPrompt = options?.showPrompt === true;
+
+        pendingRefreshPromise = (async () => {
+            setPendingRefreshButtonState(true);
+
+            try {
+                const records = await fetchPendingApplications();
+                const nextRecords = setPendingRecords(records);
+
+                if (showPrompt) {
+                    maybeNotifyAboutNewPendingSubmissions(nextRecords);
+                } else {
+                    markPendingSubmissionIdsSeen(nextRecords);
+                }
+
+                return nextRecords;
+            } catch (error) {
+                if (showError) {
+                    notify('Could not refresh pending approvals right now.', 'error');
+                }
+                throw error;
+            } finally {
+                setPendingRefreshButtonState(false);
+            }
+        })();
+
+        try {
+            return await pendingRefreshPromise;
+        } finally {
+            pendingRefreshPromise = null;
+        }
     }
 
     function removePendingRecordLocally(record) {
@@ -516,7 +633,7 @@
         await window.db.collection(MANAGED_TENANTS_COLLECTION).doc(managedDocId).set(payload, { merge: true });
 
         // Return the payload + docId so the caller can inject it into local state
-        // without waiting for onSnapshot (saves reads).
+        // without forcing a follow-up Firestore refresh.
         return { ...payload, _docId: managedDocId, updatedAt: new Date().toISOString() };
     }
 
@@ -625,8 +742,7 @@
 
         // ── Inject the new tenant into local render state immediately ──
         // This gives instant UI feedback with zero extra Firestore reads.
-        // The live onSnapshot listener will eventually deliver the server-confirmed
-        // version and the table will re-render with authoritative data.
+        // A later manual refresh will reconcile the tenants table with Firestore.
         if (typeof window.injectApprovedTenantLocally === 'function') {
             window.injectApprovedTenantLocally(record);
         } else {
@@ -670,25 +786,11 @@
             throw new Error('Pending record has no tenant UID.');
         }
 
-        const now = firebase.firestore.FieldValue.serverTimestamp();
-        const payload = {
-            uid: tenantUid,
-            firstName: String(record?.firstName || '').trim() || 'Tenant',
-            lastName: String(record?.lastName || '').trim(),
-            email: String(record?.email || '').trim().toLowerCase(),
-            phone: String(record?.phone || '').trim(),
-            gender: String(record?.gender || '').trim(),
-            role: 'tenant',
-            approvalState: 'rejected',
-            createdAt: record?.createdAt || now,
-            updatedAt: now,
-            rejectedAt: now,
-            rejectedBy: String(window.auth?.currentUser?.uid || '').trim()
-        };
-
-        const tenantRef = window.db.collection(TENANTS_COLLECTION).doc(tenantUid);
-        await tenantRef.set(payload, { merge: true });
-
+        // Do NOT create or merge a tenant document when rejecting an application.
+        // Rejection should remove the pending application and (if available)
+        // the callable Cloud Function will handle Auth deletion. Creating a
+        // placeholder `tenants/{uid}` document for rejected users causes
+        // confusing 'undefined' entries and duplicates in the tenants table.
         await deletePendingEverywhere(record);
     }
 
@@ -783,7 +885,7 @@
         }
 
         let records = getPendingRecords();
-        let unsubscribeRecordUpdates = () => {};
+        let unsubscribeRecordUpdates = () => { };
 
         const modal = new Modal({
             title: 'Pending Approvals',
@@ -803,17 +905,24 @@
             modal.setContent(buildModalContent(records));
         });
 
-        const shouldRefreshOnOpen = records.length === 0
-            || Boolean(window.QuartoDataStore?.isFresh && !window.QuartoDataStore.isFresh('pendingApproval'));
+        const shouldRefreshOnOpen = records.length === 0;
 
         if (shouldRefreshOnOpen) {
             if (records.length === 0) {
-                modal.setContent('<div class="pending-approvals-empty"><p>Loading pending applications...</p></div>');
+                pendingRefreshLoading = true;
+                modal.setContent(buildModalContent([]).replace(
+                    '<p>No pending approvals at this time.</p>',
+                    '<p>Loading pending applications...</p>'
+                ));
             }
-            refreshPendingApplicationsOnce().catch((error) => {
+            refreshPendingApplicationsOnce({ showError: true, showPrompt: true }).catch((error) => {
                 console.error('Failed to load pending applications:', error);
                 if (records.length === 0) {
-                    modal.setContent('<div class="pending-approvals-empty"><p>Could not load pending applications.</p></div>');
+                    pendingRefreshLoading = false;
+                    modal.setContent(buildModalContent([]).replace(
+                        '<p>No pending approvals at this time.</p>',
+                        '<p>Could not load pending applications.</p>'
+                    ));
                 }
             });
         }
@@ -821,12 +930,24 @@
         const modalBody = modal.overlay.querySelector('.modal-body');
         if (!modalBody) return;
 
+        // Prevent rapid double actions across the modal and require confirmation
+        // before approving or rejecting a pending application.
+        let actionInProgress = false;
+
         modalBody.addEventListener('click', async (event) => {
             const actionButton = event.target.closest('[data-action]');
             if (!actionButton) return;
 
-            const action = actionButton.dataset.action;
-            const pendingId = actionButton.dataset.pendingId;
+            const action = String(actionButton.dataset.action || '').trim();
+            if (action === 'refresh-pending-approvals') {
+                // Keep refresh separate and allow it when nothing else is running
+                refreshPendingApplicationsOnce({ showError: true, showPrompt: true }).catch((error) => {
+                    console.error('Failed to refresh pending applications:', error);
+                });
+                return;
+            }
+
+            const pendingId = String(actionButton.dataset.pendingId || '').trim();
             const record = findPendingRecordByKey(records, pendingId);
             if (!record) return;
 
@@ -835,7 +956,32 @@
                 return;
             }
 
-            actionButton.disabled = true;
+            if (actionInProgress) {
+                notify('Another action is in progress. Please wait.', 'warning');
+                return;
+            }
+
+            // Show confirmation for accept/reject
+            const displayName = [record.firstName, record.lastName].filter(Boolean).join(' ') || record.email || 'Tenant';
+            const title = action === 'accept' ? 'Approve Application' : 'Reject Application';
+            const message = action === 'accept'
+                ? `Are you sure you want to approve ${displayName}?`
+                : `Are you sure you want to reject ${displayName}? This will remove the pending application and may delete the user's authentication account.`;
+
+            const confirmed = await (typeof window.showGlobalConfirmationAsync === 'function'
+                ? window.showGlobalConfirmationAsync(title, message, { confirmText: action === 'accept' ? 'Approve' : 'Reject', confirmVariant: action === 'accept' ? 'success' : 'danger' })
+                : new Promise((res) => res(window.confirm(message))));
+
+            if (!confirmed) return;
+
+            // Lock the modal: disable all accept/reject buttons and the refresh button
+            actionInProgress = true;
+            const lockSelector = '.pending-approval-btn, #refreshPendingApprovalsBtn';
+            const lockButtons = modalBody.querySelectorAll(lockSelector);
+            lockButtons.forEach((b) => {
+                try { b.disabled = true; b.setAttribute('aria-disabled', 'true'); } catch (e) { /* ignore */ }
+                b.classList && b.classList.add('spinning');
+            });
 
             try {
                 if (action === 'accept') {
@@ -850,7 +996,13 @@
                     : 'Action failed. Please try again.';
                 notify(msg, 'error');
             } finally {
-                actionButton.disabled = false;
+                actionInProgress = false;
+                // Re-enable buttons in the (potentially re-rendered) modal body
+                const unlockButtons = modalBody.querySelectorAll(lockSelector);
+                unlockButtons.forEach((b) => {
+                    try { b.disabled = false; b.setAttribute('aria-disabled', 'false'); } catch (e) { /* ignore */ }
+                    b.classList && b.classList.remove('spinning');
+                });
             }
         });
     }
@@ -865,6 +1017,11 @@
         };
 
         syncPendingRecordsFromCache();
+        markPendingSubmissionIdsSeen(getCachedPendingRecords());
         window.addEventListener(PENDING_CACHE_UPDATED_EVENT, syncPendingRecordsFromCache);
+
+        refreshPendingApplicationsOnce({ showPrompt: true }).catch((error) => {
+            console.error('Failed to bootstrap pending approvals:', error);
+        });
     });
 })();

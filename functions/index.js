@@ -39,6 +39,19 @@ function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
 }
 
+function sanitizeText(value, maxLength = 160) {
+  const normalized = normalizeText(value, maxLength);
+  if (!normalized) return "";
+  const lowered = normalized.trim().toLowerCase();
+  if (lowered === "undefined" || lowered === "null" || lowered === "nan") return "";
+  return normalized;
+}
+
+function sanitizeEmail(value) {
+  const email = normalizeEmail(value);
+  return isValidEmail(email) ? email : "";
+}
+
 function normalizeApprovalState(value) {
   const normalized = normalizeText(value, 40).toLowerCase();
   if (normalized === "pending" || normalized === "approved" || normalized === "rejected") {
@@ -123,16 +136,23 @@ async function resolveTenantUid(pendingId, pendingData) {
 
   const email = normalizeEmail(pendingData?.email);
   if (email) {
-    try {
-      const userRecord = await getAuth().getUserByEmail(email);
-      if (userRecord?.uid) {
-        return userRecord.uid;
+    if (isValidEmail(email)) {
+      try {
+        const userRecord = await getAuth().getUserByEmail(email);
+        if (userRecord?.uid) {
+          return userRecord.uid;
+        }
+      } catch (error) {
+        logger.warn("Could not resolve auth uid by email for pending application", {
+          pendingId,
+          email,
+          error: error?.message || String(error),
+        });
       }
-    } catch (error) {
-      logger.warn("Could not resolve auth uid by email for pending application", {
+    } else {
+      logger.info("Skipping auth lookup: invalid email format for pending application", {
         pendingId,
         email,
-        error: error?.message || String(error),
       });
     }
   }
@@ -160,19 +180,24 @@ async function resolveAuthUidForRejection({ tenantUid, email }) {
       }
     }
   }
-
   if (normalizedEmail) {
-    try {
-      const byEmail = await auth.getUserByEmail(normalizedEmail);
-      if (byEmail?.uid) return byEmail.uid;
-    } catch (error) {
-      if (error?.code !== "auth/user-not-found") {
-        lookupErrors.push(`email lookup failed: ${error?.message || String(error)}`);
-        logger.warn("Could not resolve auth user by email during rejection", {
-          email: normalizedEmail,
-          error: error?.message || String(error),
-        });
+    if (isValidEmail(normalizedEmail)) {
+      try {
+        const byEmail = await auth.getUserByEmail(normalizedEmail);
+        if (byEmail?.uid) return byEmail.uid;
+      } catch (error) {
+        if (error?.code !== "auth/user-not-found") {
+          lookupErrors.push(`email lookup failed: ${error?.message || String(error)}`);
+          logger.warn("Could not resolve auth user by email during rejection", {
+            email: normalizedEmail,
+            error: error?.message || String(error),
+          });
+        }
       }
+    } else {
+      logger.info("Skipping auth email lookup during rejection due to invalid email format", {
+        normalizedEmail,
+      });
     }
   }
 
@@ -286,28 +311,28 @@ exports.submitPendingApplication = onCall({ region: REGION, cors: true }, async 
 
   const firstName = normalizeText(
     request.data?.firstName ||
-      pendingData.firstName ||
-      tenantData.firstName ||
-      displayNameParts.firstName ||
-      emailNameParts.firstName ||
-      "Tenant",
+    pendingData.firstName ||
+    tenantData.firstName ||
+    displayNameParts.firstName ||
+    emailNameParts.firstName ||
+    "Tenant",
     80
   );
 
   const lastName = normalizeText(
     request.data?.lastName ||
-      pendingData.lastName ||
-      tenantData.lastName ||
-      displayNameParts.lastName ||
-      emailNameParts.lastName,
+    pendingData.lastName ||
+    tenantData.lastName ||
+    displayNameParts.lastName ||
+    emailNameParts.lastName,
     80
   );
 
   const phone = normalizeText(
     request.data?.phone ||
-      pendingData.phone ||
-      tenantData.phone ||
-      authUser?.phoneNumber,
+    pendingData.phone ||
+    tenantData.phone ||
+    authUser?.phoneNumber,
     40
   );
   const missingProfileFields = [];
@@ -643,16 +668,36 @@ exports.rejectPendingApplication = onCall({ region: REGION, cors: true }, async 
     }
 
     if (tenantUid) {
-      const now = FieldValue.serverTimestamp();
-      await db.collection(COLLECTIONS.TENANTS).doc(tenantUid).set(
-        {
-          approvalState: "rejected",
-          rejectedAt: now,
-          rejectedBy: request.auth.uid,
-          updatedAt: now,
-        },
-        { merge: true }
-      );
+      try {
+        const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(tenantUid);
+        const tenantSnap = await tenantRef.get();
+        // Only update an existing tenant document — do not create a new
+        // tenants/{uid} document for rejected applications. Creating a
+        // placeholder tenant record for rejected users causes confusion
+        // and duplicate entries in the UI.
+        if (tenantSnap.exists) {
+          const now = FieldValue.serverTimestamp();
+          await tenantRef.set(
+            {
+              approvalState: "rejected",
+              rejectedAt: now,
+              rejectedBy: request.auth.uid,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        } else {
+          logger.info("Skipping tenant doc creation for rejection (no existing tenant doc)", {
+            tenantUid,
+            adminUid: request.auth.uid,
+          });
+        }
+      } catch (err) {
+        logger.warn("Failed to update tenant doc on rejection", {
+          tenantUid,
+          error: err?.message || String(err),
+        });
+      }
     }
 
     const deleteIds = [...new Set([pendingId, providedUid, tenantUid, pendingSnap?.id].filter(Boolean))];
@@ -867,21 +912,36 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true, timeoutSecond
 
     if (requireAuthDeletion) {
       try {
-        if (resolvedEmail) {
-          const userByEmail = await getAuth().getUserByEmail(resolvedEmail);
-          authUidDeleted = normalizeText(userByEmail?.uid, 160);
-        } else if (resolvedUid) {
-          const userByUid = await getAuth().getUser(resolvedUid);
-          authUidDeleted = normalizeText(userByUid?.uid, 160);
+        if (resolvedEmail && isValidEmail(resolvedEmail)) {
+          try {
+            const userByEmail = await getAuth().getUserByEmail(resolvedEmail);
+            authUidDeleted = normalizeText(userByEmail?.uid, 160);
+          } catch (emailErr) {
+            if (emailErr?.code !== "auth/user-not-found") {
+              throw emailErr;
+            }
+            // user not found by email, will try uid fallback below
+          }
+        }
+
+        if (!authUidDeleted && resolvedUid) {
+          try {
+            const userByUid = await getAuth().getUser(resolvedUid);
+            authUidDeleted = normalizeText(userByUid?.uid, 160);
+          } catch (uidErr) {
+            if (uidErr?.code !== "auth/user-not-found") {
+              throw uidErr;
+            }
+          }
         }
 
         if (authUidDeleted) {
           if (request.data?.permanent === true) {
-             await getAuth().deleteUser(authUidDeleted);
-             logger.info(`Permanently deleted auth user ${authUidDeleted}`);
+            await getAuth().deleteUser(authUidDeleted);
+            logger.info(`Permanently deleted auth user ${authUidDeleted}`);
           } else {
-             await getAuth().updateUser(authUidDeleted, { disabled: true });
-             logger.info(`Disabled auth user ${authUidDeleted}`);
+            await getAuth().updateUser(authUidDeleted, { disabled: true });
+            logger.info(`Disabled auth user ${authUidDeleted}`);
           }
           authDeleted = true;
         } else {
@@ -908,9 +968,18 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true, timeoutSecond
 
     const refsToDelete = new Map();
 
-    // Tenants doc(s)
+    // Tenants doc(s) - only add if the document actually exists
     for (const uidCandidate of toUniqueNonEmpty([resolvedUid, providedUid])) {
-      addRef(refsToDelete, db.collection(COLLECTIONS.TENANTS).doc(uidCandidate));
+      try {
+        const tenantRef = db.collection(COLLECTIONS.TENANTS).doc(uidCandidate);
+        const tenantSnap = await tenantRef.get();
+        if (tenantSnap.exists) addRef(refsToDelete, tenantRef);
+      } catch (error) {
+        logger.warn('Could not verify tenants doc before marking deleted', {
+          uidCandidate,
+          error: error?.message || String(error),
+        });
+      }
     }
 
     // managed_tenants docs
@@ -918,7 +987,16 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true, timeoutSecond
 
     const managedIdCandidates = toUniqueNonEmpty([managedTenantDocId, providedTenantId, resolvedTenantId, resolvedUid]);
     for (const managedDocIdCandidate of managedIdCandidates) {
-      addRef(refsToDelete, managedCollection.doc(managedDocIdCandidate));
+      try {
+        const candRef = managedCollection.doc(managedDocIdCandidate);
+        const candSnap = await candRef.get();
+        if (candSnap.exists) addRef(refsToDelete, candRef);
+      } catch (error) {
+        logger.warn('Could not verify managed_tenants doc before marking deleted', {
+          managedDocIdCandidate,
+          error: error?.message || String(error),
+        });
+      }
     }
 
     const addQueryRefs = async (collectionName, field, values) => {
@@ -945,10 +1023,20 @@ exports.deleteTenantCascade = onCall({ region: REGION, cors: true, timeoutSecond
     const idNumericCandidates = [normalizeNumeric(resolvedTenantId), normalizeNumeric(providedTenantId)].filter((n) => n !== null);
     await addQueryRefs(COLLECTIONS.MANAGED_TENANTS, "id", idNumericCandidates);
 
-    // Pending application docs by id and email.
+    // Pending application docs by id and email. Only add doc refs if they exist.
     for (const collectionName of PENDING_APPLICATION_COLLECTIONS) {
       for (const idCandidate of toUniqueNonEmpty([resolvedUid, providedUid, providedTenantId, resolvedTenantId])) {
-        addRef(refsToDelete, db.collection(collectionName).doc(idCandidate));
+        try {
+          const ref = db.collection(collectionName).doc(idCandidate);
+          const snap = await ref.get();
+          if (snap.exists) addRef(refsToDelete, ref);
+        } catch (error) {
+          logger.warn('Could not verify pending application doc before marking deleted', {
+            collectionName,
+            idCandidate,
+            error: error?.message || String(error),
+          });
+        }
       }
       await addQueryRefs(collectionName, "email", toUniqueNonEmpty([resolvedEmail, providedEmail]));
       await addQueryRefs(collectionName, "uid", toUniqueNonEmpty([resolvedUid, providedUid]));
@@ -1536,8 +1624,7 @@ exports.generateMonthlyChargesV2 = onCall({ region: REGION, cors: true }, async 
         if (!gateOpen) {
           skipped += 1;
           warnings.push(
-            `${composeTenantDisplayName(tenant) || tenantUid}: skipped monthly charge (downpayment ${
-              billingSnapshot.downpaymentState || "Missing"
+            `${composeTenantDisplayName(tenant) || tenantUid}: skipped monthly charge (downpayment ${billingSnapshot.downpaymentState || "Missing"
             }).`
           );
           await setManagedTenantStatusByUid(tenantUid, billingSnapshot, request.auth.uid, {
@@ -2131,8 +2218,8 @@ exports.migratePaymentsToV2 = onCall({ region: REGION, cors: true }, async (requ
         tenantEmail: normalizeEmail(row.tenantEmail || managedTenant.email),
         tenantName: normalizeText(
           row.tenant ||
-            composeTenantDisplayName(managedTenant) ||
-            `${normalizeText(row.firstName, 80)} ${normalizeText(row.lastName, 80)}`.trim(),
+          composeTenantDisplayName(managedTenant) ||
+          `${normalizeText(row.firstName, 80)} ${normalizeText(row.lastName, 80)}`.trim(),
           160
         ),
         room: normalizeText(row.room || managedTenant.room, 80),
@@ -2860,7 +2947,7 @@ exports.checkDueReminders = onSchedule(
       const id = normalizeText(data.id, 160);
       const status = String(data.status || data.paymentStatus || "").trim().toLowerCase();
       if (status === "past" || status === "inactive" || status === "deleted") return;
-      
+
       const payload = { _docId: doc.id, ...data };
       if (uid) tenantsByUid.set(uid, payload);
       if (id) tenantsById.set(id, payload);
@@ -3025,7 +3112,7 @@ exports.checkDueReminders = onSchedule(
           accentEnd = "#DC2626";
           const overdueDays = Math.abs(actualDays);
           subtext = `Payment Overdue — Overdue by ${overdueDays} day${overdueDays > 1 ? "s" : ""}`;
-          
+
           const penaltyRule = describeLateFeePolicy(settings);
           footerInstruction = `Your payment is now overdue. Please settle immediately to avoid further penalties${penaltyRule ? ` as per our policy: ${penaltyRule.replace("Late fee policy: ", "")}` : "."}`;
         }
@@ -3148,8 +3235,8 @@ exports.archiveTenantData = onCall({ region: REGION, cors: true }, async (reques
     throw new HttpsError("not-found", "Managed tenant not found.");
   }
 
-  const tenantName = composeTenantDisplayName(tenantProfile);
-  const tenantEmail = normalizeEmail(tenantProfile.email);
+  const tenantName = sanitizeText(composeTenantDisplayName(tenantProfile), 160);
+  const tenantEmail = sanitizeEmail(tenantProfile.email);
 
   // Snapshot payments
   const paymentsSnap = await db.collection(COLLECTIONS.PAYMENTS).where("tenantUid", "==", tenantUid).get();
@@ -3188,16 +3275,16 @@ exports.archiveTenantData = onCall({ region: REGION, cors: true }, async (reques
     tenantUid,
     tenantEmail,
     tenantName,
-    previousRoom: normalizeText(tenantProfile.room, 80),
+    previousRoom: sanitizeText(tenantProfile.room, 80),
     previousRent: normalizeNumber(tenantProfile.rent, 0),
     previousPayments,
     previousCharges,
     previousProfile: {
-      firstName: normalizeText(tenantProfile.firstName, 80),
-      lastName: normalizeText(tenantProfile.lastName, 80),
-      phone: normalizeText(tenantProfile.phone, 40),
-      checkin: normalizeText(tenantProfile.checkin, 40),
-      leaseEnd: normalizeText(tenantProfile.leaseEnd, 40),
+      firstName: sanitizeText(tenantProfile.firstName, 80),
+      lastName: sanitizeText(tenantProfile.lastName, 80),
+      phone: sanitizeText(tenantProfile.phone, 40),
+      checkin: sanitizeText(tenantProfile.checkin, 40),
+      leaseEnd: sanitizeText(tenantProfile.leaseEnd, 40),
     },
     archivedAt: FieldValue.serverTimestamp(),
     archivedBy: request.auth.uid,
@@ -3274,11 +3361,11 @@ exports.restoreTenantData = onCall({ region: REGION, cors: true }, async (reques
     const managedRef = db.collection(COLLECTIONS.MANAGED_TENANTS).doc(tenantUid);
     batch.set(managedRef, {
       uid: tenantUid,
-      email: normalizeEmail(archiveData.tenantEmail),
-      firstName: normalizeText(archiveData.previousProfile?.firstName, 80),
-      lastName: normalizeText(archiveData.previousProfile?.lastName, 80),
-      phone: normalizeText(archiveData.previousProfile?.phone, 40),
-      room: normalizeText(archiveData.previousRoom, 80),
+      email: sanitizeEmail(archiveData.tenantEmail),
+      firstName: sanitizeText(archiveData.previousProfile?.firstName, 80),
+      lastName: sanitizeText(archiveData.previousProfile?.lastName, 80),
+      phone: sanitizeText(archiveData.previousProfile?.phone, 40),
+      room: sanitizeText(archiveData.previousRoom, 80),
       rent: normalizeNumber(archiveData.previousRent, 0),
       status: "Active",
       paymentStatus: "Pending",
@@ -3409,7 +3496,10 @@ exports.restoreTenantSoftDelete = onCall({ region: REGION, timeoutSeconds: 120, 
 
   await assertAdmin(request.auth.uid);
 
-  const { tenantUid, tenantEmail } = request.data || {};
+  const tenantUid = normalizeText(request.data?.tenantUid, 160);
+  const tenantEmailRaw = request.data?.tenantEmail;
+  const tenantEmail = sanitizeEmail(tenantEmailRaw);
+
   if (!tenantUid && !tenantEmail) {
     throw new HttpsError("invalid-argument", "Either tenantUid or tenantEmail is required.");
   }
@@ -3418,10 +3508,18 @@ exports.restoreTenantSoftDelete = onCall({ region: REGION, timeoutSeconds: 120, 
     let resolvedUid = tenantUid;
     let resolvedEmail = tenantEmail;
 
-    // Resolve UID if only email is provided
+    // Resolve UID if only email is provided and it's valid
     if (!resolvedUid && resolvedEmail) {
-      const user = await getAuth().getUserByEmail(resolvedEmail);
-      resolvedUid = user.uid;
+      try {
+        const user = await getAuth().getUserByEmail(resolvedEmail);
+        resolvedUid = user.uid;
+      } catch (err) {
+        if (err?.code === 'auth/user-not-found') {
+          logger.warn('Auth user not found for provided email during restore', { tenantEmail: resolvedEmail });
+        } else {
+          logger.warn('Error looking up auth user by email during restore', { tenantEmail: resolvedEmail, error: err?.message || String(err) });
+        }
+      }
     }
 
     if (!resolvedUid) {

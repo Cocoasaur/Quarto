@@ -130,6 +130,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    const VERIFIED_BTN_COOLDOWN_MS = 8000;
+
     function clearSignupDraftForUser(user) {
         if (!user) return;
 
@@ -433,20 +435,40 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Handle "I've Verified" button
+    // Handle "I've Verified" button — prevent repeated clicks/spam
     verifiedBtn.addEventListener('click', async () => {
+        if (!verifiedBtn || verifiedBtn.disabled) return;
+
+        const originalText = String(verifiedBtn.textContent || "I've Verified My Email");
         const user = auth.currentUser;
-        if (user) {
-            try {
-                await user.reload(); // Refresh user state from Firebase
-                if (user.emailVerified) {
-                    await redirectUser(user);
-                } else {
-                    notifyUser('Email not yet verified. Please check your inbox.', 'warning');
-                }
-            } catch (error) {
-                notifyUser(translateAuthError(error), 'error');
+        if (!user) {
+            window.location.href = 'sign-in.html';
+            return;
+        }
+
+        try {
+            verifiedBtn.disabled = true;
+            verifiedBtn.classList.add('is-loading');
+            verifiedBtn.textContent = 'Checking...';
+
+            await user.reload();
+            if (user.emailVerified) {
+                await redirectUser(user);
+            } else {
+                notifyUser('Email not yet verified. Please check your inbox.', 'warning');
+                setTimeout(() => {
+                    verifiedBtn.disabled = false;
+                    verifiedBtn.classList.remove('is-loading');
+                    verifiedBtn.textContent = originalText;
+                }, VERIFIED_BTN_COOLDOWN_MS);
             }
+        } catch (error) {
+            notifyUser(translateAuthError(error), 'error');
+            setTimeout(() => {
+                verifiedBtn.disabled = false;
+                verifiedBtn.classList.remove('is-loading');
+                verifiedBtn.textContent = originalText;
+            }, VERIFIED_BTN_COOLDOWN_MS);
         }
     });
 

@@ -7,6 +7,7 @@
  */
 
 const SUPPORT_TICKETS_COLLECTION = "supportTickets";
+const TICKETS_STORAGE_KEY = "quarto_tickets";
 
 let myTickets = [];
 let unsubscribeMyTickets = null;
@@ -14,6 +15,7 @@ let activeTicketId = null;
 let usingFallbackMyTicketsQuery = false;
 let cachedAssignedRoomNumber = "";
 let authStateUnsubscribe = null;
+let ticketRefreshPromise = null;
 
 /* -----------------------
    Helpers
@@ -92,6 +94,46 @@ function getSortableTimestamp(value) {
   }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+function parseStoredTickets() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TICKETS_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    console.warn("Could not parse stored tenant tickets:", error);
+    return [];
+  }
+}
+
+function saveStoredTickets(rows) {
+  try {
+    localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(Array.isArray(rows) ? rows : []));
+  } catch (error) {
+    console.warn("Could not persist tenant tickets:", error);
+  }
+}
+
+function applyTicketRows(rows, options = {}) {
+  myTickets = (Array.isArray(rows) ? rows : [])
+    .map((row) => ({ id: row.id, ...row }))
+    .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
+
+  if (!options.skipStorageSync) {
+    saveStoredTickets(myTickets);
+  }
+
+  updateTicketCount();
+  renderMyTickets();
+}
+
+function setTicketRefreshButtonState(isLoading) {
+  const refreshBtn = document.getElementById("refreshTenantTicketsBtn");
+  if (!refreshBtn) return;
+
+  refreshBtn.disabled = isLoading;
+  refreshBtn.classList.toggle("is-loading", isLoading);
+  refreshBtn.textContent = isLoading ? "Refreshing..." : "Refresh";
 }
 
 function normalizeTicketStatus(ticket) {
@@ -225,36 +267,52 @@ window.switchTicketTab = switchTicketTab;
 
 function startMyTicketsListener(user) {
   if (!window.db) return;
+  void refreshMyTickets(user, { showError: true });
+}
 
-  const dataStore = window.QuartoDataStore;
-  const applyTicketRows = (rows) => {
-    myTickets = (Array.isArray(rows) ? rows : [])
-      .map((row) => ({ id: row.id, ...row }))
-      .sort((a, b) => getSortableTimestamp(b.createdAt || b.timestamp) - getSortableTimestamp(a.createdAt || a.timestamp));
-    updateTicketCount();
-    renderMyTickets();
-  };
-
-  if (dataStore?.fetchWithTTL) {
-    dataStore.fetchWithTTL(SUPPORT_TICKETS_COLLECTION).then(applyTicketRows).catch(err => {
-      console.error("Failed to fetch My Tickets:", err);
-      notifyUser(getErrorMessage(err, "Could not load your tickets."), "error");
-    });
-    return;
+async function fetchMyTicketsOnce(user) {
+  if (!window.db || !user?.uid) {
+    return [];
   }
 
-  // Fallback: One-time fetch if DataStore is unavailable
-  window.db
+  const snapshot = await window.db
     .collection(SUPPORT_TICKETS_COLLECTION)
     .where("tenantID", "==", user.uid)
-    .get()
-    .then((snap) => {
-      applyTicketRows(snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
-    })
-    .catch((err) => {
+    .where("isDeleted", "==", false)
+    .orderBy("createdAt", "desc")
+    .limit(20)
+    .get();
+
+  return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+}
+
+async function refreshMyTickets(user, options = {}) {
+  if (!user?.uid) return [];
+  if (ticketRefreshPromise) return ticketRefreshPromise;
+
+  ticketRefreshPromise = (async () => {
+    setTicketRefreshButtonState(true);
+
+    try {
+      const rows = await fetchMyTicketsOnce(user);
+      applyTicketRows(rows);
+      return rows;
+    } catch (err) {
       console.error("My Tickets fetch error:", err);
-      notifyUser(getErrorMessage(err, "Failed to load My Tickets."), "error");
-    });
+      const cachedRows = parseStoredTickets();
+      applyTicketRows(cachedRows, { skipStorageSync: true });
+
+      if (options?.showError !== false) {
+        notifyUser(getErrorMessage(err, "Failed to load My Tickets."), "error");
+      }
+      return cachedRows;
+    } finally {
+      setTicketRefreshButtonState(false);
+      ticketRefreshPromise = null;
+    }
+  })();
+
+  return ticketRefreshPromise;
 }
 
 /* -----------------------
@@ -416,6 +474,7 @@ async function cancelTenantTicket(ticketId) {
       before: ticket,
       after: null,
     }, actor);
+    applyTicketRows(myTickets.filter((item) => item.id !== ticketId));
     notifyUser("Ticket cancelled.", "success");
     if (activeTicketId === ticketId) closeTicketDetailsModal();
   } catch (err) {
@@ -509,6 +568,11 @@ async function handleTicketSubmit(event) {
     };
 
     const docRef = await window.db.collection(SUPPORT_TICKETS_COLLECTION).add(ticketPayload);
+    const localTicket = {
+      id: docRef.id,
+      ...ticketPayload,
+      createdAt: new Date().toISOString(),
+    };
     const actor = getTenantAuditActor(user);
     window.QuartoState?.recordAuditLog?.({
       action: "support_ticket_submitted",
@@ -523,11 +587,11 @@ async function handleTicketSubmit(event) {
       actorName: actor.actorName,
       before: null,
       after: {
-        ...ticketPayload,
-        createdAt: new Date().toISOString(),
+        ...localTicket,
       },
     }, actor);
 
+    applyTicketRows([localTicket, ...myTickets]);
     await clearTicketForm();
     openTicketSubmitSuccessModal();
   } catch (err) {
@@ -541,11 +605,17 @@ async function handleTicketSubmit(event) {
 ----------------------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  applyTicketRows(parseStoredTickets(), { skipStorageSync: true });
   document.getElementById("ticketForm")?.addEventListener("submit", handleTicketSubmit);
   document.getElementById("clearTicketFormBtn")?.addEventListener("click", clearTicketForm);
   document.getElementById("ticketModalCloseBtn")?.addEventListener("click", closeTicketDetailsModal);
   document.getElementById("ticketModalXBtn")?.addEventListener("click", closeTicketDetailsModal);
   document.getElementById("ticketSubmitSuccessContinueBtn")?.addEventListener("click", closeTicketSubmitSuccessModal);
+  document.getElementById("refreshTenantTicketsBtn")?.addEventListener("click", () => {
+    const user = window.auth?.currentUser || null;
+    if (!user) return;
+    void refreshMyTickets(user, { showError: true });
+  });
   setTicketRoomInput(cachedAssignedRoomNumber);
 
   document.getElementById("ticketsList")?.addEventListener("click", (event) => {
@@ -583,10 +653,6 @@ document.addEventListener("DOMContentLoaded", () => {
         populateAssignedRoomForTicket(user);
         startMyTicketsListener(user);
       } else {
-        if (typeof unsubscribeMyTickets === "function") {
-          unsubscribeMyTickets();
-          unsubscribeMyTickets = null;
-        }
         myTickets = [];
         updateTicketCount();
         renderMyTickets();
@@ -599,10 +665,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   const cleanupRealtimeTickets = () => {
-    if (typeof unsubscribeMyTickets === "function") {
-      unsubscribeMyTickets();
-      unsubscribeMyTickets = null;
-    }
     if (typeof authStateUnsubscribe === "function") {
       authStateUnsubscribe();
       authStateUnsubscribe = null;

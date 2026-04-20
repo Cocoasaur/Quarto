@@ -9,7 +9,6 @@
     const MANUAL_PAYMENT_REMINDER_PREFIX = 'manual_payment_reminder';
     const MANUAL_PAYMENT_REMINDER_NOTE = 'This is a system-generated payment reminder sent through Quarto after a reminder action by management. If this payment has already been settled, please disregard this message.';
     const MANUAL_PAYMENT_REMINDER_COOLDOWN_MS = 30 * 60 * 1000;
-    const REMINDER_COOLDOWN_TICK_MS = 30000;
     const paymentPrinting = window.QuartoPaymentPrinting || null;
     const PAYMENT_TYPE_OPTIONS = ['Monthly Rent', 'Deposit', 'Utilities', 'Other'];
 
@@ -20,7 +19,6 @@
         adminActor: null,
     };
 
-    let reminderCooldownTicker = null;
     const roomReceiptRepairContextCache = new Map();
 
     function normalizeStoredLineItems(lineItems = []) {
@@ -853,15 +851,38 @@
         return payment;
     }
 
+    function setAdminPaymentsLocalRows(rows) {
+        pageState.payments = (Array.isArray(rows) ? rows : []).sort(comparePaymentRows);
+        renderAll();
+    }
+
+    function insertOrReplaceAdminPaymentLocally(rawPayment = {}) {
+        const paymentId = normalizeText(rawPayment?.id);
+        if (!paymentId) return null;
+
+        const hydrated = hydratePaymentDoc(rawPayment, paymentId);
+        const lookups = buildReminderTenantLookups();
+        const resolved = applyResolvedPaymentIdentity(hydrated, lookups);
+        const existingIndex = pageState.payments.findIndex((payment) => String(payment?.id) === paymentId);
+        const nextRows = [...pageState.payments];
+
+        if (existingIndex >= 0) {
+            nextRows[existingIndex] = {
+                ...nextRows[existingIndex],
+                ...resolved,
+            };
+        } else {
+            nextRows.unshift(resolved);
+        }
+
+        setAdminPaymentsLocalRows(nextRows);
+        return resolved;
+    }
+
     /* ── Data Loading ────────────────────────────────────────────── */
 
     async function loadTenants() {
         if (!window.db) return [];
-        const ds = window.QuartoDataStore;
-        if (ds?.fetchWithTTL) {
-            const rows = await ds.fetchWithTTL('managed_tenants');
-            return (rows || []).map((row) => normalizeTenantRecord(row, row?.id));
-        }
         const snap = await window.db.collection('managed_tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get();
         return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
     }
@@ -869,12 +890,7 @@
     async function loadTenantProfiles() {
         if (!window.db) return [];
         try {
-            const ds = window.QuartoDataStore;
-            if (ds?.fetchWithTTL) {
-                const rows = await ds.fetchWithTTL('tenants');
-                return (rows || []).map((row) => normalizeTenantRecord(row, row?.id));
-            }
-            const snap = await window.db.collection('tenants').orderBy('updatedAt', 'desc').limit(20).get();
+            const snap = await window.db.collection('tenants').where('isDeleted', '==', false).orderBy('updatedAt', 'desc').limit(20).get();
             return snap.docs.map((doc) => normalizeTenantRecord(doc.data(), doc.id));
         } catch (error) {
             console.warn('Could not load tenant profiles for payment name resolution:', error);
@@ -884,13 +900,11 @@
 
     async function loadPayments() {
         if (!window.db) return [];
-        const ds = window.QuartoDataStore;
-        if (ds?.fetchWithTTL) {
-            const rows = await ds.fetchWithTTL('managed_payments');
-            return (rows || []).map((row) => hydratePaymentDoc(row, row?.id)).sort(comparePaymentRows);
-        }
-
-        const snap = await window.db.collection('managed_payments').orderBy('dueDate', 'desc').limit(20).get();
+        const snap = await window.db.collection('managed_payments')
+            .where('dueDate', '>=', '0000-01-01')
+            .orderBy('dueDate', 'desc')
+            .limit(20)
+            .get();
 
         return snap.docs.map((doc) => {
             return hydratePaymentDoc(doc.data(), doc.id);
@@ -1276,12 +1290,18 @@
 
     /* ── Refresh ─────────────────────────────────────────────────── */
 
-    async function refresh() {
+    function setPaymentsRefreshButtonState(isLoading) {
         const refreshBtn = document.getElementById('refreshPaymentsBtn');
-        if (refreshBtn) {
-            refreshBtn.classList.add('spinning');
-            refreshBtn.disabled = true;
-        }
+        if (!refreshBtn) return;
+
+        refreshBtn.disabled = Boolean(isLoading);
+        refreshBtn.classList.toggle('spinning', Boolean(isLoading));
+        refreshBtn.classList.toggle('is-loading', Boolean(isLoading));
+        refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+    }
+
+    async function refresh() {
+        setPaymentsRefreshButtonState(true);
 
         try {
             const [payments, tenants, tenantProfiles] = await Promise.all([
@@ -1305,10 +1325,7 @@
             console.error('Failed to load payment data:', error);
             notify('Failed to load payment data.', 'error');
         } finally {
-            if (refreshBtn) {
-                refreshBtn.classList.remove('spinning');
-                refreshBtn.disabled = false;
-            }
+            setPaymentsRefreshButtonState(false);
         }
     }
 
@@ -1350,21 +1367,6 @@
             return null;
         }
     };
-
-    function startReminderCooldownTicker() {
-        if (reminderCooldownTicker) return;
-
-        reminderCooldownTicker = window.setInterval(() => {
-            if (document.hidden) return;
-            renderAll();
-        }, REMINDER_COOLDOWN_TICK_MS);
-    }
-
-    function stopReminderCooldownTicker() {
-        if (!reminderCooldownTicker) return;
-        window.clearInterval(reminderCooldownTicker);
-        reminderCooldownTicker = null;
-    }
 
     /* ── Update Tenant Status ────────────────────────────────────── */
 
@@ -2147,9 +2149,8 @@
                     await updateTenantPaymentStatus(tenantUid);
                     modal.close();
                     notify('Payment added successfully.', 'success');
-                    // Local state update for instant UI feedback
                     if (createdPayment) {
-                        const fullDoc = {
+                        insertOrReplaceAdminPaymentLocally({
                             ...createdPayment,
                             tenantUid,
                             tenantName: normalizeText(tenantName),
@@ -2158,19 +2159,13 @@
                             lineItems: paymentDraft.lineItems,
                             otherLabel: paymentDraft.otherLabel,
                             updatedAt: new Date().toISOString(),
-                        };
-                        const hydrated = hydratePaymentDoc(fullDoc, createdPayment.id);
-                        const lookups = buildReminderTenantLookups();
-                        const resolved = applyResolvedPaymentIdentity(hydrated, lookups);
-                        
-                        pageState.payments = [resolved, ...pageState.payments].sort(comparePaymentRows);
+                        });
                     }
 
                     if (window.QuartoDataStore?.invalidate) {
                         window.QuartoDataStore.invalidate('managed_payments');
                         window.QuartoDataStore.invalidate('managed_tenants');
                     }
-                    renderAll();
 
                 } catch (error) {
                     console.error('Failed to add payment:', error);
@@ -2485,11 +2480,12 @@
     document.addEventListener('DOMContentLoaded', async () => {
         const hasPaymentsSurface = Boolean(document.getElementById('paymentsTableBody'));
         if (!hasPaymentsSurface) return;
-        startReminderCooldownTicker();
         bindAdminHistoryControls();
         await getAdminActorInfo().catch(() => null);
         await refresh();
     });
 
-    window.addEventListener('beforeunload', stopReminderCooldownTicker);
+    window.injectAdminPaymentLocally = function (payment) {
+        return insertOrReplaceAdminPaymentLocally(payment);
+    };
 })();

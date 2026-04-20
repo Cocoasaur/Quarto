@@ -339,6 +339,11 @@
     padding: 10px 20px;
 }
 
+.my-requests-search .audit-refresh-btn {
+    min-height: 42px;
+    padding: 10px 20px;
+}
+
 .requests-list {
     display: flex;
     flex-direction: column;
