@@ -43,6 +43,13 @@
     margin-top: 30px;
 }
 
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
 .page-title {
     font-size: 32px;
     font-weight: 700;
@@ -376,6 +383,219 @@
     word-break: break-word;
 }
 
+.audit-export-modal {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+.audit-export-modal-grid {
+    display: grid;
+    grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.audit-export-panel,
+.audit-export-preview-panel {
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 14px;
+    padding: 16px;
+    min-width: 0;
+}
+
+.audit-export-panel-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 6px;
+}
+
+.audit-export-panel-copy,
+.audit-export-helper-text {
+    font-size: 0.84rem;
+    color: #64748b;
+    line-height: 1.5;
+}
+
+.audit-export-panel-copy {
+    margin-bottom: 14px;
+}
+
+.audit-export-helper-text {
+    margin-top: 10px;
+}
+
+.audit-export-field-stack {
+    display: grid;
+    gap: 12px;
+}
+
+.audit-export-field label {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #64748b;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.audit-export-select {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 0.95rem;
+    background: #ffffff;
+    color: #1f2937;
+}
+
+.audit-export-select:focus {
+    outline: none;
+    border-color: #0f4c75;
+    box-shadow: 0 0 0 3px rgba(15, 76, 117, 0.12);
+}
+
+.audit-export-load-btn {
+    width: 100%;
+}
+
+.audit-export-preview-shell {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.audit-export-placeholder {
+    min-height: 320px;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 12px;
+    background: #ffffff;
+    text-align: center;
+    color: #64748b;
+    line-height: 1.6;
+}
+
+.audit-export-preview-meta {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.audit-export-preview-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.audit-export-preview-text {
+    font-size: 0.82rem;
+    color: #64748b;
+    overflow-wrap: anywhere;
+}
+
+.audit-export-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+}
+
+.audit-export-stat {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 10px;
+    text-align: center;
+    min-width: 0;
+}
+
+.audit-export-stat-value {
+    display: block;
+    font-size: clamp(0.94rem, 1vw + 0.5rem, 1.1rem);
+    font-weight: 800;
+    color: #0f4c81;
+    overflow-wrap: anywhere;
+}
+
+.audit-export-stat-label {
+    display: block;
+    font-size: 0.72rem;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin-top: 4px;
+}
+
+.audit-export-table-wrap {
+    overflow: auto;
+    border: 1px solid #dbe3ee;
+    border-radius: 12px;
+    background: #ffffff;
+    max-width: 100%;
+}
+
+.audit-export-table {
+    width: 100%;
+    min-width: 760px;
+    border-collapse: collapse;
+}
+
+.audit-export-table th {
+    background: #1e3a8a;
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 10px 12px;
+    text-align: left;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.audit-export-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #eef2f7;
+    font-size: 0.86rem;
+    color: #334155;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.audit-export-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.audit-export-table tbody tr:nth-child(even) td {
+    background: #f8fafc;
+}
+
+.audit-export-name-cell {
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.audit-export-role-cell .audit-actor-role {
+    display: inline-flex;
+}
+
+.audit-export-preview-note {
+    font-size: 0.8rem;
+    color: #64748b;
+    line-height: 1.5;
+}
+
+.audit-export-empty-cell {
+    color: #64748b;
+    text-align: center;
+    padding: 22px 12px;
+}
+
 @media (max-width: 1200px) {
     .main-content {
         padding: 25px;
@@ -429,6 +649,14 @@
         flex-direction: column;
     }
 
+    .header-actions {
+        width: 100%;
+    }
+
+    .header-actions .audit-refresh-btn {
+        width: 100%;
+    }
+
     .search-filter-bar input {
         width: 100%;
     }
@@ -448,6 +676,14 @@
 
     .audit-modal-grid {
         grid-template-columns: 1fr;
+    }
+
+    .audit-export-modal-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .audit-export-placeholder {
+        min-height: 220px;
     }
 }
 

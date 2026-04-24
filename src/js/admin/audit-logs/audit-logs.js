@@ -11,6 +11,24 @@
         dateFrom: '',
         dateTo: '',
     };
+    const EXPORT_PREVIEW_MAX_ROWS = 8;
+    const EXPORT_FETCH_PAGE_SIZE = 100;
+    const EXPORT_YEAR_SPAN = 10;
+    const EXPORT_MONTH_OPTIONS = Object.freeze([
+        { value: '01', label: 'January' },
+        { value: '02', label: 'February' },
+        { value: '03', label: 'March' },
+        { value: '04', label: 'April' },
+        { value: '05', label: 'May' },
+        { value: '06', label: 'June' },
+        { value: '07', label: 'July' },
+        { value: '08', label: 'August' },
+        { value: '09', label: 'September' },
+        { value: '10', label: 'October' },
+        { value: '11', label: 'November' },
+        { value: '12', label: 'December' },
+    ]);
+    const auditExportCache = new Map();
 
     function getCurrentPageStartAfterDoc() {
         if (pageState.history.length === 0) return null;
@@ -66,6 +84,49 @@
             hour: 'numeric',
             minute: '2-digit',
         });
+    }
+
+    function formatDateOnly(value) {
+        const raw = normalizeText(value);
+        if (!raw) return 'Unknown date';
+
+        const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T12:00:00` : raw);
+        if (Number.isNaN(parsed.getTime())) return 'Unknown date';
+
+        return parsed.toLocaleDateString('en-PH', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+        });
+    }
+
+    function getDefaultExportSelection() {
+        const now = new Date();
+        return {
+            year: String(now.getFullYear()),
+            month: String(now.getMonth() + 1).padStart(2, '0'),
+        };
+    }
+
+    function getExportYearOptions() {
+        const currentYear = Number(getDefaultExportSelection().year);
+        return Array.from({ length: EXPORT_YEAR_SPAN + 1 }, (_, index) => String(currentYear - index));
+    }
+
+    function formatExportPeriodLabel(year, month) {
+        const parsedYear = Number(year);
+        const parsedMonth = Number(month);
+        if (!Number.isFinite(parsedYear) || !Number.isFinite(parsedMonth)) {
+            return 'Selected Month';
+        }
+
+        const anchor = new Date(parsedYear, parsedMonth - 1, 1, 12, 0, 0, 0);
+        if (Number.isNaN(anchor.getTime())) return 'Selected Month';
+
+        return new Intl.DateTimeFormat('en-US', {
+            month: 'long',
+            year: 'numeric',
+        }).format(anchor);
     }
 
     function getRoleLabel(role) {
@@ -467,6 +528,44 @@
         ].map((part) => normalizeText(part).toLowerCase()).join(' ');
     }
 
+    function getAuditExportDisplayRow(row) {
+        return {
+            timestamp: formatTimestamp(row?.createdAt),
+            action: formatAction(row?.action),
+            actorName: normalizeText(row?.actorName) || 'Unknown User',
+            roleLabel: getRoleLabel(row?.actorRole),
+            roleClass: normalizeText(row?.actorRole).toLowerCase() === 'tenant'
+                ? 'tenant'
+                : normalizeText(row?.actorRole).toLowerCase() === 'admin'
+                    ? 'admin'
+                    : 'other',
+            detailsText: humanizeDetailsText(row?.details || row?.summaryText) || 'No details recorded.',
+            targetLabel: getTargetLabel(row) || 'No target',
+        };
+    }
+
+    function summarizeAuditExportRows(rows) {
+        return (Array.isArray(rows) ? rows : []).reduce((summary, row) => {
+            summary.total += 1;
+
+            const role = normalizeText(row?.actorRole).toLowerCase();
+            if (role === 'tenant') {
+                summary.tenantCount += 1;
+            } else if (role === 'admin') {
+                summary.adminCount += 1;
+            } else {
+                summary.otherCount += 1;
+            }
+
+            return summary;
+        }, {
+            total: 0,
+            adminCount: 0,
+            tenantCount: 0,
+            otherCount: 0,
+        });
+    }
+
     function getFilteredRows() {
         const searchValue = normalizeText(document.getElementById('auditLogSearch')?.value).toLowerCase();
         if (!searchValue) return pageState.rows;
@@ -522,6 +621,440 @@
                 ? 'Loading...'
                 : `Page ${pageState.pageNumber} • ${pageState.rows.length} row${pageState.rows.length === 1 ? '' : 's'} loaded`;
         }
+    }
+
+    function getAuditExportSelection(monthSelect, yearSelect) {
+        const year = normalizeText(yearSelect?.value) || getDefaultExportSelection().year;
+        const month = normalizeText(monthSelect?.value) || getDefaultExportSelection().month;
+        return {
+            year,
+            month,
+            periodKey: `${year}-${month}`,
+            periodLabel: formatExportPeriodLabel(year, month),
+        };
+    }
+
+    function buildAuditExportPreviewPlaceholderHtml(message) {
+        return `
+            <div class="audit-export-placeholder">
+                <div>${escapeHtml(message || 'Select a month and year, then click Load Preview to prepare the export.')}</div>
+            </div>
+        `;
+    }
+
+    function buildAuditExportPreviewRowsHtml(rows) {
+        const previewRows = (Array.isArray(rows) ? rows : []).slice(0, EXPORT_PREVIEW_MAX_ROWS);
+
+        if (!previewRows.length) {
+            return '<tr><td colspan="6" class="audit-export-empty-cell">No audit logs found for the selected month.</td></tr>';
+        }
+
+        return previewRows.map((row) => {
+            const display = getAuditExportDisplayRow(row);
+            return `
+                <tr>
+                    <td>${escapeHtml(display.timestamp)}</td>
+                    <td>${escapeHtml(display.action)}</td>
+                    <td class="audit-export-name-cell">${escapeHtml(display.actorName)}</td>
+                    <td class="audit-export-role-cell">${buildRoleBadgeHtml(row?.actorRole)}</td>
+                    <td>${escapeHtml(display.detailsText)}</td>
+                    <td>${escapeHtml(display.targetLabel)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function buildAuditExportPreviewHtml(result, options = {}) {
+        const rows = Array.isArray(result?.rows) ? result.rows : [];
+        const summary = summarizeAuditExportRows(rows);
+
+        return `
+            <div class="audit-export-preview-shell">
+                <div class="audit-export-preview-meta">
+                    <div class="audit-export-preview-title">Audit Log Preview</div>
+                    <div class="audit-export-preview-text">Period: ${escapeHtml(result?.periodLabel || 'Selected Month')}</div>
+                    <div class="audit-export-preview-text">Range: ${escapeHtml(formatDateOnly(result?.dateFrom))} to ${escapeHtml(formatDateOnly(result?.dateTo))}</div>
+                    ${options.fromCache ? '<div class="audit-export-preview-text">Using the cached preview loaded earlier in this session.</div>' : ''}
+                </div>
+
+                <div class="audit-export-stats">
+                    <div class="audit-export-stat">
+                        <span class="audit-export-stat-value">${escapeHtml(String(summary.total))}</span>
+                        <span class="audit-export-stat-label">Total Logs</span>
+                    </div>
+                    <div class="audit-export-stat">
+                        <span class="audit-export-stat-value">${escapeHtml(String(summary.adminCount))}</span>
+                        <span class="audit-export-stat-label">Admin Actions</span>
+                    </div>
+                    <div class="audit-export-stat">
+                        <span class="audit-export-stat-value">${escapeHtml(String(summary.tenantCount))}</span>
+                        <span class="audit-export-stat-label">Tenant Actions</span>
+                    </div>
+                </div>
+
+                <div class="audit-export-table-wrap">
+                    <table class="audit-export-table">
+                        <thead>
+                            <tr>
+                                <th>Timestamp</th>
+                                <th>Action</th>
+                                <th>Performed By</th>
+                                <th>Role</th>
+                                <th>Details</th>
+                                <th>Target</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${buildAuditExportPreviewRowsHtml(rows)}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="audit-export-preview-note">
+                    ${rows.length > EXPORT_PREVIEW_MAX_ROWS
+                        ? `Showing the first ${EXPORT_PREVIEW_MAX_ROWS} of ${rows.length} matching logs in the preview.`
+                        : 'The preview reflects the audit logs that will be included in the printable export.'}
+                </div>
+            </div>
+        `;
+    }
+
+    function setAuditExportConfirmDisabled(modal, disabled) {
+        const confirmBtn = modal?.overlay ? modal.overlay.querySelector('.confirm-action') : null;
+        if (!(confirmBtn instanceof HTMLButtonElement)) return;
+        confirmBtn.disabled = Boolean(disabled);
+        confirmBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+    }
+
+    function setAuditExportLoadState(controls = {}, isLoading = false) {
+        if (controls.loadBtn instanceof HTMLButtonElement) {
+            controls.loadBtn.disabled = Boolean(isLoading);
+            controls.loadBtn.textContent = isLoading ? 'Loading Preview...' : 'Load Preview';
+        }
+
+        if (controls.monthSelect instanceof HTMLSelectElement) {
+            controls.monthSelect.disabled = Boolean(isLoading);
+        }
+
+        if (controls.yearSelect instanceof HTMLSelectElement) {
+            controls.yearSelect.disabled = Boolean(isLoading);
+        }
+    }
+
+    function getAuditExportPropertyInfo() {
+        try {
+            const parsed = JSON.parse(localStorage.getItem('quarto_property_info') || '{}');
+            return {
+                propertyName: normalizeText(parsed?.propertyName),
+                address: normalizeText(parsed?.address),
+            };
+        } catch (_) {
+            return { propertyName: '', address: '' };
+        }
+    }
+
+    function buildAuditExportWindowRowsHtml(rows) {
+        if (!Array.isArray(rows) || rows.length === 0) {
+            return '<tr><td colspan="6" class="ae-empty-cell">No audit logs found for the selected month.</td></tr>';
+        }
+
+        return rows.map((row) => {
+            const display = getAuditExportDisplayRow(row);
+            return `
+                <tr>
+                    <td>${escapeHtml(display.timestamp)}</td>
+                    <td>${escapeHtml(display.action)}</td>
+                    <td>${escapeHtml(display.actorName)}</td>
+                    <td><span class="ae-badge ${escapeHtml(display.roleClass)}">${escapeHtml(display.roleLabel)}</span></td>
+                    <td>${escapeHtml(display.detailsText)}</td>
+                    <td>${escapeHtml(display.targetLabel)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function buildAuditExportWindowHtml(result) {
+        const rows = Array.isArray(result?.rows) ? result.rows : [];
+        const summary = summarizeAuditExportRows(rows);
+        const propertyInfo = getAuditExportPropertyInfo();
+        const propertyName = propertyInfo.propertyName || 'Boarding House';
+        const propertyAddress = propertyInfo.address;
+        const generatedAt = formatTimestamp(new Date().toISOString());
+        const periodLabel = result?.periodLabel || 'Selected Month';
+        const rangeLabel = `${formatDateOnly(result?.dateFrom)} to ${formatDateOnly(result?.dateTo)}`;
+
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${escapeHtml(`Audit Logs - ${periodLabel}`)}</title>
+<style>
+body{margin:0;font-family:'Segoe UI',system-ui,sans-serif;background:#e5e7eb;color:#0f172a}
+.ae-preview-shell{min-height:100vh;background:#e5e7eb;padding:24px}
+.ae-preview-toolbar{position:sticky;top:0;z-index:10;display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 auto 18px;max-width:1120px;padding:12px 16px;background:#ffffff;border:1px solid #dbe3ee;border-radius:12px;box-shadow:0 8px 24px rgba(15,23,42,.08)}
+.ae-preview-toolbar-title{font-size:14px;font-weight:700;color:#0f172a}
+.ae-preview-toolbar-meta{font-size:12px;color:#64748b;margin-top:2px}
+.ae-preview-toolbar-actions{display:flex;gap:10px;flex-wrap:wrap}
+.ae-toolbar-btn{background:#0f4c81;color:#fff;padding:10px 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:600}
+.ae-toolbar-btn.ae-toolbar-btn-secondary{background:#fff;color:#334155;border:1px solid #cbd5e1}
+.ae-page{max-width:1120px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px 28px;box-shadow:0 10px 28px rgba(15,23,42,.08)}
+.ae-header{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:2px solid #1e3a8a}
+.ae-brand{font-size:22px;font-weight:800;letter-spacing:-0.04em;color:#0f172a}
+.ae-brand-sub{display:block;font-size:13px;font-weight:600;color:#0f4c81;margin-top:4px}
+.ae-address{font-size:12px;color:#64748b;line-height:1.55;margin-top:8px;max-width:460px}
+.ae-meta{font-size:12px;color:#64748b;line-height:1.65;text-align:right}
+.ae-meta strong{display:block;font-size:16px;color:#0f172a;margin-bottom:4px}
+.ae-note{font-size:12px;color:#475569;background:#eff6ff;border-left:4px solid #3b82f6;padding:10px 12px;border-radius:0 8px 8px 0;margin-bottom:18px}
+.ae-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px}
+.ae-stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px 12px;text-align:center}
+.ae-stat-value{display:block;font-size:20px;font-weight:800;color:#0f4c81}
+.ae-stat-label{display:block;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.08em;margin-top:5px}
+.ae-table-wrap{overflow:auto;border:1px solid #dbe3ee;border-radius:12px}
+.ae-table{width:100%;min-width:980px;border-collapse:collapse}
+.ae-table th{background:#1e3a8a;color:#fff;font-size:12px;font-weight:700;padding:10px 12px;text-align:left;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+.ae-table td{padding:10px 12px;border-bottom:1px solid #eef2f7;font-size:13px;color:#334155;vertical-align:top;line-height:1.45;word-break:break-word}
+.ae-table tbody tr:nth-child(even) td{background:#f8fafc}
+.ae-table tbody tr:last-child td{border-bottom:none}
+.ae-badge{display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.ae-badge.admin{background:#e0f2fe;color:#075985}
+.ae-badge.tenant{background:#dcfce7;color:#166534}
+.ae-badge.other{background:#e5e7eb;color:#475569}
+.ae-empty-cell{text-align:center!important;color:#64748b;padding:24px 12px}
+.ae-footer{margin-top:18px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center}
+@media (max-width: 900px){.ae-preview-shell{padding:16px}.ae-page{padding:20px}.ae-meta{text-align:left}}
+@media print{body{background:#fff}.ae-preview-shell{padding:0;background:#fff}.ae-preview-toolbar{display:none!important}.ae-page{max-width:100%;border:none;border-radius:0;box-shadow:none;margin:0;padding:16mm 12mm}.ae-table-wrap{overflow:visible}}@page{size:auto;margin:0}
+</style>
+</head>
+<body>
+<div class="ae-preview-shell">
+  <div class="ae-preview-toolbar">
+    <div>
+      <div class="ae-preview-toolbar-title">Audit Logs Export</div>
+      <div class="ae-preview-toolbar-meta">Period: ${escapeHtml(periodLabel)}</div>
+    </div>
+    <div class="ae-preview-toolbar-actions">
+      <button type="button" class="ae-toolbar-btn" onclick="window.print()">Print / Save as PDF</button>
+      <button type="button" class="ae-toolbar-btn ae-toolbar-btn-secondary" onclick="window.close()">Close</button>
+    </div>
+  </div>
+
+  <div class="ae-page">
+    <div class="ae-header">
+      <div>
+        <div class="ae-brand">Quarto<span class="ae-brand-sub">${escapeHtml(propertyName)}</span></div>
+        ${propertyAddress ? `<div class="ae-address">${escapeHtml(propertyAddress)}</div>` : ''}
+      </div>
+      <div class="ae-meta">
+        <strong>Audit Logs Export</strong>
+        <span>Generated: ${escapeHtml(generatedAt)}</span><br>
+        <span>Period: ${escapeHtml(periodLabel)}</span><br>
+        <span>Range: ${escapeHtml(rangeLabel)}</span>
+      </div>
+    </div>
+
+    <div class="ae-note">This printable document includes all audit log entries recorded for the selected month.</div>
+
+    <div class="ae-stats">
+      <div class="ae-stat">
+        <span class="ae-stat-value">${escapeHtml(String(summary.total))}</span>
+        <span class="ae-stat-label">Total Logs</span>
+      </div>
+      <div class="ae-stat">
+        <span class="ae-stat-value">${escapeHtml(String(summary.adminCount))}</span>
+        <span class="ae-stat-label">Admin Actions</span>
+      </div>
+      <div class="ae-stat">
+        <span class="ae-stat-value">${escapeHtml(String(summary.tenantCount))}</span>
+        <span class="ae-stat-label">Tenant Actions</span>
+      </div>
+    </div>
+
+    <div class="ae-table-wrap">
+      <table class="ae-table">
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Action</th>
+            <th>Performed By</th>
+            <th>Role</th>
+            <th>Details</th>
+            <th>Target</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${buildAuditExportWindowRowsHtml(rows)}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="ae-footer">Auto-generated from the Quarto Boarding House Management System.</div>
+  </div>
+</div>
+</body>
+</html>`;
+    }
+
+    function openAuditExportPreviewWindow(result) {
+        const previewWindow = window.open('', '_blank', 'width=1120,height=900');
+        if (!previewWindow) return null;
+
+        previewWindow.document.open();
+        previewWindow.document.write(buildAuditExportWindowHtml(result));
+        previewWindow.document.close();
+        return previewWindow;
+    }
+
+    function openAuditLogExportModal() {
+        if (typeof window.Modal !== 'function') return;
+
+        const defaultSelection = getDefaultExportSelection();
+        const yearOptions = getExportYearOptions();
+        const modalState = {
+            loadedResult: null,
+            requestId: 0,
+        };
+
+        const modal = new window.Modal({
+            title: 'Export Audit Logs',
+            width: 'xlarge',
+            confirmText: 'Print / Save as PDF',
+            cancelText: 'Close',
+            content: `
+                <div class="audit-export-modal">
+                    <div class="audit-export-modal-grid">
+                        <div class="audit-export-panel">
+                            <div class="audit-export-panel-title">Filter Export</div>
+                            <div class="audit-export-panel-copy">Choose a month and year, then load a preview before exporting the full audit log list.</div>
+                            <div class="audit-export-field-stack">
+                                <div class="audit-export-field">
+                                    <label for="auditLogsExportMonth">Month</label>
+                                    <select id="auditLogsExportMonth" class="audit-export-select">
+                                        ${EXPORT_MONTH_OPTIONS.map((month) => `
+                                            <option value="${escapeHtml(month.value)}">${escapeHtml(month.label)}</option>
+                                        `).join('')}
+                                    </select>
+                                </div>
+                                <div class="audit-export-field">
+                                    <label for="auditLogsExportYear">Year</label>
+                                    <select id="auditLogsExportYear" class="audit-export-select">
+                                        ${yearOptions.map((year) => `
+                                            <option value="${escapeHtml(year)}">${escapeHtml(year)}</option>
+                                        `).join('')}
+                                    </select>
+                                </div>
+                                <button type="button" id="auditLogsLoadExportPreviewBtn" class="audit-refresh-btn audit-export-load-btn">Load Preview</button>
+                            </div>
+                            <div class="audit-export-helper-text">No Firestore reads happen until you click Load Preview. Exporting reuses the already loaded preview result for the selected month.</div>
+                        </div>
+                        <div class="audit-export-preview-panel">
+                            <div id="auditLogsExportPreviewBox">
+                                ${buildAuditExportPreviewPlaceholderHtml('Select a month and year, then click Load Preview to prepare the export.')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `,
+            onConfirm: () => {
+                if (!modalState.loadedResult?.rows?.length) return;
+
+                const previewWindow = openAuditExportPreviewWindow(modalState.loadedResult);
+                if (!previewWindow) {
+                    if (typeof window.showNotification === 'function') {
+                        window.showNotification('Preview window was blocked. Please allow pop-ups and try again.', 'warning');
+                    }
+                    return;
+                }
+
+                modal.close();
+            },
+        });
+
+        modal.open();
+        setAuditExportConfirmDisabled(modal, true);
+
+        const monthSelect = document.getElementById('auditLogsExportMonth');
+        const yearSelect = document.getElementById('auditLogsExportYear');
+        const loadBtn = document.getElementById('auditLogsLoadExportPreviewBtn');
+        const previewBox = document.getElementById('auditLogsExportPreviewBox');
+
+        if (!(monthSelect instanceof HTMLSelectElement)
+            || !(yearSelect instanceof HTMLSelectElement)
+            || !(loadBtn instanceof HTMLButtonElement)
+            || !(previewBox instanceof HTMLElement)) {
+            return;
+        }
+
+        monthSelect.value = defaultSelection.month;
+        yearSelect.value = yearOptions.includes(defaultSelection.year) ? defaultSelection.year : yearOptions[0];
+
+        const renderSelectionPlaceholder = () => {
+            const selection = getAuditExportSelection(monthSelect, yearSelect);
+            modalState.loadedResult = null;
+            setAuditExportConfirmDisabled(modal, true);
+            previewBox.innerHTML = buildAuditExportPreviewPlaceholderHtml(
+                `Selected period: ${selection.periodLabel}. Click Load Preview to fetch the audit logs for export.`
+            );
+        };
+
+        const loadPreview = async () => {
+            if (!auditState?.fetchAuditLogMonthRows) {
+                previewBox.innerHTML = buildAuditExportPreviewPlaceholderHtml('Audit log export is unavailable right now. Please refresh and try again.');
+                if (typeof window.showNotification === 'function') {
+                    window.showNotification('Audit log export is unavailable right now. Please refresh and try again.', 'error');
+                }
+                return;
+            }
+
+            const selection = getAuditExportSelection(monthSelect, yearSelect);
+            modalState.requestId += 1;
+            const requestId = modalState.requestId;
+
+            setAuditExportLoadState({ loadBtn, monthSelect, yearSelect }, true);
+            setAuditExportConfirmDisabled(modal, true);
+            previewBox.innerHTML = buildAuditExportPreviewPlaceholderHtml(`Loading audit logs for ${selection.periodLabel}...`);
+
+            try {
+                const cachedResult = auditExportCache.get(selection.periodKey);
+                const result = cachedResult || await auditState.fetchAuditLogMonthRows({
+                    year: Number(selection.year),
+                    month: Number(selection.month),
+                    pageSize: EXPORT_FETCH_PAGE_SIZE,
+                });
+
+                if (!cachedResult) {
+                    auditExportCache.set(result.periodKey, result);
+                }
+
+                if (!modal.overlay?.isConnected || modalState.requestId !== requestId) return;
+
+                modalState.loadedResult = result;
+                previewBox.innerHTML = buildAuditExportPreviewHtml(result, {
+                    fromCache: Boolean(cachedResult),
+                });
+                setAuditExportConfirmDisabled(modal, !(Array.isArray(result.rows) && result.rows.length));
+            } catch (error) {
+                console.error('Failed to load audit log export preview:', error);
+                if (!modal.overlay?.isConnected || modalState.requestId !== requestId) return;
+
+                modalState.loadedResult = null;
+                previewBox.innerHTML = buildAuditExportPreviewPlaceholderHtml(
+                    `Failed to load audit logs for ${selection.periodLabel}. Please try again.`
+                );
+
+                if (typeof window.showNotification === 'function') {
+                    window.showNotification('Failed to load audit log export preview. Please try again.', 'error');
+                }
+            } finally {
+                if (!modal.overlay?.isConnected || modalState.requestId !== requestId) return;
+                setAuditExportLoadState({ loadBtn, monthSelect, yearSelect }, false);
+            }
+        };
+
+        monthSelect.addEventListener('change', renderSelectionPlaceholder);
+        yearSelect.addEventListener('change', renderSelectionPlaceholder);
+        loadBtn.addEventListener('click', () => void loadPreview());
+        renderSelectionPlaceholder();
     }
 
     function openAuditLogModal(logId) {
@@ -630,6 +1163,7 @@
         const prevBtn = document.getElementById('auditLogsPrevBtn');
         const nextBtn = document.getElementById('auditLogsNextBtn');
         const refreshBtn = document.getElementById('auditLogsRefreshBtn');
+        const exportBtn = document.getElementById('auditLogsExportBtn');
         const tableBody = document.getElementById('auditLogsTableBody');
 
         searchInput?.addEventListener('input', renderTable);
@@ -687,6 +1221,8 @@
                 direction: 'refresh',
             });
         });
+
+        exportBtn?.addEventListener('click', openAuditLogExportModal);
 
         tableBody?.addEventListener('click', (event) => {
             const viewBtn = event.target.closest('[data-action="view-audit-log"]');

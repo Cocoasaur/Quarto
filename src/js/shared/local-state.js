@@ -901,6 +901,103 @@
         };
     }
 
+    function pad2(value) {
+        return String(value).padStart(2, '0');
+    }
+
+    function getAuditLogMonthRange(year, month) {
+        const now = new Date();
+        const fallbackYear = now.getFullYear();
+        const fallbackMonth = now.getMonth() + 1;
+        const parsedYear = Number(year);
+        const parsedMonth = Number(month);
+        const safeYear = Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 9999
+            ? Math.trunc(parsedYear)
+            : fallbackYear;
+        const safeMonth = Number.isFinite(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12
+            ? Math.trunc(parsedMonth)
+            : fallbackMonth;
+        const anchor = new Date(safeYear, safeMonth - 1, 1, 12, 0, 0, 0);
+        const from = toStartOfDay(new Date(safeYear, safeMonth - 1, 1));
+        const to = toEndOfDay(new Date(safeYear, safeMonth, 0));
+
+        return {
+            year: safeYear,
+            month: safeMonth,
+            from,
+            to,
+            periodKey: `${safeYear}-${pad2(safeMonth)}`,
+            periodLabel: new Intl.DateTimeFormat('en-US', {
+                month: 'long',
+                year: 'numeric'
+            }).format(anchor)
+        };
+    }
+
+    async function fetchAuditLogMonthRows(options = {}) {
+        const actor = options?.actor || null;
+        const pageSize = Math.min(Math.max(Number(options?.pageSize) || 100, 1), 100);
+        const monthRange = getAuditLogMonthRange(options?.year, options?.month);
+        const context = await waitForAuditLogFirestoreContext(actor, { requireAdmin: true });
+
+        if (!context?.collectionRef) {
+            return {
+                rows: [],
+                dateFrom: monthRange.from.toISOString().split('T')[0],
+                dateTo: monthRange.to.toISOString().split('T')[0],
+                periodKey: monthRange.periodKey,
+                periodLabel: monthRange.periodLabel
+            };
+        }
+
+        const timestamp = window.firebase?.firestore?.Timestamp;
+        const fromTs = timestamp ? timestamp.fromDate(monthRange.from) : monthRange.from;
+        const toTs = timestamp ? timestamp.fromDate(monthRange.to) : monthRange.to;
+        const rows = [];
+        const seenIds = new Set();
+        let lastVisible = null;
+        let hasMore = true;
+
+        while (hasMore) {
+            let query = context.collectionRef
+                .where('createdAt', '>=', fromTs)
+                .where('createdAt', '<=', toTs)
+                .orderBy('createdAt', 'desc')
+                .limit(pageSize + 1);
+
+            if (lastVisible) {
+                query = query.startAfter(lastVisible);
+            }
+
+            const snapshot = await query.get();
+            const docs = Array.isArray(snapshot?.docs) ? snapshot.docs : [];
+            const pageHasMore = docs.length > pageSize;
+            const visibleDocs = pageHasMore ? docs.slice(0, pageSize) : docs;
+
+            visibleDocs.forEach((doc) => {
+                const normalized = normalizeAuditLogEntry({
+                    id: doc.id,
+                    ...(doc.data() || {})
+                });
+
+                if (!normalized.id || seenIds.has(normalized.id)) return;
+                seenIds.add(normalized.id);
+                rows.push(normalized);
+            });
+
+            lastVisible = visibleDocs.length ? visibleDocs[visibleDocs.length - 1] : null;
+            hasMore = pageHasMore && Boolean(lastVisible);
+        }
+
+        return {
+            rows,
+            dateFrom: monthRange.from.toISOString().split('T')[0],
+            dateTo: monthRange.to.toISOString().split('T')[0],
+            periodKey: monthRange.periodKey,
+            periodLabel: monthRange.periodLabel
+        };
+    }
+
     function getTenantDisplayNameFromRegistration(record) {
         if (!record) return '';
 
@@ -967,6 +1064,7 @@
         subscribeAdminRecentActivity,
         recordAuditLog,
         fetchAuditLogPage,
+        fetchAuditLogMonthRows,
         formatAuditActionLabel,
         getTenantDisplayNameFromRegistration,
         getTenantDisplayName
