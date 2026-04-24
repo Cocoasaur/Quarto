@@ -61,6 +61,7 @@
 .header-actions {
     display: flex;
     gap: 12px;
+    flex-wrap: wrap;
 }
 
 /* Buttons */
@@ -262,10 +263,12 @@
 
     .header-actions {
         width: 100%;
+        flex-direction: column;
         /* Allows button to take full width if desired */
     }
 
-    .btn-primary {
+    .btn-primary,
+    .header-actions .audit-refresh-btn {
         width: 100%;
         /* Optional: Makes button full width on mobile */
         justify-content: center;

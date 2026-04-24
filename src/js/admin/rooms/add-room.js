@@ -220,10 +220,12 @@ window.showAddRoomModal = function () {
                     updatedAt: now
                 });
 
-                if (typeof window.refreshRoomsData === 'function') {
-                    await window.refreshRoomsData();
-                } else if (typeof window.upsertRoomInMemory === 'function') {
+                window.invalidateRoomsCache?.();
+
+                if (typeof window.upsertRoomInMemory === 'function') {
                     window.upsertRoomInMemory(roomPayload, ref.id);
+                } else if (typeof window.refreshRoomsData === 'function') {
+                    await window.refreshRoomsData({ force: true });
                 }
             } else if (typeof window.upsertRoomInMemory === 'function') {
                 window.upsertRoomInMemory(roomPayload, Date.now());

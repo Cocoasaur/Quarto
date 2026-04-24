@@ -133,6 +133,176 @@ async function getActiveTenantsAssignedToEditRoom(roomValues = []) {
     });
 }
 
+function getEditRoomServerTimestampValue() {
+    try {
+        if (typeof firebase !== 'undefined' && firebase?.firestore?.FieldValue?.serverTimestamp) {
+            return firebase.firestore.FieldValue.serverTimestamp();
+        }
+    } catch {
+        // ignore and fall back to ISO string
+    }
+
+    return new Date().toISOString();
+}
+
+function buildEditRoomTenantAssignmentPayload(roomValue) {
+    const normalizedRoom = normalizeEditRoomNumberValue(roomValue);
+    const numericRoom = Number(normalizedRoom);
+
+    return {
+        room: normalizedRoom,
+        roomNumber: Number.isFinite(numericRoom) && numericRoom > 0 ? numericRoom : normalizedRoom,
+        roomNo: normalizedRoom,
+        updatedAt: getEditRoomServerTimestampValue()
+    };
+}
+
+async function getManagedTenantDocsForRoomEditSync(roomValue) {
+    const normalizedRoom = normalizeEditRoomNumberValue(roomValue);
+    if (!normalizedRoom || !window.db?.collection) return [];
+
+    const queryMap = new Map();
+    const managedCollection = window.db.collection('managed_tenants');
+    const numericRoom = Number(normalizedRoom);
+
+    const addQuery = (field, value) => {
+        if (value === '' || value === null || value === undefined) return;
+        const queryKey = `${field}:${String(value)}`;
+        if (queryMap.has(queryKey)) return;
+        queryMap.set(queryKey, managedCollection.where(field, '==', value).limit(50).get());
+    };
+
+    ['room', 'roomNumber', 'roomNo'].forEach((field) => {
+        addQuery(field, normalizedRoom);
+        if (Number.isFinite(numericRoom) && numericRoom > 0) addQuery(field, numericRoom);
+    });
+
+    try {
+        const snapshots = await Promise.all(queryMap.values());
+        const docsByPath = new Map();
+
+        snapshots.forEach((snap) => {
+            (snap?.docs || []).forEach((doc) => {
+                if (doc?.ref?.path) docsByPath.set(doc.ref.path, doc);
+            });
+        });
+
+        return [...docsByPath.values()].filter((doc) => {
+            const tenant = normalizeEditRoomTenantRecord(doc.data() || {}, doc.id);
+            if (!isActiveEditRoomTenantAssignment(tenant)) return false;
+            return normalizeEditRoomKey(getEditRoomTenantAssignedRoom(tenant)) === normalizeEditRoomKey(normalizedRoom);
+        });
+    } catch (error) {
+        console.warn('Failed to query tenant room assignments during room edit sync.', error);
+        return [];
+    }
+}
+
+function updateEditRoomTenantCaches(previousRoomValue, nextRoomValue) {
+    const previousRoom = normalizeEditRoomNumberValue(previousRoomValue);
+    const nextRoom = normalizeEditRoomNumberValue(nextRoomValue);
+    const previousKey = normalizeEditRoomKey(previousRoom);
+    const nextKey = normalizeEditRoomKey(nextRoom);
+
+    if (!previousKey || !nextKey || previousKey === nextKey) return 0;
+
+    const updatedTenantKeys = new Set();
+    const payload = buildEditRoomTenantAssignmentPayload(nextRoom);
+
+    const applyRoomUpdate = (record, fallbackKey = '') => {
+        const tenant = normalizeEditRoomTenantRecord(record, fallbackKey);
+        if (!isActiveEditRoomTenantAssignment(tenant)) return record;
+        if (normalizeEditRoomKey(getEditRoomTenantAssignedRoom(tenant)) !== previousKey) return record;
+
+        const tenantKey = tenant._docId || tenant.uid || tenant.id || tenant.email || fallbackKey;
+        if (tenantKey) updatedTenantKeys.add(String(tenantKey));
+
+        return {
+            ...(record || {}),
+            room: payload.room,
+            roomNumber: payload.roomNumber,
+            roomNo: payload.roomNo
+        };
+    };
+
+    try {
+        const cachedTenantsRaw = JSON.parse(localStorage.getItem('quarto_tenants') || '[]');
+        if (Array.isArray(cachedTenantsRaw)) {
+            const nextCachedTenants = cachedTenantsRaw.map((record, index) => applyRoomUpdate(record, `cached-${index}`));
+            localStorage.setItem('quarto_tenants', JSON.stringify(nextCachedTenants));
+
+            if (window.QuartoState?.saveTenants) {
+                window.QuartoState.saveTenants(nextCachedTenants);
+            }
+        }
+    } catch (error) {
+        console.warn('Failed updating cached tenant assignments after room edit.', error);
+    }
+
+    if (Array.isArray(window.tenants)) {
+        window.tenants = window.tenants.map((record, index) => applyRoomUpdate(record, `memory-${index}`));
+    }
+
+    if (Array.isArray(window.roomTenants)) {
+        window.roomTenants = window.roomTenants.map((record, index) => applyRoomUpdate(record, `room-memory-${index}`));
+    }
+
+    return updatedTenantKeys.size;
+}
+
+async function persistEditedRoomChange(roomId, updatedRoom, previousRoomValue, nextRoomValue) {
+    if (!window.db?.collection) return { managedUpdates: 0, tenantUpdates: 0 };
+
+    const roomRef = window.db.collection('rooms').doc(String(roomId));
+    const roomPayload = {
+        ...window.RoomsData.roomToFirestorePayload(updatedRoom),
+        updatedAt: getEditRoomServerTimestampValue()
+    };
+    const previousKey = normalizeEditRoomKey(previousRoomValue);
+    const nextKey = normalizeEditRoomKey(nextRoomValue);
+
+    if (!previousKey || !nextKey || previousKey === nextKey) {
+        await roomRef.set(roomPayload, { merge: true });
+        return { managedUpdates: 0, tenantUpdates: 0 };
+    }
+
+    const managedDocs = await getManagedTenantDocsForRoomEditSync(previousRoomValue);
+    const tenantPayload = buildEditRoomTenantAssignmentPayload(nextRoomValue);
+    const tenantUids = new Set();
+
+    managedDocs.forEach((doc) => {
+        const data = doc.data() || {};
+        const uid = String(data?.uid || '').trim();
+        if (uid) tenantUids.add(uid);
+    });
+
+    const writes = [
+        { ref: roomRef, payload: roomPayload, merge: true },
+        ...managedDocs.map((doc) => ({ ref: doc.ref, payload: tenantPayload, merge: true })),
+        ...[...tenantUids].map((uid) => ({ ref: window.db.collection('tenants').doc(uid), payload: tenantPayload, merge: true }))
+    ];
+    const chunkSize = 450;
+
+    for (let start = 0; start < writes.length; start += chunkSize) {
+        const batch = window.db.batch();
+        writes.slice(start, start + chunkSize).forEach(({ ref, payload, merge }) => {
+            batch.set(ref, payload, { merge });
+        });
+        await batch.commit();
+    }
+
+    return {
+        managedUpdates: managedDocs.length,
+        tenantUpdates: tenantUids.size
+    };
+}
+
+function invalidateRoomEditCaches() {
+    window.invalidateRoomsCache?.();
+    window.QuartoDataStore?.invalidate?.('managed_tenants');
+    window.QuartoDataStore?.invalidate?.('tenants');
+}
+
 window.editRoom = function (roomId) {
     function logRecentActivity(entry) {
         if (typeof window.QuartoState?.recordAuditLog === 'function') {
@@ -287,8 +457,12 @@ window.editRoom = function (roomId) {
     }
 
     // 6. Form Submission
+    let isSubmitting = false;
     overlay.querySelector('#editRoomForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isSubmitting) return;
+        isSubmitting = true;
+
         const formData = new FormData(e.target);
         const roomNumber = window.RoomsData?.normalizeRoomNumber
             ? window.RoomsData.normalizeRoomNumber(formData.get('roomNumber'))
@@ -296,6 +470,7 @@ window.editRoom = function (roomId) {
 
         if (!Number.isFinite(roomNumber) || roomNumber <= 0) {
             if (window.showNotification) window.showNotification('Room number must be a valid number.', 'error');
+            isSubmitting = false;
             return;
         }
 
@@ -320,6 +495,7 @@ window.editRoom = function (roomId) {
                 const msg = this.parentNode.querySelector('.input-error-message');
                 if (msg) msg.remove();
             }, { once: true });
+            isSubmitting = false;
             return;
         }
 
@@ -328,39 +504,45 @@ window.editRoom = function (roomId) {
             selectedAmenities.push(cb.value);
         });
 
-        const currentRoomValue = normalizeEditRoomNumberValue(room.roomNumber || room.number || '');
-        const nextRoomValue = normalizeEditRoomNumberValue(roomNumber);
-        const roomType = normalizeEditRoomType(formData.get('roomType') || 'single');
-        const selectedAvailability = window.RoomsData?.normalizeAvailability
-            ? window.RoomsData.normalizeAvailability(formData.get('availability'))
-            : String(formData.get('availability') || 'Vacant').trim();
-        const activeAssignedTenants = await getActiveTenantsAssignedToEditRoom([currentRoomValue, nextRoomValue]);
-        const effectiveAvailability = roomType === 'single' && activeAssignedTenants.length > 0
-            ? 'Occupied'
-            : selectedAvailability;
+        try {
+            const currentRoomValue = normalizeEditRoomNumberValue(room.roomNumber || room.number || '');
+            const nextRoomValue = normalizeEditRoomNumberValue(roomNumber);
+            const roomNumberChanged = normalizeEditRoomKey(currentRoomValue) !== normalizeEditRoomKey(nextRoomValue);
+            const roomType = normalizeEditRoomType(formData.get('roomType') || 'single');
+            const selectedAvailability = window.RoomsData?.normalizeAvailability
+                ? window.RoomsData.normalizeAvailability(formData.get('availability'))
+                : String(formData.get('availability') || 'Vacant').trim();
+            const activeAssignedTenants = await getActiveTenantsAssignedToEditRoom([currentRoomValue, nextRoomValue]);
+            const effectiveAvailability = roomType === 'single' && activeAssignedTenants.length > 0
+                ? 'Occupied'
+                : selectedAvailability;
 
-        const updatedRoom = {
-            ...room,
-            roomNumber,
-            roomType,
-            floor: String(formData.get('floor') || '').trim(),
-            availability: effectiveAvailability,
-            amenities: selectedAmenities
-        };
+            const updatedRoom = {
+                ...room,
+                roomNumber,
+                roomType,
+                floor: String(formData.get('floor') || '').trim(),
+                availability: effectiveAvailability,
+                amenities: selectedAmenities
+            };
 
-	        try {
 	            if (window.db) {
-                await window.db.collection('rooms').doc(String(roomId)).set({
-                    ...window.RoomsData.roomToFirestorePayload(updatedRoom),
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                }, { merge: true });
+                await persistEditedRoomChange(roomId, updatedRoom, currentRoomValue, nextRoomValue);
+                if (roomNumberChanged) {
+                    updateEditRoomTenantCaches(currentRoomValue, nextRoomValue);
+                }
 
-                if (typeof window.refreshRoomsData === 'function') {
-                    await window.refreshRoomsData();
-                } else if (typeof window.upsertRoomInMemory === 'function') {
+                invalidateRoomEditCaches();
+
+                if (typeof window.upsertRoomInMemory === 'function') {
                     window.upsertRoomInMemory(updatedRoom, roomId);
+                } else if (typeof window.refreshRoomsData === 'function') {
+                    await window.refreshRoomsData({ force: true, includeTenants: true });
                 }
             } else if (typeof window.upsertRoomInMemory === 'function') {
+                if (roomNumberChanged) {
+                    updateEditRoomTenantCaches(currentRoomValue, nextRoomValue);
+                }
                 window.upsertRoomInMemory(updatedRoom, roomId);
             } else {
                 const cached = JSON.parse(localStorage.getItem('quarto_rooms') || '[]');
@@ -369,6 +551,9 @@ window.editRoom = function (roomId) {
 	                    cached[idx] = { ...cached[idx], ...updatedRoom, id: roomId };
 	                    localStorage.setItem('quarto_rooms', JSON.stringify(cached));
 	                }
+                if (roomNumberChanged) {
+                    updateEditRoomTenantCaches(currentRoomValue, nextRoomValue);
+                }
 	            }
 
                 const previousRoomNumber = String(room.roomNumber || room.number || roomId).trim();
@@ -399,6 +584,7 @@ window.editRoom = function (roomId) {
         } catch (error) {
             console.error('Failed to update room:', error);
             if (window.showNotification) window.showNotification("Failed to update room. Please try again.", "error");
+            isSubmitting = false;
         }
     });
 };

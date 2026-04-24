@@ -627,7 +627,8 @@
         invalidate: function (collectionName) {
             if (!collectionName) return;
             delete dataCache[collectionName];
-            localStorage.removeItem(FRESHNESS_STORAGE_PREFIX + collectionName);
+            delete inFlightFetches[collectionName];
+            clearFetchedAt(collectionName);
             var storageKey = STORAGE_KEY_MAP[collectionName];
             if (storageKey) localStorage.removeItem(storageKey);
         },

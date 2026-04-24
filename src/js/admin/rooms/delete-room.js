@@ -198,10 +198,14 @@ async function performRoomDelete(id) {
             await roomRef.delete();
             activityUnassignedCount = Math.max(managedUpdates, tenantUpdates);
 
-            if (typeof window.refreshRoomsData === 'function') {
-                await window.refreshRoomsData();
-            } else if (typeof window.removeRoomInMemory === 'function') {
+            window.invalidateRoomsCache?.();
+            window.QuartoDataStore?.invalidate?.('managed_tenants');
+            window.QuartoDataStore?.invalidate?.('tenants');
+
+            if (typeof window.removeRoomInMemory === 'function') {
                 window.removeRoomInMemory(id);
+            } else if (typeof window.refreshRoomsData === 'function') {
+                await window.refreshRoomsData({ force: true, includeTenants: true });
             }
 
             if (roomNumber && (managedUpdates > 0 || tenantUpdates > 0)) {

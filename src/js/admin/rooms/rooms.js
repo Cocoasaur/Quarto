@@ -8,6 +8,8 @@
 (function () {
     const ROOMS_COLLECTION = 'rooms';
     const ROOMS_CACHE_KEY = 'quarto_rooms';
+    let roomsRefreshPromise = null;
+    let manualRefreshPromise = null;
 
     window.rooms = [];
 
@@ -137,12 +139,31 @@
         }
     }
 
-    async function loadRoomsFromFirestore() {
+    function invalidateRoomsCache() {
+        window.QuartoDataStore?.invalidate?.(ROOMS_COLLECTION);
+    }
+
+    function setRefreshButtonState(isLoading) {
+        const refreshBtn = document.getElementById('refreshRoomsBtn');
+        if (!refreshBtn) return;
+
+        refreshBtn.disabled = Boolean(isLoading);
+        refreshBtn.classList.toggle('spinning', Boolean(isLoading));
+        refreshBtn.classList.toggle('is-loading', Boolean(isLoading));
+        refreshBtn.textContent = isLoading ? 'Refreshing...' : 'Refresh';
+    }
+
+    async function loadRoomsFromFirestore(options = {}) {
         if (!window.db) return false;
 
         try {
+            const force = Boolean(options?.force);
             const ds = window.QuartoDataStore;
             let loadedRooms = [];
+
+            if (force) {
+                invalidateRoomsCache();
+            }
 
             if (ds?.fetchWithTTL) {
                 const rows = await ds.fetchWithTTL(ROOMS_COLLECTION);
@@ -162,14 +183,29 @@
         }
     }
 
-    async function refreshRoomsData() {
-        const loadedFromFirestore = await loadRoomsFromFirestore();
-        if (!loadedFromFirestore) {
-            window.rooms = getCachedRooms();
-            sortRoomsByNumber(window.rooms);
-        }
+    async function refreshRoomsData(options = {}) {
+        if (roomsRefreshPromise) return roomsRefreshPromise;
 
-        renderRoomsUI();
+        roomsRefreshPromise = (async () => {
+            const loadedFromFirestore = await loadRoomsFromFirestore(options);
+            if (!loadedFromFirestore) {
+                window.rooms = getCachedRooms();
+                sortRoomsByNumber(window.rooms);
+            }
+
+            if (options?.includeTenants && typeof window.refreshRoomTenants === 'function') {
+                await window.refreshRoomTenants({ force: Boolean(options?.force) });
+            }
+
+            renderRoomsUI();
+            return window.rooms;
+        })();
+
+        try {
+            return await roomsRefreshPromise;
+        } finally {
+            roomsRefreshPromise = null;
+        }
     }
 
     window.RoomsData = {
@@ -184,7 +220,34 @@
         getCachedRooms
     };
 
+    window.invalidateRoomsCache = invalidateRoomsCache;
     window.refreshRoomsData = refreshRoomsData;
+    window.refreshRooms = async function () {
+        if (manualRefreshPromise) return manualRefreshPromise;
+
+        manualRefreshPromise = (async () => {
+            setRefreshButtonState(true);
+            try {
+                if (roomsRefreshPromise) {
+                    await roomsRefreshPromise;
+                }
+                await refreshRoomsData({ force: true, includeTenants: true });
+            } catch (error) {
+                console.error('Failed to refresh rooms data:', error);
+                if (typeof window.showNotification === 'function') {
+                    window.showNotification('Could not refresh rooms right now.', 'error');
+                }
+            } finally {
+                setRefreshButtonState(false);
+            }
+        })();
+
+        try {
+            return await manualRefreshPromise;
+        } finally {
+            manualRefreshPromise = null;
+        }
+    };
     window.renderRoomsTable = function () {
         renderRoomsUI();
     };
@@ -211,6 +274,9 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('addRoomBtn')?.addEventListener('click', window.showAddRoomModal);
+        document.getElementById('refreshRoomsBtn')?.addEventListener('click', () => {
+            void window.refreshRooms();
+        });
 
         document.getElementById('searchRooms')?.addEventListener('input', () => {
             renderRoomsUI();
@@ -220,6 +286,6 @@
             renderRoomsUI();
         });
 
-        refreshRoomsData();
+        refreshRoomsData({ includeTenants: true });
     });
 })();

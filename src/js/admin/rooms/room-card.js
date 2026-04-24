@@ -72,15 +72,27 @@
         }
     }
 
-    async function ensureRoomTenantsLoaded() {
-        if (Array.isArray(window.roomTenants) && window.roomTenants.length > 0) {
+    function invalidateRoomTenantCache() {
+        window.QuartoDataStore?.invalidate?.(TENANTS_COLLECTION);
+    }
+
+    async function ensureRoomTenantsLoaded(options = {}) {
+        const force = Boolean(options?.force);
+
+        if (!force && Array.isArray(window.roomTenants) && window.roomTenants.length > 0) {
             return window.roomTenants;
         }
 
         if (tenantLoadPromise) return tenantLoadPromise;
 
         tenantLoadPromise = (async () => {
-            let resolved = getCachedRoomTenants();
+            let resolved = Array.isArray(window.roomTenants) && window.roomTenants.length > 0
+                ? window.roomTenants.map((tenant, idx) => normalizeTenantRecord(tenant, String(idx)))
+                : getCachedRoomTenants();
+
+            if (force) {
+                invalidateRoomTenantCache();
+            }
 
             if (window.db?.collection) {
                 try {
@@ -95,10 +107,8 @@
                         firestoreTenants = snapshot.docs.map((doc) => normalizeTenantRecord(doc.data() || {}, doc.id));
                     }
 
-                    if (firestoreTenants.length > 0) {
-                        resolved = firestoreTenants;
-                        setCachedRoomTenants(firestoreTenants);
-                    }
+                    resolved = firestoreTenants;
+                    setCachedRoomTenants(firestoreTenants);
                 } catch (error) {
                     console.warn('Failed to load tenants from managed_tenants for rooms display.', error);
                 }
@@ -114,6 +124,10 @@
             tenantLoadPromise = null;
         }
     }
+
+    window.refreshRoomTenants = function (options = {}) {
+        return ensureRoomTenantsLoaded({ force: Boolean(options?.force) });
+    };
 
     function isCurrentTenantAssignment(tenant) {
         const tenantStatus = String(tenant?.status || tenant?.paymentStatus || '').trim().toLowerCase();
