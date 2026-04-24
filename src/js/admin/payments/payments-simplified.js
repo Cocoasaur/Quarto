@@ -502,6 +502,73 @@
         return `@${displayName.replace(/\s+/g, '_')}`;
     }
 
+    function getCachedAnnouncementRows() {
+        const announcementState = window.QuartoAnnouncements || null;
+        if (announcementState?.getCachedAnnouncements) {
+            return announcementState.getCachedAnnouncements();
+        }
+
+        try {
+            const parsed = JSON.parse(localStorage.getItem('quarto_announcements') || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (error) {
+            console.warn('Could not read cached announcements:', error);
+            return [];
+        }
+    }
+
+    function setCachedAnnouncementRows(rows, detail = {}) {
+        const announcementState = window.QuartoAnnouncements || null;
+        const nextRows = Array.isArray(rows) ? rows : [];
+
+        if (announcementState?.setCachedAnnouncements) {
+            announcementState.setCachedAnnouncements(nextRows, detail);
+            return nextRows;
+        }
+
+        try {
+            localStorage.setItem('quarto_announcements', JSON.stringify(nextRows));
+        } catch (error) {
+            console.warn('Could not cache announcements locally:', error);
+        }
+
+        window.dispatchEvent(new CustomEvent('quarto:announcements-updated', {
+            detail: {
+                storageKey: 'quarto_announcements',
+                count: nextRows.length,
+                ...detail,
+            },
+        }));
+
+        return nextRows;
+    }
+
+    function buildManualReminderCacheEntry(payload = {}, nowMs = Date.now()) {
+        const timestampIso = new Date(nowMs).toISOString();
+        return {
+            ...payload,
+            timestamp: timestampIso,
+            createdAt: timestampIso,
+        };
+    }
+
+    function cacheManualReminderAnnouncement(announcement = null) {
+        const reminderId = normalizeText(announcement?.id);
+        if (!reminderId) return;
+
+        const announcementState = window.QuartoAnnouncements || null;
+        const cached = getCachedAnnouncementRows();
+        const nextRows = announcementState?.mergeAnnouncementRowsById
+            ? announcementState.mergeAnnouncementRowsById([announcement], cached)
+            : [announcement, ...cached.filter((item) => String(item?.id || '').trim() !== reminderId)];
+
+        setCachedAnnouncementRows(nextRows, {
+            source: 'admin-payment-reminder',
+        });
+
+        window.QuartoDataStore?.invalidate?.('managed_announcements');
+    }
+
     function buildManualPaymentReminderMessage({ payment = {}, tenantRecord = {}, paymentStatus = 'Pending' } = {}) {
         const paymentType = normalizeText(payment?.type) || 'Payment';
         const amountText = formatCurrency(payment?.amount);
@@ -631,6 +698,7 @@
             scheduleDate: getCurrentYmd(),
             status: 'Sent',
             showInAdminInbox: false,
+            isAutomatedPaymentReminder: true,
             isManualPaymentReminder: true,
             paymentId: normalizeText(payment?.id),
             paymentType: normalizeText(payment?.type) || 'Payment',
@@ -719,8 +787,13 @@
                 paymentId: safePaymentId,
                 paymentStatus,
                 actorName: actor.name,
+                announcement: buildManualReminderCacheEntry(payload, nowMs),
             };
         });
+
+        if (resultPayload?.announcement) {
+            cacheManualReminderAnnouncement(resultPayload.announcement);
+        }
 
         return resultPayload;
     }
@@ -959,10 +1032,10 @@
             : 'btn btn-sm btn-remind';
 
         if (isDisabled) {
-            return `<button class="${className}" disabled title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
+            return `<button type="button" class="${className}" disabled title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
         }
 
-        return `<button class="${className}" onclick="window.sendManualPaymentReminder('${escapeHtml(payment.id)}')" title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
+        return `<button type="button" class="${className}" onclick="window.sendManualPaymentReminder('${escapeHtml(payment.id)}')" title="${escapeHtml(title)}">${escapeHtml(buttonLabel)}</button>`;
     }
 
     function renderPaymentsTable() {
@@ -1353,6 +1426,9 @@
                     text: `Sent payment reminder to ${normalizeText(payment.displayTenantName || payment.tenantName || 'Tenant')} (${formatCurrency(payment.amount)})`,
                 });
             }
+            void window.QuartoNotificationSound?.playPing?.({
+                minIntervalMs: 250,
+            });
             notify('Payment reminder sent to the tenant.', 'success');
             console.info('Manual payment reminder sent:', result);
             return result;
@@ -2084,19 +2160,13 @@
                         </div>
                     </div>
                     <div id="addPaymentDynamicFields" style="display:grid; gap:12px;"></div>
-                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                        <div>
-                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>
-                            <input type="date" id="addPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
-                        </div>
-                        <div>
-                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
-                            <input type="text" id="addPaymentReference" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
-                        </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Due Date</label>
+                        <input type="date" id="addPaymentDueDate" value="${getCurrentYmd()}" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                     </div>
                     <div>
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Notes</label>
-                        <textarea id="addPaymentNotes" rows="3" placeholder="Optional" style="width:100%; min-width:100%; max-width:100%; resize:vertical; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
+                        <textarea id="addPaymentNotes" rows="3" placeholder="Optional — for admin reference only" style="width:100%; min-width:100%; max-width:100%; resize:vertical; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
                     </div>
                 </form>
             `,
@@ -2108,7 +2178,6 @@
                 const tenantName = tenantSelect?.selectedOptions?.[0]?.textContent?.split(' — ')[0] || '';
                 const room = normalizeText(document.getElementById('addPaymentRoom')?.value);
                 const dueDate = normalizeText(document.getElementById('addPaymentDueDate')?.value);
-                const referenceNumber = normalizeText(document.getElementById('addPaymentReference')?.value);
                 const notes = normalizeText(document.getElementById('addPaymentNotes')?.value);
                 const paymentDraft = buildPaymentDraft();
 
@@ -2134,7 +2203,7 @@
                         paidOn: '',
                         status,
                         method: '',
-                        referenceNumber,
+                        referenceNumber: '',
                         notes,
                         lineItems: paymentDraft.lineItems,
                         otherLabel: paymentDraft.otherLabel,
@@ -2318,14 +2387,24 @@
                         <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Paid On</label>
                         <input type="date" id="markPaidDate" value="${getCurrentYmd()}" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
                     </div>
+                    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
+                            <select id="markPaidMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
+                                <option value="Cash" ${payment.method === 'Cash' ? 'selected' : ''}>Cash</option>
+                                <option value="GCash" ${payment.method === 'GCash' ? 'selected' : ''}>GCash</option>
+                                <option value="Bank" ${payment.method === 'Bank' ? 'selected' : ''}>Bank</option>
+                                <option value="Other" ${payment.method === 'Other' ? 'selected' : ''}>Other</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Reference Number</label>
+                            <input type="text" id="markPaidReferenceNumber" placeholder="Optional" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;" />
+                        </div>
+                    </div>
                     <div>
-                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Method</label>
-                        <select id="markPaidMethod" style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
-                            <option value="Cash" ${payment.method === 'Cash' ? 'selected' : ''}>Cash</option>
-                            <option value="GCash" ${payment.method === 'GCash' ? 'selected' : ''}>GCash</option>
-                            <option value="Bank" ${payment.method === 'Bank' ? 'selected' : ''}>Bank</option>
-                            <option value="Other" ${payment.method === 'Other' ? 'selected' : ''}>Other</option>
-                        </select>
+                        <label style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Note</label>
+                        <textarea id="markPaidNote" rows="2" placeholder="Optional — will appear on the payment receipt" style="width:100%; min-width:100%; max-width:100%; resize:vertical; border:1px solid #d1d5db; border-radius:8px; padding:10px;"></textarea>
                     </div>
                 </div>
             `,
@@ -2335,6 +2414,8 @@
                 const inputAmount = toNumber(document.getElementById('markPaidAmount')?.value, 0);
                 const paidOn = normalizeText(document.getElementById('markPaidDate')?.value) || getCurrentYmd();
                 const method = normalizeText(document.getElementById('markPaidMethod')?.value) || 'Cash';
+                const referenceNumber = normalizeText(document.getElementById('markPaidReferenceNumber')?.value);
+                const recordNote = normalizeText(document.getElementById('markPaidNote')?.value);
                 const actor = await getAdminActorInfo().catch(() => ({ uid: '', name: '' }));
 
                 if (inputAmount <= 0) { notify('Please enter a valid amount.', 'error'); return; }
@@ -2348,7 +2429,7 @@
                 if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Recording...'; }
 
                 try {
-                    await window.db.collection('managed_payments').doc(paymentId).set({
+                    const recordPaymentPayload = {
                         status: newStatus,
                         amountPaid: newAmountPaid,
                         balance: newBalance,
@@ -2357,7 +2438,11 @@
                         receivedByUid: normalizeText(actor?.uid),
                         receivedByName: normalizeText(actor?.name),
                         updatedAt: getServerTimestamp(),
-                    }, { merge: true });
+                    };
+                    if (referenceNumber) { recordPaymentPayload.referenceNumber = referenceNumber; }
+                    if (recordNote) { recordPaymentPayload.recordNote = recordNote; }
+
+                    await window.db.collection('managed_payments').doc(paymentId).set(recordPaymentPayload, { merge: true });
 
                     await updateTenantPaymentStatus(payment.tenantUid);
                     logRecentActivity({
@@ -2385,6 +2470,8 @@
                                     remainingBalance: newBalance,
                                     tenantStatus: newStatus,
                                     tenantEmail: payment.tenantEmail || '',
+                                    referenceNumber: referenceNumber,
+                                    recordNote: recordNote,
                                 }).then((notifResult) => {
                                     if (notifResult?.data?.emailSent) {
                                         console.info('Payment notification email sent to tenant.');
@@ -2406,6 +2493,8 @@
                     payment.method = method;
                     payment.receivedByUid = normalizeText(actor?.uid);
                     payment.receivedByName = normalizeText(actor?.name);
+                    if (referenceNumber) { payment.referenceNumber = referenceNumber; }
+                    if (recordNote) { payment.recordNote = recordNote; }
 
                     if (window.QuartoDataStore?.invalidate) {
                         window.QuartoDataStore.invalidate('managed_payments');

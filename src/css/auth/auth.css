@@ -299,6 +299,14 @@ select:focus {
     font-size: 14px;
 }
 
+.terms-trigger {
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+}
+
 .forgot-link:hover,
 .signin-link:hover,
 .terms-link:hover {
@@ -399,6 +407,238 @@ select:focus {
 
 .terms-label input[type="checkbox"] {
     margin-top: 3px;
+}
+
+.form-group-consent {
+    margin-bottom: 18px;
+}
+
+.terms-consent {
+    display: grid;
+    gap: 6px;
+}
+
+.terms-control {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    color: #666;
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.terms-control input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    flex: 0 0 auto;
+    accent-color: var(--accent);
+}
+
+.terms-copy {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: baseline;
+}
+
+.terms-copy .terms-label {
+    display: inline;
+    gap: 0;
+    cursor: pointer;
+}
+
+.terms-copy .terms-label span {
+    display: inline;
+}
+
+.terms-consent.has-error .terms-control {
+    color: #991b1b;
+}
+
+.terms-consent.has-error input[type="checkbox"] {
+    outline: 2px solid rgba(239, 68, 68, 0.28);
+    outline-offset: 2px;
+}
+
+.terms-consent .error-text {
+    margin-top: 0;
+    padding-left: 28px;
+}
+
+body.legal-modal-open {
+    overflow: hidden;
+}
+
+.legal-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(6px);
+}
+
+.legal-modal[hidden] {
+    display: none;
+}
+
+.legal-modal__dialog {
+    width: min(880px, 100%);
+    max-height: min(88vh, 920px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 24px;
+    background: linear-gradient(180deg, #ffffff 0%, #f7fbff 100%);
+    box-shadow: 0 28px 70px rgba(15, 23, 42, 0.24);
+    border: 1px solid rgba(15, 76, 129, 0.08);
+}
+
+.legal-modal__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 24px 28px 20px;
+    border-bottom: 1px solid rgba(15, 76, 129, 0.1);
+    background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+}
+
+.legal-modal__header-copy {
+    display: grid;
+    gap: 8px;
+}
+
+.legal-modal__eyebrow {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(15, 76, 129, 0.08);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.legal-modal__header h2 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.25;
+    color: #10243a;
+}
+
+.legal-modal__close {
+    flex: 0 0 auto;
+    padding: 11px 16px;
+    border: 1px solid rgba(15, 76, 129, 0.16);
+    border-radius: 12px;
+    background: #fff;
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.legal-modal__close:hover,
+.legal-modal__close:focus-visible {
+    background: #eef4fa;
+    border-color: rgba(15, 76, 129, 0.28);
+    transform: translateY(-1px);
+    outline: none;
+}
+
+.legal-modal__state {
+    margin: 0;
+    padding: 16px 28px 0;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--accent-2);
+}
+
+.legal-modal__state.is-error {
+    color: #b91c1c;
+}
+
+.legal-modal__body {
+    padding: 0 28px 28px;
+    overflow-y: auto;
+    font-size: 15px;
+    line-height: 1.75;
+    color: #334155;
+}
+
+.legal-doc {
+    display: grid;
+    gap: 24px;
+    padding-top: 22px;
+}
+
+.legal-doc__intro {
+    display: grid;
+    gap: 12px;
+    padding: 18px 20px;
+    border: 1px solid rgba(15, 76, 129, 0.12);
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgba(15, 76, 129, 0.04) 0%, rgba(255, 255, 255, 0.96) 100%);
+}
+
+.legal-doc__intro p,
+.legal-doc__section p,
+.legal-doc__section li {
+    margin: 0;
+}
+
+.legal-doc__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12px;
+    color: #46637f;
+}
+
+.legal-doc__meta span {
+    display: inline-flex;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(15, 76, 129, 0.08);
+}
+
+.legal-doc__section {
+    display: grid;
+    gap: 12px;
+}
+
+.legal-doc__section h3 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.4;
+    color: #10243a;
+}
+
+.legal-doc__section ul {
+    margin: 0;
+    padding-left: 22px;
+    display: grid;
+    gap: 8px;
+}
+
+.legal-doc__section strong {
+    color: #10243a;
+}
+
+.legal-doc__note {
+    padding: 14px 16px;
+    border-left: 4px solid rgba(15, 76, 129, 0.24);
+    border-radius: 12px;
+    background: rgba(15, 76, 129, 0.05);
 }
 
 /* Form error messages: hidden by default, shown by JS */
@@ -507,6 +747,33 @@ select.input-success:focus {
     .register-form-title {
         font-size: 26px;
     }
+
+    .legal-modal {
+        padding: 18px;
+    }
+
+    .legal-modal__dialog {
+        max-height: calc(100vh - 36px);
+        border-radius: 20px;
+    }
+
+    .legal-modal__header {
+        padding: 22px 22px 18px;
+    }
+
+    .legal-modal__header h2 {
+        font-size: 24px;
+    }
+
+    .legal-modal__state,
+    .legal-modal__body {
+        padding-left: 22px;
+        padding-right: 22px;
+    }
+
+    .legal-modal__body {
+        padding-bottom: 22px;
+    }
 }
 
 @media (max-width: 480px) {
@@ -517,6 +784,45 @@ select.input-success:focus {
 
     .form-row-register .form-group {
         margin-bottom: 15px;
+    }
+
+    .terms-control {
+        gap: 8px;
+    }
+
+    .terms-control input[type="checkbox"] {
+        margin-top: 2px;
+    }
+
+    .terms-consent .error-text {
+        padding-left: 0;
+    }
+
+    .legal-modal {
+        padding: 12px;
+    }
+
+    .legal-modal__dialog {
+        width: 100%;
+        max-height: calc(100vh - 24px);
+        border-radius: 18px;
+    }
+
+    .legal-modal__header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .legal-modal__close {
+        width: 100%;
+    }
+
+    .legal-modal__header h2 {
+        font-size: 22px;
+    }
+
+    .legal-modal__body {
+        font-size: 14px;
     }
 
     .auth-logo span {

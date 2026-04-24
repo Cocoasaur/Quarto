@@ -26,10 +26,16 @@
         <div class="tabs-container">
             <div class="tabs-header">
                 <button class="tab-btn active" id="submitTicketTabBtn" onclick="switchTicketTab('submit', event)">
-                    <span>+ Submit New Ticket</span>
+                    <span class="tab-btn__content">
+                        <span class="ui-icon ui-icon-plus-circle" aria-hidden="true"></span>
+                        <span>Submit New Ticket</span>
+                    </span>
                 </button>
                 <button class="tab-btn" id="myTicketsTabBtn" onclick="switchTicketTab('my-tickets', event)">
-                    <span>🎫 My Tickets</span>
+                    <span class="tab-btn__content">
+                        <span class="ui-icon ui-icon-ticket" aria-hidden="true"></span>
+                        <span>My Tickets</span>
+                    </span>
                     <span class="tab-badge" id="ticketCount">0</span>
                 </button>
             </div>

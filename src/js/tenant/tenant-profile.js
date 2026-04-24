@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const genderInput = document.getElementById('gender');
     const emailInput = document.getElementById('email');
     const phoneInput = document.getElementById('phone');
+    const clearButton = document.getElementById('clearProfileChangesBtn');
     const submitButton = form?.querySelector('button[type="submit"]') || null;
 
     if (!form || !firstNameInput || !lastNameInput || !genderInput || !emailInput || !phoneInput) return;
@@ -150,10 +151,29 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!submitButton) return;
         submitButton.disabled = Boolean(active);
         submitButton.textContent = active ? 'Saving...' : 'Update Profile';
+        if (clearButton) {
+            clearButton.disabled = Boolean(active);
+        }
     }
 
     function getTrackedProfileChanges(previousProfile, nextProfile) {
         return TRACKED_PROFILE_FIELDS.filter((field) => String(previousProfile?.[field] || '') !== String(nextProfile?.[field] || ''));
+    }
+
+    function readFormProfile() {
+        return {
+            firstName: String(firstNameInput.value || '').trim(),
+            lastName: String(lastNameInput.value || '').trim(),
+            email: getSafeEmail(currentProfile),
+            phone: formatPhone(phoneInput.value),
+            gender: String(genderInput.value || '').trim()
+        };
+    }
+
+    function syncClearButtonVisibility() {
+        if (!clearButton) return;
+        const changedFields = getTrackedProfileChanges(currentProfile, readFormProfile());
+        clearButton.hidden = changedFields.length === 0;
     }
 
     const existingProfile = state?.getTenantProfile ? state.getTenantProfile(session.uid) : null;
@@ -168,6 +188,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     populateForm(currentProfile);
+    syncClearButtonVisibility();
     state?.upsertTenantProfile?.(session.uid, currentProfile);
 
     const firestoreProfile = await readFirestoreProfile();
@@ -181,19 +202,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         populateForm(currentProfile);
+        syncClearButtonVisibility();
         state?.upsertTenantProfile?.(session.uid, currentProfile);
     }
+
+    [firstNameInput, lastNameInput, genderInput, phoneInput].forEach((field) => {
+        field.addEventListener('input', syncClearButtonVisibility);
+        field.addEventListener('change', syncClearButtonVisibility);
+    });
+
+    clearButton?.addEventListener('click', () => {
+        populateForm(currentProfile);
+        syncClearButtonVisibility();
+        firstNameInput.focus();
+    });
 
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
 
-        const nextProfile = {
-            firstName: String(firstNameInput.value || '').trim(),
-            lastName: String(lastNameInput.value || '').trim(),
-            email: getSafeEmail(currentProfile),
-            phone: formatPhone(phoneInput.value),
-            gender: String(genderInput.value || '').trim()
-        };
+        const nextProfile = readFormProfile();
 
         if (!nextProfile.firstName || !nextProfile.lastName || !nextProfile.email || !nextProfile.phone) {
             notify('Please complete all required profile fields.', 'warning');
@@ -281,6 +308,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             updateTopbarCache(currentProfile);
             populateForm(currentProfile);
+            syncClearButtonVisibility();
             notify('Profile updated successfully.', 'success');
         } catch (error) {
             console.error('Failed to save tenant profile:', error);

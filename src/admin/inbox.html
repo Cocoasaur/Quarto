@@ -38,7 +38,7 @@
                 <option value="medium">Medium Priority</option>
                 <option value="low">Low Priority</option>
             </select>
-            <button type="button" id="refreshAdminPromissoryBtn" class="audit-refresh-btn">Refresh</button>
+            <button type="button" id="refreshAdminInboxBtn" class="audit-refresh-btn" onclick="window.refreshAdminInbox()">Refresh</button>
         </div>
 
         <div class="tabs-container">
@@ -61,7 +61,7 @@
 
             <div class="tab-content" id="tickets-tab">
                 <div class="tab-content-toolbar">
-                    <button type="button" id="refreshAdminTicketsBtn" class="audit-refresh-btn">Refresh</button>
+                    <!-- Refresh button removed (duplicate) -->
                 </div>
                 <div class="inbox-card-list" id="ticketsCards"></div>
                 <p class="inbox-empty-state" id="ticketsEmpty">No tickets found.</p>

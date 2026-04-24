@@ -103,6 +103,14 @@
     cursor: pointer;
 }
 
+.profile-form__actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
 /* Buttons */
 .btn-primary {
     background: var(--primary-blue);
@@ -121,6 +129,32 @@
 
 .btn-primary:hover {
     background: var(--dark-blue);
+}
+
+.btn-secondary {
+    background: #ffffff;
+    color: var(--primary-blue);
+    padding: 12px 24px;
+    border-radius: 8px;
+    border: 1px solid rgba(54, 102, 155, 0.24);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.btn-secondary:hover {
+    background: #eef4fb;
+    border-color: rgba(54, 102, 155, 0.38);
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
 }
 
 /* Medium desktops */

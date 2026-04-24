@@ -2,10 +2,20 @@
     let initialized = false;
     let authStateChangeUnsubscribe = null;
     let adminPopupRefreshPromise = null;
+    let notificationRefreshIntervalId = null;
+    let activeSeenNotificationStorageKey = '';
+    let hasSeededSeenNotificationKeys = false;
+    let notificationRefreshPromise = null;
+    let seenNotificationKeys = new Set();
     const realtimeDataUnsubscribers = [];
     const pendingSnapshotsByCollection = new Map();
 
     const ADMIN_POPUP_TTL_MS = 60000;
+    const NOTIFICATION_POLL_INTERVAL_MS = 20000;
+    const NOTIFICATION_POLL_TTL_MS = 15000;
+    const NOTIFICATION_SOUND_MIN_INTERVAL_MS = 1500;
+    const MAX_SEEN_NOTIFICATION_KEYS = 200;
+    const SEEN_NOTIFICATION_STORAGE_PREFIX = 'quarto_notification_sound_seen_';
     const TICKETS_STORAGE_KEY = 'quarto_tickets';
     const PROMISSORY_STORAGE_KEY = 'quarto_promissory_requests';
     const ANNOUNCEMENTS_STORAGE_KEY = 'quarto_announcements';
@@ -393,6 +403,51 @@
         localStorage.setItem(storageKey, JSON.stringify([...dismissedSet]));
     }
 
+    function getSeenNotificationStorageKey(isTenant) {
+        const role = isTenant ? 'tenant' : 'admin';
+        const session = window.QuartoState?.getActiveSession?.() || null;
+        const uid = String(window.auth?.currentUser?.uid || session?.uid || 'anonymous').trim() || 'anonymous';
+        return `${SEEN_NOTIFICATION_STORAGE_PREFIX}${role}_${uid}`;
+    }
+
+    function readSeenNotificationKeys(storageKey) {
+        try {
+            const parsed = JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+            return Array.isArray(parsed)
+                ? parsed.map((value) => String(value || '').trim()).filter(Boolean)
+                : [];
+        } catch (error) {
+            console.warn('Failed to parse seen notification sound keys:', error);
+            return [];
+        }
+    }
+
+    function persistSeenNotificationKeys(storageKey) {
+        if (!storageKey) return;
+
+        const nextKeys = [...seenNotificationKeys]
+            .filter(Boolean)
+            .slice(-MAX_SEEN_NOTIFICATION_KEYS);
+
+        try {
+            sessionStorage.setItem(storageKey, JSON.stringify(nextKeys));
+        } catch (error) {
+            console.warn('Could not persist seen notification sound keys:', error);
+        }
+    }
+
+    function syncSeenNotificationStorage(isTenant) {
+        const storageKey = getSeenNotificationStorageKey(isTenant);
+        if (storageKey === activeSeenNotificationStorageKey) {
+            return storageKey;
+        }
+
+        activeSeenNotificationStorageKey = storageKey;
+        seenNotificationKeys = new Set(readSeenNotificationKeys(storageKey));
+        hasSeededSeenNotificationKeys = seenNotificationKeys.size > 0;
+        return storageKey;
+    }
+
     function getLegacyReadKey(isTenant) {
         const uid = window.auth?.currentUser?.uid || 'anonymous';
         return isTenant ? `quarto_mini_read_tenant_${uid}` : `quarto_mini_read_admin_${uid}`;
@@ -676,6 +731,16 @@
             .sort((a, b) => toMillis(b.timestampValue) - toMillis(a.timestampValue));
     }
 
+    function getVisiblePopupItems(isTenant) {
+        migrateLegacyReadKeysToDismissed(isTenant);
+
+        const dismissedStorageKey = getDismissedStorageKey(isTenant);
+        const dismissedSet = getDismissedSet(dismissedStorageKey);
+        const sourceItems = isTenant ? buildTenantPopupItems() : buildAdminPopupItems();
+
+        return sourceItems.filter((item) => !dismissedSet.has(item.key));
+    }
+
     function dismissNotification({ isTenant, itemKey }) {
         const storageKey = getDismissedStorageKey(isTenant);
         const dismissedSet = getDismissedSet(storageKey);
@@ -683,22 +748,40 @@
         setDismissedSet(storageKey, dismissedSet);
     }
 
-    function renderPopupItems({ listContainer, notificationBtn, isTenant, popup }) {
-        migrateLegacyReadKeysToDismissed(isTenant);
+    async function syncNotificationSoundState({ isTenant, visibleItems = [], allowSound = false } = {}) {
+        const storageKey = syncSeenNotificationStorage(isTenant);
+        const visibleKeys = visibleItems
+            .map((item) => String(item?.key || '').trim())
+            .filter(Boolean);
 
-        const dismissedStorageKey = getDismissedStorageKey(isTenant);
-        const dismissedSet = getDismissedSet(dismissedStorageKey);
-        const sourceItems = isTenant ? buildTenantPopupItems() : buildAdminPopupItems();
-        const visibleItems = sourceItems.filter((item) => !dismissedSet.has(item.key));
+        if (!hasSeededSeenNotificationKeys) {
+            visibleKeys.forEach((key) => seenNotificationKeys.add(key));
+            hasSeededSeenNotificationKeys = true;
+            persistSeenNotificationKeys(storageKey);
+            return;
+        }
 
-        updateBadge(notificationBtn, visibleItems.length);
+        const hasNewItems = visibleKeys.some((key) => !seenNotificationKeys.has(key));
+        visibleKeys.forEach((key) => seenNotificationKeys.add(key));
+        persistSeenNotificationKeys(storageKey);
 
-        if (visibleItems.length === 0) {
+        if (!allowSound || !hasNewItems) return;
+        await window.QuartoNotificationSound?.playPing?.({
+            minIntervalMs: NOTIFICATION_SOUND_MIN_INTERVAL_MS,
+        });
+    }
+
+    function renderPopupItems({ listContainer, notificationBtn, isTenant, popup, visibleItems = null }) {
+        const rows = Array.isArray(visibleItems) ? visibleItems : getVisiblePopupItems(isTenant);
+
+        updateBadge(notificationBtn, rows.length);
+
+        if (rows.length === 0) {
             listContainer.innerHTML = '<div class="no-notifications"><p>No new notifications.</p></div>';
             return;
         }
 
-        listContainer.innerHTML = visibleItems
+        listContainer.innerHTML = rows
             .slice(0, 5)
             .map((item) => `
                 <div class="mini-notif-item mini-notif-unread" data-item-key="${escapeHtml(item.key)}" data-item-link="${escapeHtml(item.link)}">
@@ -756,6 +839,47 @@
         return false;
     }
 
+    async function refreshTenantNotificationCaches({ user = null, ttlMs = NOTIFICATION_POLL_TTL_MS } = {}) {
+        const ds = window.QuartoDataStore;
+        if (!ds?.fetchWithTTL) return;
+
+        const currentUser = user || window.auth?.currentUser || null;
+        if (window.auth && !currentUser) return;
+
+        try {
+            if (announcementState?.ensureTenantContextLoaded) {
+                await announcementState.ensureTenantContextLoaded({ user: currentUser });
+            }
+        } catch (error) {
+            console.warn('Could not load tenant announcement context for notifications:', error);
+        }
+
+        await Promise.allSettled([
+            ds.fetchWithTTL(SUPPORT_TICKETS_COLLECTION, ttlMs),
+            ds.fetchWithTTL(PROMISSORY_COLLECTION, ttlMs),
+            ds.fetchWithTTL('managed_announcements', ttlMs),
+        ]);
+
+        const tenantAnnouncements = ds.getAnnouncementsForTenant
+            ? ds.getAnnouncementsForTenant(currentUser)
+            : [];
+
+        if (announcementState?.setCachedAnnouncements) {
+            announcementState.setCachedAnnouncements(tenantAnnouncements, {
+                source: 'tenant-notification-refresh',
+            });
+        } else {
+            setLocalArrayStorage(ANNOUNCEMENTS_STORAGE_KEY, tenantAnnouncements);
+        }
+    }
+
+    function stopNotificationRefreshLoop() {
+        if (notificationRefreshIntervalId) {
+            window.clearInterval(notificationRefreshIntervalId);
+            notificationRefreshIntervalId = null;
+        }
+    }
+
     async function initNotifications() {
         if (initialized) return;
         initialized = true;
@@ -790,18 +914,55 @@
             });
         }
 
-        const render = () => {
+        syncSeenNotificationStorage(isTenant);
+
+        const render = async ({ allowSound = false } = {}) => {
             if (!listContainer) return;
-            renderPopupItems({ listContainer, notificationBtn, isTenant, popup });
+            const visibleItems = getVisiblePopupItems(isTenant);
+            await syncNotificationSoundState({ isTenant, visibleItems, allowSound });
+            renderPopupItems({ listContainer, notificationBtn, isTenant, popup, visibleItems });
+        };
+
+        const refreshAndRender = async ({ allowSound = false, ttlMs = NOTIFICATION_POLL_TTL_MS } = {}) => {
+            if (!notificationRefreshPromise) {
+                notificationRefreshPromise = (async () => {
+                    if (isTenant) {
+                        await refreshTenantNotificationCaches({
+                            user: window.auth?.currentUser || null,
+                            ttlMs,
+                        });
+                        return;
+                    }
+
+                    await refreshAdminPopupData({ ttlMs });
+                })().catch((error) => {
+                    console.warn('Notification refresh failed:', error);
+                }).finally(() => {
+                    notificationRefreshPromise = null;
+                });
+            }
+
+            await notificationRefreshPromise;
+            await render({ allowSound });
+        };
+
+        const shouldPollNotifications = () => document.visibilityState === 'visible';
+
+        const startNotificationRefreshLoop = () => {
+            stopNotificationRefreshLoop();
+            notificationRefreshIntervalId = window.setInterval(() => {
+                if (!shouldPollNotifications()) return;
+                void refreshAndRender({ allowSound: true });
+            }, NOTIFICATION_POLL_INTERVAL_MS);
         };
 
         notificationBtn.addEventListener('click', (event) => {
             event.stopPropagation();
             popup.classList.toggle('show');
-            render();
+            void render();
 
             if (!isTenant && popup.classList.contains('show')) {
-                void refreshAdminPopupData().then(render);
+                void refreshAndRender({ allowSound: false, ttlMs: ADMIN_POPUP_TTL_MS });
             }
 
             const userProfile = document.querySelector('.user-profile');
@@ -816,53 +977,71 @@
 
         window.addEventListener('storage', (event) => {
             if (shouldRefreshPopupForStorageKey(event.key, isTenant)) {
-                render();
+                void render({ allowSound: true });
             }
         });
 
         if (announcementState?.UPDATE_EVENT) {
-            window.addEventListener(announcementState.UPDATE_EVENT, render);
+            window.addEventListener(announcementState.UPDATE_EVENT, () => {
+                void render({ allowSound: true });
+            });
         }
 
         if (announcementState?.TENANT_CONTEXT_EVENT) {
-            window.addEventListener(announcementState.TENANT_CONTEXT_EVENT, render);
+            window.addEventListener(announcementState.TENANT_CONTEXT_EVENT, () => {
+                void render({ allowSound: false });
+            });
         }
 
-        window.addEventListener('focus', render);
+        window.addEventListener('focus', () => {
+            void refreshAndRender({ allowSound: true });
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!shouldPollNotifications()) return;
+            void refreshAndRender({ allowSound: true });
+        });
 
         const syncRealtimeAndRender = (user) => {
+            syncSeenNotificationStorage(isTenant);
+
             if (!isTenant) {
                 stopRealtimeDataSync();
-                render();
+                void refreshAndRender({ allowSound: false });
                 return;
             }
 
             startRealtimeDataSync({ isTenant, user, render });
             if (isTenant && announcementState?.ensureTenantContextLoaded) {
-                announcementState.ensureTenantContextLoaded({ user }).finally(render);
+                announcementState.ensureTenantContextLoaded({ user }).finally(() => {
+                    void refreshAndRender({ allowSound: false });
+                });
                 return;
             }
-            render();
+            void refreshAndRender({ allowSound: false });
         };
 
         syncRealtimeAndRender(window.auth?.currentUser || null);
+        startNotificationRefreshLoop();
 
-        if (isTenant && window.auth && typeof window.auth.onAuthStateChanged === 'function') {
+        if (window.auth && typeof window.auth.onAuthStateChanged === 'function') {
             authStateChangeUnsubscribe = window.auth.onAuthStateChanged((user) => {
                 syncRealtimeAndRender(user || null);
             });
         }
 
-        window.addEventListener('beforeunload', () => {
+        const cleanup = () => {
             if (typeof authStateChangeUnsubscribe === 'function') {
                 authStateChangeUnsubscribe();
                 authStateChangeUnsubscribe = null;
             }
 
             stopRealtimeDataSync();
-        });
+            stopNotificationRefreshLoop();
+        };
 
-        render();
+        window.addEventListener('beforeunload', cleanup);
+
+        await render({ allowSound: false });
     }
 
     window.addEventListener('layout-ready', initNotifications);

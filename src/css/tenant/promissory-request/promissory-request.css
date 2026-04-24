@@ -91,6 +91,18 @@
     border-right: 1px solid rgba(255, 255, 255, 0.2);
 }
 
+.tab-btn__content {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: inherit;
+}
+
+.tab-btn .ui-icon {
+    width: 18px;
+    height: 18px;
+}
+
 .tab-btn:last-child {
     border-right: none;
 }
@@ -150,8 +162,16 @@
 }
 
 .info-box strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
     font-weight: 600;
     color: #0284c7;
+}
+
+.info-box .ui-icon {
+    width: 16px;
+    height: 16px;
 }
 
 .info-box p {

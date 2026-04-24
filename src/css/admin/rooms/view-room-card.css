@@ -47,17 +47,12 @@
     /* Light Green */
 }
 
-.card-pink {
-    background-color: #fee2e2;
-    /* Light Red/Pink */
-}
-
 .card-yellow {
     background-color: #fef9c3;
     /* Light Yellow */
 }
 
-/* Info Rows (Room Info & Maintenance) */
+/* Info Rows */
 .info-row {
     display: flex;
     justify-content: space-between;
@@ -237,11 +232,6 @@
 .btn-edit-details {
     background-color: #2563eb;
     /* Blue */
-}
-
-.btn-schedule-maintenance {
-    background-color: #16a34a;
-    /* Green */
 }
 
 /* Responsive */

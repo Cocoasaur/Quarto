@@ -549,16 +549,6 @@
         return { idMap, emailMap };
     }
 
-    function setInboxRefreshButtonState(buttonId, isLoading) {
-        const button = document.getElementById(buttonId);
-        if (!button) return;
-
-        button.disabled = Boolean(isLoading);
-        button.classList.toggle('spinning', Boolean(isLoading));
-        button.classList.toggle('is-loading', Boolean(isLoading));
-        button.textContent = isLoading ? 'Refreshing...' : 'Refresh';
-    }
-
     function applyFirestoreTenantRows(rows = [], { rerender = true } = {}) {
         const snapshot = { docs: (Array.isArray(rows) ? rows : []).map((row) => ({ id: row.id, data: () => row })) };
         const { idMap, emailMap } = buildFirestoreTenantMaps(snapshot);
@@ -752,8 +742,6 @@
         }
 
         state.ticketsRefreshPromise = (async () => {
-            setInboxRefreshButtonState('refreshAdminTicketsBtn', true);
-
             try {
                 if (!state.hasLoadedFirestoreTenants) {
                     await refreshAdminTenantDirectory({ rerender: false });
@@ -770,8 +758,6 @@
                     refreshInboxData();
                 }
                 throw error;
-            } finally {
-                setInboxRefreshButtonState('refreshAdminTicketsBtn', false);
             }
         })();
 
@@ -800,8 +786,6 @@
         }
 
         state.promissoryRefreshPromise = (async () => {
-            setInboxRefreshButtonState('refreshAdminPromissoryBtn', true);
-
             try {
                 if (!state.hasLoadedFirestoreTenants) {
                     await refreshAdminTenantDirectory({ rerender: false });
@@ -818,8 +802,6 @@
                     refreshInboxData();
                 }
                 throw error;
-            } finally {
-                setInboxRefreshButtonState('refreshAdminPromissoryBtn', false);
             }
         })();
 
@@ -834,8 +816,6 @@
         if (state.announcementsRefreshPromise) return state.announcementsRefreshPromise;
 
         state.announcementsRefreshPromise = (async () => {
-            setInboxRefreshButtonState('refreshAdminInboxBtn', true);
-
             try {
                 await refreshAdminAnnouncementsCache({ ttlMs: ADMIN_ANNOUNCEMENTS_TTL_MS, rerender });
                 return true;
@@ -848,8 +828,6 @@
                     renderAnnouncementsTab();
                 }
                 throw error;
-            } finally {
-                setInboxRefreshButtonState('refreshAdminInboxBtn', false);
             }
         })();
 
@@ -1720,21 +1698,7 @@
     function bindEvents() {
         document.getElementById('searchInbox')?.addEventListener('input', renderActiveTab);
         document.getElementById('filterInboxPriority')?.addEventListener('change', renderActiveTab);
-        document.getElementById('refreshAdminTicketsBtn')?.addEventListener('click', () => {
-            refreshAdminTickets({ showError: true }).catch((error) => {
-                console.error('Failed to refresh admin tickets:', error);
-            });
-        });
-        document.getElementById('refreshAdminInboxBtn')?.addEventListener('click', () => {
-            refreshAdminAnnouncements({ showError: true }).catch((error) => {
-                console.error('Failed to refresh admin announcements:', error);
-            });
-        });
-        document.getElementById('refreshAdminPromissoryBtn')?.addEventListener('click', () => {
-            refreshAdminPromissory({ showError: true }).catch((error) => {
-                console.error('Failed to refresh admin promissory requests:', error);
-            });
-        });
+
 
         document.getElementById('announcementsCards')?.addEventListener('click', (event) => {
             const viewBtn = event.target.closest('[data-action="view-announcement"]');
@@ -2031,6 +1995,33 @@
         refreshInboxData({ rerender: false });
         renderActiveTab();
     }
+
+    window.refreshAdminInbox = async function () {
+        const btn = document.getElementById('refreshAdminInboxBtn');
+        if (btn) {
+            btn.disabled = true;
+            btn.classList.add('spinning', 'is-loading');
+            btn.textContent = 'Refreshing...';
+        }
+        try {
+            const minDelay = new Promise(resolve => setTimeout(resolve, 600));
+            await Promise.allSettled([
+                refreshAdminAnnouncements({ showError: true }),
+                refreshAdminTickets({ showError: true }),
+                refreshAdminPromissory({ showError: true }),
+                refreshAdminProfileUpdates({ showError: true }),
+                minDelay
+            ]);
+        } catch (error) {
+            console.error('Failed to refresh inbox data:', error);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.classList.remove('spinning', 'is-loading');
+                btn.textContent = 'Refresh';
+            }
+        }
+    };
 
     window.renderAnnouncements = renderAnnouncementsTab;
     document.addEventListener('DOMContentLoaded', init);

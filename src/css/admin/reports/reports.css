@@ -93,8 +93,20 @@
 }
 
 .report-icon {
-    font-size: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    background: rgba(15, 76, 129, 0.1);
+    color: var(--accent);
     margin-bottom: 15px;
+}
+
+.report-icon .ui-icon {
+    width: 30px;
+    height: 30px;
 }
 
 .btn-generate {

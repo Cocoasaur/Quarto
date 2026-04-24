@@ -32,14 +32,14 @@
                     </div>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="emailFormGroup">
                     <label class="form-label" for="regEmail">Email Address</label>
                     <input type="email" id="regEmail" placeholder="Enter your email" required autocomplete="off"
                         pattern=".*@.*" />
                     <span class="error-text" id="emailError" data-error-for="regEmail">Email must contain '@'</span>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="passwordFormGroup">
                     <label class="form-label" for="loginPassword">Password</label>
                     <div class="password-input">
                         <input type="password" id="regPassword" placeholder="Create a password" required minlength="6"
@@ -70,6 +70,11 @@
                     </label>
                     <a href="forgot-password.html" class="forgot-link" id="forgotPasswordLink" hidden
                         aria-hidden="true" tabindex="-1">Forgot password?</a>
+                </div>
+
+                <div id="lockoutContainer" style="display: none; text-align: center; margin-bottom: 20px;">
+                    <p style="color: #d32f2f; font-weight: bold; margin-bottom: 5px;">Too many failed attempts.</p>
+                    <p style="color: #555;">Please try again in <span id="lockoutTimer" style="font-weight: bold; color: #d32f2f;"></span>.</p>
                 </div>
 
                 <button type="submit" class="btn-signin" id="signInBtn">Sign in</button>

@@ -83,3 +83,6 @@ node_modules/
 *.sln
 *.sw?
 !.vscode/extensions.json
+
+# Generated documentation artifacts
+docs/

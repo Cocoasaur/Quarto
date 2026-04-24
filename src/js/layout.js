@@ -40,7 +40,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     // Constants
-    const LAYOUT_VERSION = '1.5'; // Increment to force cache clear
+    const LAYOUT_VERSION = '1.7'; // Increment to force cache clear
     const SB_CACHE_KEY = 'quarto_sidebar_html';
     const TB_CACHE_KEY = 'quarto_topbar_html';
     const VER_CACHE_KEY = 'quarto_layout_version';
@@ -57,21 +57,21 @@ document.addEventListener("DOMContentLoaded", async () => {
         {
             label: 'MENU',
             items: [
-                { name: 'Dashboard', icon: '📊', link: 'dashboard.html' },
-                { name: 'Tenants', icon: '👥', link: 'tenants.html' },
-                { name: 'Rooms', icon: '🏠', link: 'rooms.html' },
-                { name: 'Payments', icon: '💰', link: 'payments.html' },
-                { name: 'Inbox', icon: '📥', link: 'inbox.html' },
-                { name: 'Audit Logs', icon: '📜', link: 'audit-logs.html' },
-                { name: 'Reports', icon: '📄', link: 'reports.html' }
+                { name: 'Dashboard', icon: 'dashboard', link: 'dashboard.html' },
+                { name: 'Tenants', icon: 'users', link: 'tenants.html' },
+                { name: 'Rooms', icon: 'home', link: 'rooms.html' },
+                { name: 'Payments', icon: 'wallet', link: 'payments.html' },
+                { name: 'Inbox', icon: 'inbox', link: 'inbox.html' },
+                { name: 'Audit Logs', icon: 'clipboard', link: 'audit-logs.html' },
+                { name: 'Reports', icon: 'document', link: 'reports.html' }
             ]
         },
         {
             label: 'GENERAL',
             items: [
-                { name: 'Settings', icon: '⚙️', link: 'settings.html' },
-                { name: 'Help', icon: '❓', link: 'help.html' },
-                { name: 'Logout', icon: '🚪', link: '/index.html' }
+                { name: 'Settings', icon: 'gear', link: 'settings.html' },
+                { name: 'Help', icon: 'help', link: 'help.html' },
+                { name: 'Logout', icon: 'logout', link: '/index.html' }
             ]
         }
     ];
@@ -80,20 +80,20 @@ document.addEventListener("DOMContentLoaded", async () => {
         {
             label: 'MENU',
             items: [
-                { name: 'Dashboard', icon: '📊', link: 'tenant-dashboard.html' },
-                { name: 'My Payments', icon: '💰', link: 'my-payments.html' },
-                { name: 'Support Tickets', icon: '🎫', link: 'support-tickets.html' },
-                { name: 'Promissory Request', icon: '✉️', link: 'promissory-request.html' },
-                { name: 'Status', icon: '📝', link: 'status.html' },
-                { name: 'Inbox', icon: '📥', link: 'inbox.html' }
+                { name: 'Dashboard', icon: 'dashboard', link: 'tenant-dashboard.html' },
+                { name: 'My Payments', icon: 'wallet', link: 'my-payments.html' },
+                { name: 'Support Tickets', icon: 'ticket', link: 'support-tickets.html' },
+                { name: 'Promissory Request', icon: 'envelope', link: 'promissory-request.html' },
+                { name: 'Status', icon: 'status', link: 'status.html' },
+                { name: 'Inbox', icon: 'inbox', link: 'inbox.html' }
             ]
         },
         {
             label: 'GENERAL',
             items: [
-                { name: 'Profile', icon: '👤', link: 'tenant-profile.html' },
-                { name: 'Help', icon: '❓', link: 'tenant-help.html' },
-                { name: 'Logout', icon: '🚪', link: '/index.html' }
+                { name: 'Profile', icon: 'user', link: 'tenant-profile.html' },
+                { name: 'Help', icon: 'help', link: 'tenant-help.html' },
+                { name: 'Logout', icon: 'logout', link: '/index.html' }
             ]
         }
     ];
@@ -389,7 +389,37 @@ document.addEventListener("DOMContentLoaded", async () => {
                     const link = document.createElement('a');
                     link.href = item.link;
                     link.className = `menu-item ${currentPage === item.link ? 'active' : ''}`;
-                    link.innerHTML = `<span class="icon">${item.icon}</span> ${item.name}`;
+                    link.innerHTML = `<span class="icon" aria-hidden="true"><span class="ui-icon ui-icon-${item.icon}"></span></span><span class="menu-item__label">${item.name}</span>`;
+
+                    if (item.name === 'Logout') {
+                        link.addEventListener('click', async (e) => {
+                            e.preventDefault();
+                            let shouldLogout = false;
+
+                            if (typeof window.showGlobalConfirmationAsync === 'function') {
+                                shouldLogout = await window.showGlobalConfirmationAsync(
+                                    'Confirm Logout',
+                                    'Are you sure you want to log out?',
+                                    { confirmText: 'Log Out', confirmVariant: 'danger' }
+                                );
+                            } else {
+                                shouldLogout = window.confirm('Are you sure you want to log out?');
+                            }
+
+                            if (shouldLogout) {
+                                localStorage.removeItem('quartoUserParams');
+                                state?.clearActiveSession?.();
+                                if (window.auth) {
+                                    window.auth.signOut().finally(() => {
+                                        window.location.href = '../auth/sign-in.html';
+                                    });
+                                } else {
+                                    window.location.href = '../index.html';
+                                }
+                            }
+                        });
+                    }
+
                     sectionDiv.appendChild(link);
                 });
                 menuContainer.appendChild(sectionDiv);
@@ -419,9 +449,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Inject dependent scripts
         const scripts = [
+            '../js/components/modal.js',
             '../js/shared/form-validation.js',
             '../js/shared/numeric-hardening.js',
             '../js/shared/firestore-pagination.js',
+            '../js/shared/notification-sound.js',
             '../js/shared/announcements.js',
             '../js/components/sidebar-toggle.js',
             '../js/components/user-profile.js',

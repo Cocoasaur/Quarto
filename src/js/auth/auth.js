@@ -156,6 +156,57 @@ document.addEventListener('DOMContentLoaded', () => {
         emailInput.setAttribute('autocomplete', 'off');
         passwordInput.setAttribute('autocomplete', 'current-password');
 
+        const LOCKOUT_KEY = 'quarto_login_lockout_time';
+        const ATTEMPTS_KEY = 'quarto_login_attempts';
+        const MAX_ATTEMPTS = 5;
+        const LOCKOUT_DURATION_MS = 5 * 60 * 1000;
+
+        const emailFormGroup = document.getElementById('emailFormGroup');
+        const passwordFormGroup = document.getElementById('passwordFormGroup');
+        const lockoutContainer = document.getElementById('lockoutContainer');
+        const lockoutTimerSpan = document.getElementById('lockoutTimer');
+        let lockoutInterval = null;
+
+        function updateLockoutUI() {
+            const lockoutTime = localStorage.getItem(LOCKOUT_KEY);
+            if (!lockoutTime) return false;
+
+            const timeRemaining = parseInt(lockoutTime, 10) - Date.now();
+            if (timeRemaining <= 0) {
+                // Lockout expired
+                localStorage.removeItem(LOCKOUT_KEY);
+                localStorage.removeItem(ATTEMPTS_KEY);
+                if (emailFormGroup) emailFormGroup.style.display = 'block';
+                if (passwordFormGroup) passwordFormGroup.style.display = 'block';
+                if (lockoutContainer) lockoutContainer.style.display = 'none';
+                if (signInBtn) signInBtn.disabled = false;
+                if (lockoutInterval) {
+                    clearInterval(lockoutInterval);
+                    lockoutInterval = null;
+                }
+                return false;
+            }
+
+            // Still locked out
+            if (emailFormGroup) emailFormGroup.style.display = 'none';
+            if (passwordFormGroup) passwordFormGroup.style.display = 'none';
+            if (lockoutContainer) lockoutContainer.style.display = 'block';
+            if (signInBtn) signInBtn.disabled = true;
+
+            const minutes = Math.floor(timeRemaining / 60000);
+            const seconds = Math.floor((timeRemaining % 60000) / 1000);
+            if (lockoutTimerSpan) {
+                lockoutTimerSpan.textContent = `${minutes}m ${seconds}s`;
+            }
+
+            if (!lockoutInterval) {
+                lockoutInterval = setInterval(updateLockoutUI, 1000);
+            }
+            return true;
+        }
+
+        updateLockoutUI();
+
         // Role toggle behavior
         function syncForgotPasswordLink(selectedRole) {
             if (!forgotPasswordLink) return;
@@ -222,6 +273,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (!emailOk || !passOk) return;
 
+            if (updateLockoutUI()) return; // Stop if locked out
+
             // determine active role
             const activeRole = document.querySelector('.role-btn.active')?.id;
             const selectedRole = (activeRole === 'btnAdmin') ? 'admin' : 'tenant';
@@ -256,6 +309,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 lastName
                             });
                         }
+                        localStorage.removeItem(ATTEMPTS_KEY);
                         window.location.href = '../admin/dashboard.html';
                     } else {
                         const tenantProfile = doc.data() || {};
@@ -286,6 +340,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             });
                         }
 
+                        localStorage.removeItem(ATTEMPTS_KEY);
                         window.location.href = destination;
                     }
                 } else {
@@ -334,10 +389,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (error) {
                 console.error("Login Error:", error);
-                showError(emailInput, emailWarning, getSafeAuthMessage(error, 'Unable to sign in. Please try again.'));
+
+                const isAuthError = (error.code && error.code.startsWith('auth/')) || 
+                                    (error.message === 'Invalid email or password.');
+
+                let extraMessage = '';
+
+                if (isAuthError) {
+                    let attempts = parseInt(localStorage.getItem(ATTEMPTS_KEY) || '0', 10);
+                    attempts++;
+                    localStorage.setItem(ATTEMPTS_KEY, attempts);
+
+                    if (attempts >= MAX_ATTEMPTS) {
+                        localStorage.setItem(LOCKOUT_KEY, Date.now() + LOCKOUT_DURATION_MS);
+                        updateLockoutUI();
+                        return; // Don't show regular error, UI handles lockout
+                    }
+
+                    const left = MAX_ATTEMPTS - attempts;
+                    extraMessage = ` (${left} attempt${left === 1 ? '' : 's'} left)`;
+                }
+
+                showError(emailInput, emailWarning, getSafeAuthMessage(error, 'Unable to sign in. Please try again.') + extraMessage);
             } finally {
-                signInBtn.disabled = false;
-                signInBtn.textContent = 'Sign in';
+                if (!updateLockoutUI()) {
+                    signInBtn.disabled = false;
+                    signInBtn.textContent = 'Sign in';
+                }
             }
         });
     }
@@ -353,19 +431,44 @@ document.addEventListener('DOMContentLoaded', () => {
         signupForm.dataset.quartoInit = '1';
 
         const VALID_GENDERS = new Set(['male', 'female', 'other', 'prefer-not-to-say']);
+        const LEGAL_DOCS = {
+            terms: {
+                title: 'Terms and Conditions',
+                path: '../documentations/legal/terms-and-conditions.html'
+            },
+            privacy: {
+                title: 'Privacy Policy',
+                path: '../documentations/legal/privacy-policy.html'
+            }
+        };
+
         const firstNameInput = document.getElementById('regFirstName');
         const lastNameInput = document.getElementById('regLastName');
         const emailInput = document.getElementById('regEmail');
-        const phoneEl = document.getElementById('regPhone'); // alias to avoid shadowing
+        const phoneInput = document.getElementById('regPhone');
         const genderInput = document.getElementById('regGender');
         const passwordInput = document.getElementById('regPassword');
         const confirmPasswordInput = document.getElementById('regConfirmPassword');
+        const agreeTermsInput = document.getElementById('agreeTerms');
+        const agreeTermsError = document.getElementById('agreeTermsError');
+        const termsConsentGroup = document.getElementById('termsConsentGroup');
+        const legalDocTriggers = Array.from(signupForm.querySelectorAll('[data-legal-doc]'));
+        const legalModal = document.getElementById('legalModal');
+        const legalModalDialog = legalModal?.querySelector('.legal-modal__dialog') || null;
+        const legalModalTitle = document.getElementById('legalModalTitle');
+        const legalModalState = document.getElementById('legalModalState');
+        const legalModalContent = document.getElementById('legalModalContent');
+        const legalModalCloseBtn = document.getElementById('legalModalCloseBtn');
+        const legalDocCache = new Map();
+
+        let activeLegalRequestId = 0;
+        let lastLegalTrigger = null;
 
         // Set attributes to discourage autofill
         if (firstNameInput) firstNameInput.setAttribute('autocomplete', 'off');
         if (lastNameInput) lastNameInput.setAttribute('autocomplete', 'off');
         if (emailInput) emailInput.setAttribute('autocomplete', 'off');
-        if (phoneEl) phoneEl.setAttribute('autocomplete', 'off');
+        if (phoneInput) phoneInput.setAttribute('autocomplete', 'off');
         if (genderInput) genderInput.setAttribute('autocomplete', 'off');
         if (passwordInput) passwordInput.setAttribute('autocomplete', 'new-password');
         if (confirmPasswordInput) confirmPasswordInput.setAttribute('autocomplete', 'new-password');
@@ -378,10 +481,239 @@ document.addEventListener('DOMContentLoaded', () => {
         const passwordError = document.getElementById('passwordError');
         const confirmPasswordError = document.getElementById('confirmPasswordError');
 
-        const phoneInput = document.getElementById('regPhone');
-
         if (phoneInput) {
             window.QuartoPhone?.applyPhoneInput?.(phoneInput);
+        }
+
+        function setConsentError(message) {
+            if (termsConsentGroup) {
+                termsConsentGroup.classList.add('has-error');
+            }
+            if (agreeTermsInput) {
+                agreeTermsInput.setAttribute('aria-invalid', 'true');
+            }
+            if (agreeTermsError) {
+                agreeTermsError.textContent = message || 'You must agree to the Terms and Privacy Policy to continue.';
+                agreeTermsError.classList.add('show');
+            }
+        }
+
+        function clearConsentError() {
+            if (termsConsentGroup) {
+                termsConsentGroup.classList.remove('has-error');
+            }
+            if (agreeTermsInput) {
+                agreeTermsInput.removeAttribute('aria-invalid');
+            }
+            if (agreeTermsError) {
+                agreeTermsError.textContent = '';
+                agreeTermsError.classList.remove('show');
+            }
+        }
+
+        function validateConsent() {
+            if (!agreeTermsInput) return true;
+            if (!agreeTermsInput.checked) {
+                setConsentError('You must agree to the Terms and Privacy Policy to continue.');
+                return false;
+            }
+            clearConsentError();
+            return true;
+        }
+
+        function setLegalModalState(message = '', tone = 'info') {
+            if (!legalModalState) return;
+            const hasMessage = Boolean(String(message || '').trim());
+            legalModalState.hidden = !hasMessage;
+            legalModalState.textContent = hasMessage ? String(message).trim() : '';
+            legalModalState.className = `legal-modal__state${tone === 'error' ? ' is-error' : ''}`;
+        }
+
+        function getLegalDocUrl(docPath) {
+            const url = new URL(docPath, window.location.href);
+            url.searchParams.set('_ts', String(Date.now()));
+            return url.href;
+        }
+
+        function setLegalModalContent(html = '') {
+            if (!legalModalContent) return;
+            legalModalContent.innerHTML = html;
+            legalModalContent.scrollTop = 0;
+        }
+
+        function getLegalFocusableElements() {
+            if (!legalModal) return [];
+            return Array.from(
+                legalModal.querySelectorAll(
+                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )
+            ).filter((element) => {
+                if (!(element instanceof HTMLElement)) return false;
+                return !element.hidden && element.offsetParent !== null;
+            });
+        }
+
+        function focusLegalModalContent() {
+            if (legalModalContent && typeof legalModalContent.focus === 'function') {
+                legalModalContent.focus({ preventScroll: true });
+                return;
+            }
+            if (legalModalCloseBtn && typeof legalModalCloseBtn.focus === 'function') {
+                legalModalCloseBtn.focus({ preventScroll: true });
+                return;
+            }
+            if (legalModalDialog && typeof legalModalDialog.focus === 'function') {
+                legalModalDialog.focus({ preventScroll: true });
+            }
+        }
+
+        function openLegalModal(trigger) {
+            if (!legalModal) return;
+            lastLegalTrigger = trigger || document.activeElement;
+            legalModal.hidden = false;
+            document.body.classList.add('legal-modal-open');
+            if (legalModalCloseBtn && typeof legalModalCloseBtn.focus === 'function') {
+                legalModalCloseBtn.focus({ preventScroll: true });
+            } else if (legalModalDialog && typeof legalModalDialog.focus === 'function') {
+                legalModalDialog.focus({ preventScroll: true });
+            }
+        }
+
+        function closeLegalModal() {
+            if (!legalModal || legalModal.hidden) return;
+            activeLegalRequestId += 1;
+            legalModal.hidden = true;
+            document.body.classList.remove('legal-modal-open');
+            if (legalModalDialog) {
+                legalModalDialog.removeAttribute('aria-busy');
+            }
+            setLegalModalState('');
+
+            if (lastLegalTrigger && typeof lastLegalTrigger.focus === 'function') {
+                lastLegalTrigger.focus();
+            }
+            lastLegalTrigger = null;
+        }
+
+        async function openLegalDocument(docKey, trigger) {
+            const documentConfig = LEGAL_DOCS[docKey];
+            if (!documentConfig || !legalModal || !legalModalTitle) return;
+            const requestId = ++activeLegalRequestId;
+
+            openLegalModal(trigger);
+            legalModalTitle.textContent = documentConfig.title;
+            setLegalModalState('Loading document...', 'info');
+            setLegalModalContent('');
+
+            if (legalModalDialog) {
+                legalModalDialog.setAttribute('aria-busy', 'true');
+            }
+
+            const cachedHtml = legalDocCache.get(docKey);
+            if (cachedHtml) {
+                setLegalModalState('');
+                setLegalModalContent(cachedHtml);
+                if (legalModalDialog) {
+                    legalModalDialog.removeAttribute('aria-busy');
+                }
+                focusLegalModalContent();
+                return;
+            }
+
+            try {
+                const response = await fetch(getLegalDocUrl(documentConfig.path), { cache: 'no-store' });
+                if (!response.ok) {
+                    throw new Error(`Failed to load legal document: ${docKey}`);
+                }
+
+                const html = await response.text();
+                legalDocCache.set(docKey, html);
+
+                if (requestId !== activeLegalRequestId || legalModal.hidden) return;
+
+                setLegalModalState('');
+                setLegalModalContent(html);
+                focusLegalModalContent();
+            } catch (error) {
+                if (requestId !== activeLegalRequestId || legalModal.hidden) return;
+                setLegalModalContent('');
+                setLegalModalState('This legal document could not be loaded right now. Please try again in a moment.', 'error');
+                console.error('Failed to load legal document:', error);
+                if (legalModalCloseBtn && typeof legalModalCloseBtn.focus === 'function') {
+                    legalModalCloseBtn.focus({ preventScroll: true });
+                }
+            } finally {
+                if (requestId === activeLegalRequestId && legalModalDialog && !legalModal.hidden) {
+                    legalModalDialog.removeAttribute('aria-busy');
+                }
+            }
+        }
+
+        if (agreeTermsInput) {
+            agreeTermsInput.addEventListener('change', validateConsent);
+        }
+
+        legalDocTriggers.forEach((trigger) => {
+            trigger.addEventListener('click', () => {
+                const docKey = String(trigger.dataset.legalDoc || '').trim().toLowerCase();
+                if (!docKey) return;
+                void openLegalDocument(docKey, trigger);
+            });
+        });
+
+        if (legalModalCloseBtn) {
+            legalModalCloseBtn.addEventListener('click', closeLegalModal);
+        }
+
+        if (legalModal) {
+            legalModal.addEventListener('click', (event) => {
+                if (event.target === legalModal) {
+                    closeLegalModal();
+                }
+            });
+
+            legalModal.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    closeLegalModal();
+                    return;
+                }
+
+                if (event.key !== 'Tab') return;
+
+                const focusableElements = getLegalFocusableElements();
+                if (!focusableElements.length) {
+                    event.preventDefault();
+                    if (legalModalDialog && typeof legalModalDialog.focus === 'function') {
+                        legalModalDialog.focus({ preventScroll: true });
+                    }
+                    return;
+                }
+
+                const first = focusableElements[0];
+                const last = focusableElements[focusableElements.length - 1];
+                const activeElement = document.activeElement;
+                const activeIndex = focusableElements.indexOf(activeElement);
+
+                if (activeIndex === -1) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus();
+                    return;
+                }
+
+                if (event.shiftKey) {
+                    if (activeElement === first) {
+                        event.preventDefault();
+                        last.focus();
+                    }
+                    return;
+                }
+
+                if (activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            });
         }
 
         /* ---------------- LIVE VALIDATION ---------------- */
@@ -511,9 +843,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 el.dispatchEvent(new Event('input'));
             });
 
+            const consentOk = validateConsent();
+
             // Determine if any errors are still visible
             const errorEls = [firstNameError, lastNameError, emailError, phoneError, genderError, passwordError, confirmPasswordError].filter(Boolean);
-            const hasError = errorEls.some(err => err.classList.contains('show'));
+            const hasError = errorEls.some(err => err.classList.contains('show')) || !consentOk;
 
             if (!hasError) {
                 const submitBtn = signupForm.querySelector('button[type="submit"]');
@@ -547,7 +881,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         phone,
                         gender,
                         createdAt: nowIso,
-                        termsCondition: true
+                        termsCondition: Boolean(agreeTermsInput?.checked)
                     });
 
                     if (state) {

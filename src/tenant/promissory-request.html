@@ -27,10 +27,16 @@
         <div class="tabs-container">
             <div class="tabs-header">
                 <button class="tab-btn active" id="submitTabBtn" onclick="switchPromissoryTab('submit', event)">
-                    <span>+ Submit Request</span>
+                    <span class="tab-btn__content">
+                        <span class="ui-icon ui-icon-plus-circle" aria-hidden="true"></span>
+                        <span>Submit Request</span>
+                    </span>
                 </button>
                 <button class="tab-btn" id="myRequestsTabBtn" onclick="switchPromissoryTab('my-requests', event)">
-                    <span>✉️ My Requests</span>
+                    <span class="tab-btn__content">
+                        <span class="ui-icon ui-icon-envelope" aria-hidden="true"></span>
+                        <span>My Requests</span>
+                    </span>
                     <span class="tab-badge" id="ticketCount">0</span> <!-- TAB BADGE IMPLEMENTED -->
                 </button>
             </div>
@@ -39,7 +45,10 @@
                 <h2 style="margin-bottom: 20px;">Submit Promissory Note Request</h2>
                 <form id="promissoryForm">
                     <div class="info-box">
-                        <strong>ℹ️ Important Information:</strong>
+                        <strong>
+                            <span class="ui-icon ui-icon-info" aria-hidden="true"></span>
+                            <span>Important Information:</span>
+                        </strong>
                         <p>A promissory note is a formal request to extend your payment deadline. Please
                             provide a valid reason and proposed payment date. Your request will be reviewed
                             by the administrator.</p>

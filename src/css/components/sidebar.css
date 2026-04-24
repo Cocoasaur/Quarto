@@ -86,10 +86,22 @@
 }
 
 .menu-item .icon {
-    font-size: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 20px;
+    height: 20px;
     flex-shrink: 0;
-    text-align: center;
+    color: var(--primary-blue);
+}
+
+.menu-item .icon .ui-icon {
+    width: 100%;
+    height: 100%;
+}
+
+.menu-item__label {
+    min-width: 0;
 }
 
 /* Toggle Button */

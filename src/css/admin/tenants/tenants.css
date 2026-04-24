@@ -143,6 +143,8 @@
     flex-direction: column;
     overflow-y: hidden;
     /* Prevents the container itself from scrolling */
+    overflow-x: auto;
+    /* Enables horizontal scroll on narrow viewports */
 }
 
 .tenants-pagination {
@@ -226,20 +228,13 @@
 /* Give the Actions column more room and avoid content being hidden behind the tbody scrollbar */
 .data-table th:last-child,
 .data-table td:last-child {
-    width: 320px;
-    min-width: 260px;
+    width: 280px;
+    min-width: 240px;
 }
 
 .data-table td:last-child {
     /* extra right padding so the action buttons are not obscured by the vertical scrollbar */
-    padding-right: 36px;
-}
-
-/* Reserve more horizontal space for the Actions column so buttons don't get cramped */
-.data-table th:last-child,
-.data-table td:last-child {
-    width: 240px;
-    min-width: 160px;
+    padding-right: 44px;
 }
 
 /* Custom Scrollbar for the tbody only */
@@ -422,31 +417,36 @@
 
     .data-table th:last-child,
     .data-table td:last-child {
-        width: auto;
-        min-width: 0;
+        width: 240px;
+        min-width: 200px;
     }
 
     .data-table td:last-child {
-        padding-right: 28px;
+        padding-right: 36px;
     }
 }
 
 @media (max-width: 576px) {
 
+    .tenants-table-container {
+        height: auto;
+        max-height: 500px;
+    }
+
     .data-table th:last-child,
     .data-table td:last-child {
-        width: auto;
-        min-width: 0;
+        width: 200px;
+        min-width: 170px;
     }
 
     .data-table td:last-child {
-        padding-right: 18px;
+        padding-right: 28px;
     }
 
     .btn-action {
         font-size: 12px;
-        padding: 6px 8px;
-        min-width: 44px;
+        padding: 6px 10px;
+        min-width: 48px;
     }
 }
 

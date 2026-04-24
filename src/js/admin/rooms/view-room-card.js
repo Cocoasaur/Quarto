@@ -93,10 +93,6 @@ window.viewRoomDetails = function (roomId) {
     const monthlyRent = Number(room.rate || 0);
     const rentFormatted = monthlyRent.toLocaleString('en-PH', { style: 'currency', currency: 'PHP' });
 
-    // Mock Maintenance Data (replace with real data if available later)
-    const lastMaintenance = room.lastMaintenance || "11/06/2025";
-    const nextInspection = room.nextInspection || "12/06/2025";
-
     const availability = String(room.availability || room.status || 'Vacant');
     const availabilityRaw = availability.toLowerCase();
     const statusClass = availabilityRaw === 'occupied'
@@ -158,19 +154,6 @@ window.viewRoomDetails = function (roomId) {
 
             <!-- Right Column -->
             <div class="details-column">
-                <!-- Maintenance Card (Pink) -->
-                <div class="info-card card-pink">
-                    <div class="card-title">Maintenance Information</div>
-                    <div class="info-row">
-                        <span class="info-label">Last Maintenance:</span>
-                        <span class="info-value">${lastMaintenance}</span>
-                    </div>
-                    <div class="info-row">
-                        <span class="info-label">Next Inspection:</span>
-                        <span class="info-value">${nextInspection}</span>
-                    </div>
-                </div>
-
                 <!-- Quick Actions (Yellow) -->
                 <div class="info-card card-yellow">
                     <div class="card-title">Quick Actions</div>

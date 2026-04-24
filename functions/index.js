@@ -2800,6 +2800,8 @@ exports.sendPaymentNotification = onCall({ region: REGION, cors: true }, async (
   const paidOn = normalizeText(request.data?.paidOn, 20) || getCurrentYmdInTimezone();
   const remainingBalance = normalizeNumber(request.data?.remainingBalance, 0);
   const tenantStatus = normalizeText(request.data?.tenantStatus, 40) || "Pending";
+  const referenceNumber = normalizeText(request.data?.referenceNumber, 120);
+  const recordNote = normalizeText(request.data?.recordNote, 500);
 
   if (!tenantUid) {
     throw new HttpsError("invalid-argument", "tenantUid is required.");
@@ -2834,21 +2836,32 @@ exports.sendPaymentNotification = onCall({ region: REGION, cors: true }, async (
   let emailResult = { sent: false, error: "Email disabled" };
 
   if (settings.emailEnabled !== false && tenantEmail) {
+    // Build body lines for the payment receipt email
+    const bodyLines = [
+      "We've recorded your payment successfully. Here is your payment breakdown:",
+      { label: "Amount Just Paid", value: formatCurrencyPHP(amountJustPaid) },
+      { label: "Payment Method", value: method },
+    ];
+    if (referenceNumber) {
+      bodyLines.push({ label: "Reference Number", value: referenceNumber });
+    }
+    bodyLines.push(
+      { label: "Date", value: formatDateReadable(paidOn) },
+      "---",
+      { label: "Total Amount Due", value: formatCurrencyPHP(totalAmount) },
+      { label: "Total Paid So Far", value: formatCurrencyPHP(totalPaidSoFar) },
+      { label: "Remaining Balance", value: remainingBalance > 0 ? formatCurrencyPHP(remainingBalance) : "₱0.00 (Fully Paid)" },
+      { label: "Account Status", value: tenantStatus },
+    );
+    if (recordNote) {
+      bodyLines.push("---", { label: "Note", value: recordNote });
+    }
+
     const html = buildEmailHtml({
       propertyName,
       title: "Payment Confirmation",
       greeting: `Hi ${normalizeText(tenantProfile?.firstName, 80) || "Tenant"},`,
-      bodyLines: [
-        "We've recorded your payment successfully. Here is your payment breakdown:",
-        { label: "Amount Just Paid", value: formatCurrencyPHP(amountJustPaid) },
-        { label: "Payment Method", value: method },
-        { label: "Date", value: formatDateReadable(paidOn) },
-        "---",
-        { label: "Total Amount Due", value: formatCurrencyPHP(totalAmount) },
-        { label: "Total Paid So Far", value: formatCurrencyPHP(totalPaidSoFar) },
-        { label: "Remaining Balance", value: remainingBalance > 0 ? formatCurrencyPHP(remainingBalance) : "₱0.00 (Fully Paid)" },
-        { label: "Account Status", value: tenantStatus },
-      ],
+      bodyLines,
       footerText: `This is an automated notification from ${propertyName}. If you have questions, please contact your admin.`,
       accentStart: "#15803d",
       accentEnd: "#166534",

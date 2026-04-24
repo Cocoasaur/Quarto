@@ -118,12 +118,28 @@
                         not match</span>
                 </div>
 
-                <div class="form-group">
-                    <label class="checkbox-label terms-label">
-                        <input type="checkbox" id="agreeTerms" required />
-                        <span>I agree to the <a href="#" class="terms-link">Terms and Conditions</a> and <a href="#"
-                                class="terms-link">Privacy Policy</a></span>
-                    </label>
+                <div class="form-group form-group-consent">
+                    <div class="terms-consent" id="termsConsentGroup">
+                        <div class="terms-control">
+                            <input type="checkbox" id="agreeTerms" required aria-describedby="agreeTermsError" />
+                            <div class="terms-copy">
+                                <label class="terms-label" for="agreeTerms">
+                                    <span>I agree to the</span>
+                                </label>
+                                <button type="button" class="terms-link terms-trigger" data-legal-doc="terms"
+                                    aria-controls="legalModal" aria-haspopup="dialog">
+                                    Terms and Conditions
+                                </button>
+                                <span>and</span>
+                                <button type="button" class="terms-link terms-trigger" data-legal-doc="privacy"
+                                    aria-controls="legalModal" aria-haspopup="dialog">
+                                    Privacy Policy
+                                </button>
+                            </div>
+                        </div>
+                        <span class="error-text" id="agreeTermsError" data-error-for="agreeTerms">You must agree to the
+                            Terms and Privacy Policy to continue.</span>
+                    </div>
                 </div>
 
                 <button type="submit" class="btn-signin">Sign Up</button>
@@ -131,6 +147,22 @@
 
             <p class="toggle-form">Already have an account? <a href="./sign-in.html" class="signin-link">Sign in →</a>
             </p>
+        </div>
+    </div>
+
+    <div id="legalModal" class="legal-modal" hidden>
+        <div class="legal-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="legalModalTitle"
+            aria-describedby="legalModalContent" tabindex="-1">
+            <div class="legal-modal__header">
+                <div class="legal-modal__header-copy">
+                    <span class="legal-modal__eyebrow">Draft legal document</span>
+                    <h2 id="legalModalTitle">Terms and Conditions</h2>
+                </div>
+                <button type="button" id="legalModalCloseBtn" class="legal-modal__close"
+                    aria-label="Close legal document">Close</button>
+            </div>
+            <p id="legalModalState" class="legal-modal__state" hidden></p>
+            <div id="legalModalContent" class="legal-modal__body" tabindex="-1"></div>
         </div>
     </div>
 

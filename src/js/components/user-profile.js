@@ -166,8 +166,20 @@
         });
 
         if (logoutBtn) {
-            logoutBtn.addEventListener('click', (e) => {
+            logoutBtn.addEventListener('click', async (e) => {
                 e.preventDefault();
+                
+                if (typeof window.showGlobalConfirmationAsync === 'function') {
+                    const confirmLogout = await window.showGlobalConfirmationAsync(
+                        'Confirm Logout',
+                        'Are you sure you want to log out?',
+                        { confirmText: 'Log Out', confirmVariant: 'danger' }
+                    );
+                    if (!confirmLogout) return;
+                } else {
+                    if (!window.confirm('Are you sure you want to log out?')) return;
+                }
+
                 // Clear cache on logout
                 localStorage.removeItem('quartoUserParams');
                 state?.clearActiveSession?.();
