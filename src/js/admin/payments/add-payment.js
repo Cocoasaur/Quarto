@@ -17,6 +17,15 @@
         return window.QuartoRoomReceiptTransition || null;
     }
 
+    function escapeAddPaymentHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function normalizeEmail(value) {
         return String(value || '').trim().toLowerCase();
     }
@@ -1536,7 +1545,7 @@
                         <label for="initialChargeTenant" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Tenant</label>
                         <select id="initialChargeTenant" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
                             <option value="">Select tenant...</option>
-                            ${selectableTenants.map((tenant) => `<option value="${tenant.uid}">${tenant.name} ${tenant.room ? `• Room ${tenant.room}` : ''}</option>`).join('')}
+                            ${selectableTenants.map((tenant) => `<option value="${escapeAddPaymentHtml(tenant.uid)}">${escapeAddPaymentHtml(tenant.name)} ${tenant.room ? `• Room ${escapeAddPaymentHtml(tenant.room)}` : ''}</option>`).join('')}
                         </select>
                     </div>
 
@@ -1799,7 +1808,7 @@
                         <label for="paymentTenant" style="display:block; font-size:12px; color:#64748b; margin-bottom:6px;">Tenant</label>
                         <select id="paymentTenant" required style="width:100%; border:1px solid #d1d5db; border-radius:8px; padding:10px;">
                             <option value="">Select tenant...</option>
-                            ${tenants.map((tenant) => `<option value="${tenant.uid}">${tenant.name} ${tenant.room ? `• Room ${tenant.room}` : ''}</option>`).join('')}
+                            ${tenants.map((tenant) => `<option value="${escapeAddPaymentHtml(tenant.uid)}">${escapeAddPaymentHtml(tenant.name)} ${tenant.room ? `• Room ${escapeAddPaymentHtml(tenant.room)}` : ''}</option>`).join('')}
                         </select>
                     </div>
 

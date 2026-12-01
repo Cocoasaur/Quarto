@@ -4,6 +4,15 @@
  */
 
 (function () {
+    function escapeArchivedHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     // Initialize when the DOM is ready
     document.addEventListener('DOMContentLoaded', () => {
         initArchivedTenants();
@@ -51,11 +60,11 @@
             const deletedDate = deletedTs ? deletedTs.toDate().toLocaleDateString() : 'N/A';
             const expiryDate = expiryTs ? expiryTs.toDate().toLocaleDateString() : 'N/A';
 
-            const safeFirst = tenant.firstName || '';
-            const safeLast = tenant.lastName || '';
-            const safeEmail = tenant.email || '';
-            const safeRoom = tenant.room || 'N/A';
-            const safeId = tenant.id || tenant._docId || tenant._id || '';
+            const safeFirst = escapeArchivedHtml(tenant.firstName || '');
+            const safeLast = escapeArchivedHtml(tenant.lastName || '');
+            const safeEmail = escapeArchivedHtml(tenant.email || '');
+            const safeRoom = escapeArchivedHtml(tenant.room || 'N/A');
+            const safeId = escapeArchivedHtml(tenant.id || tenant._docId || tenant._id || '');
 
             return `
                 <tr>
@@ -70,7 +79,7 @@
                     <td>${expiryDate}</td>
                     <td>
                         <div style="display:flex; gap:8px;">
-                            <button class="btn-restore" data-uid="${tenant.uid || ''}" data-email="${safeEmail}" style="
+                            <button class="btn-restore" data-uid="${escapeArchivedHtml(tenant.uid || '')}" data-email="${safeEmail}" style="
                                 background: #1e3a5f;
                                 color: white;
                                 border: none;
@@ -82,7 +91,7 @@
                             ">
                                 Restore
                             </button>
-                            <button class="btn-hard-delete" data-uid="${tenant.uid || ''}" data-email="${safeEmail}" data-id="${safeId}" style="
+                            <button class="btn-hard-delete" data-uid="${escapeArchivedHtml(tenant.uid || '')}" data-email="${safeEmail}" data-id="${safeId}" style="
                                 background: #ef4444;
                                 color: white;
                                 border: none;

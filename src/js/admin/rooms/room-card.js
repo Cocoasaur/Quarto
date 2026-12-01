@@ -134,6 +134,15 @@
         return tenantStatus !== 'past' && tenantStatus !== 'inactive' && tenantStatus !== 'deleted';
     }
 
+    function escapeRoomCardHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function getTenantDisplayName(tenant) {
         const fullName = String(tenant?.fullName || '').trim();
         if (fullName) return fullName;
@@ -206,7 +215,7 @@
                 </div>
                 <div class="room-info-row">
                     <span class="room-info-label">Tenant:</span>
-                    <span class="room-info-value" title="${tenantLabel}">${tenantLabel}</span>
+                    <span class="room-info-value" title="${escapeRoomCardHtml(tenantLabel)}">${escapeRoomCardHtml(tenantLabel)}</span>
                 </div>
                 <div class="room-info-row">
                     <span class="room-info-label">Tenant Count:</span>

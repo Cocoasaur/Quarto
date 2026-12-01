@@ -395,7 +395,7 @@
             row.dataset.tableType = 'charge';
 
             row.innerHTML = `
-                <td>${charge.tenantName || '-'}</td>
+                <td>${escapeHtml(charge.tenantName || '-')}</td>
                 <td>${formatType(charge.chargeType)}</td>
                 <td>${charge.billingPeriod || '-'}</td>
                 <td>${charge.dueDate || '-'}</td>
@@ -444,7 +444,7 @@
 
             row.innerHTML = `
                 <td>${event.paidOn || '-'}</td>
-                <td>${event.tenantName || '-'}</td>
+                <td>${escapeHtml(event.tenantName || '-')}</td>
                 <td>${escapeHtml(methodLine)}${voidReasonLine}</td>
                 <td>${formatCurrency(event.totalAmount)}</td>
                 <td>${formatCurrency(event.allocatedAmount)}</td>
