@@ -86,3 +86,16 @@ node_modules/
 
 # Generated documentation artifacts
 docs/
+
+# Credentials (never commit)
+serviceAccountKey.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+*.pem
+*.key
+*.p12
+
+# Generated / AI tool output
+repomix-output.*
+firestore-debug.log
+ui-debug.log
