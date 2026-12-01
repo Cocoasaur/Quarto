@@ -66,6 +66,15 @@ function formatCurrency(amount) {
   return `₱${n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function safeText(v, fallback = "N/A") {
   const s = String(v ?? "").trim();
   return s ? s : fallback;
@@ -229,28 +238,28 @@ function updateStats() {
 
 function createRequestCard(request) {
   return `
-    <article class="admin-request-card" data-request-id="${request.id}">
-      <div class="tenant-pill">${safeText(request.tenantName, "T").charAt(0).toUpperCase()}</div>
+    <article class="admin-request-card" data-request-id="${escapeHtml(request.id)}">
+      <div class="tenant-pill">${escapeHtml(safeText(request.tenantName, "T").charAt(0).toUpperCase())}</div>
 
       <div class="admin-request-main">
-        <h3 class="tenant-name">${safeText(request.tenantName, "Unknown Tenant")}</h3>
-        <p class="tenant-email">${safeText(request.tenantEmail, "N/A")}</p>
+        <h3 class="tenant-name">${escapeHtml(safeText(request.tenantName, "Unknown Tenant"))}</h3>
+        <p class="tenant-email">${escapeHtml(safeText(request.tenantEmail, "N/A"))}</p>
       </div>
 
       <div class="admin-request-meta">
-        <p><span>Room:</span> ${safeText(request.roomNumber, "N/A")}</p>
-        <p><span>Submitted:</span> ${formatDateFromAny(request.createdAt || request.timestamp)}</p>
+        <p><span>Room:</span> ${escapeHtml(safeText(request.roomNumber, "N/A"))}</p>
+        <p><span>Submitted:</span> ${escapeHtml(formatDateFromAny(request.createdAt || request.timestamp))}</p>
       </div>
 
       <div class="admin-request-status-wrap">
-        <span class="request-status ${request.status}">${formatStatusLabel(request.status)}</span>
+        <span class="request-status ${escapeHtml(request.status)}">${formatStatusLabel(request.status)}</span>
       </div>
 
       <div class="admin-request-actions">
-        <button type="button" class="btn-view-details" data-action="view-details" data-request-id="${request.id}">
+        <button type="button" class="btn-view-details" data-action="view-details" data-request-id="${escapeHtml(request.id)}">
           View Full Details
         </button>
-        <button type="button" class="btn-admin-delete" data-action="delete-request" data-request-id="${request.id}">
+        <button type="button" class="btn-admin-delete" data-action="delete-request" data-request-id="${escapeHtml(request.id)}">
           Delete
         </button>
       </div>

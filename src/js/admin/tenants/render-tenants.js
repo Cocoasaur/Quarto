@@ -23,6 +23,15 @@ const tenantsRealtimeState = {
     manualRefreshPromise: null,
 };
 
+function escapeTenantHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function normalizeText(value) {
     return String(value || '').trim();
 }
@@ -431,10 +440,10 @@ function renderTenantsTableNow() {
         const dueDateDisplay = formatDateShort(tenant._nearestOpenDueDate);
 
         row.innerHTML = `
-            <td>${[tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || 'N/A'}</td>
-            <td>${tenant.room || 'N/A'}</td>
-            <td>₱${formattedRent}</td>
-            <td>${dueDateDisplay}</td>
+            <td>${escapeTenantHtml([tenant.firstName, tenant.lastName].filter(Boolean).join(' ') || tenant.fullName || 'N/A')}</td>
+            <td>${escapeTenantHtml(tenant.room || 'N/A')}</td>
+            <td>₱${escapeTenantHtml(formattedRent)}</td>
+            <td>${escapeTenantHtml(dueDateDisplay)}</td>
             <td>
                 <div class="actions">
                     <button class="btn-action view" onclick="viewTenant(this.closest('tr'))" title="View Tenant" aria-label="View Tenant">View</button>

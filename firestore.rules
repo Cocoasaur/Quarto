@@ -41,7 +41,16 @@ service cloud.firestore {
     function isAnnouncementTargetedToCurrentTenant(data) {
       return data.recipientTenantUid == request.auth.uid
         || (request.auth.token.email != null
+          && request.auth.token.email_verified == true
           && data.recipientTenantEmail == request.auth.token.email);
+    }
+
+    // Optional field: absent, null, a number, or a string no longer than max.
+    function isOptionalShortValue(data, key, max) {
+      return !data.keys().hasAny([key])
+        || data[key] == null
+        || data[key] is number
+        || (data[key] is string && data[key].size() <= max);
     }
 
     function isValidGenderValue(value) {
@@ -91,10 +100,13 @@ service cloud.firestore {
         ])
         && request.resource.data.firstName is string
         && request.resource.data.firstName.size() > 0
+        && request.resource.data.firstName.size() <= 100
         && request.resource.data.lastName is string
         && request.resource.data.lastName.size() > 0
+        && request.resource.data.lastName.size() <= 100
         && request.resource.data.phone is string
         && request.resource.data.phone.size() > 0
+        && request.resource.data.phone.size() <= 30
         && request.resource.data.gender is string
         && isValidGenderValue(request.resource.data.gender)
         && request.resource.data.updatedAt is timestamp;
@@ -175,9 +187,12 @@ service cloud.firestore {
         && request.resource.data.targetType.size() > 0
         && request.resource.data.targetId is string
         && request.resource.data.targetLabel is string
+        && request.resource.data.targetLabel.size() <= 500
         && request.resource.data.details is string
+        && request.resource.data.details.size() <= 5000
         && request.resource.data.summaryText is string
         && request.resource.data.summaryText.size() > 0
+        && request.resource.data.summaryText.size() <= 1000
         && request.resource.data.icon is string
         && (!request.resource.data.keys().hasAny(["before"])
           || request.resource.data.before == null
@@ -220,6 +235,48 @@ service cloud.firestore {
             && request.resource.data.targetType == "promissory_request")
         )
         && isValidAuditLogCommonPayload(logId);
+    }
+
+    function isValidPromissoryCreate() {
+      let d = request.resource.data;
+      return isApprovedTenant()
+        && d.tenantID == request.auth.uid
+        && d.status == "pending"
+        && d.keys().hasOnly([
+          "tenantID", "tenantName", "tenantEmail", "dueAmount",
+          "originalDueDate", "proposedDate", "roomNumber", "reasonCategory",
+          "contactNumber", "termsCondition", "detailedExplaination",
+          "status", "isDeleted", "createdAt"
+        ])
+        && isOptionalShortValue(d, "tenantName", 200)
+        && isOptionalShortValue(d, "tenantEmail", 320)
+        && isOptionalShortValue(d, "dueAmount", 50)
+        && isOptionalShortValue(d, "roomNumber", 50)
+        && isOptionalShortValue(d, "reasonCategory", 100)
+        && isOptionalShortValue(d, "contactNumber", 30)
+        && isOptionalShortValue(d, "detailedExplaination", 5000)
+        && (!d.keys().hasAny(["isDeleted"]) || d.isDeleted == false)
+        && (!d.keys().hasAny(["termsCondition"]) || d.termsCondition is bool);
+    }
+
+    function isValidSupportTicketCreate() {
+      let d = request.resource.data;
+      return isApprovedTenant()
+        && d.tenantID == request.auth.uid
+        && d.status == "pending"
+        && d.keys().hasOnly([
+          "tenantID", "subject", "category", "priority", "roomNumber",
+          "contactNumber", "emailAddress", "detailedDescription",
+          "status", "isDeleted", "createdAt"
+        ])
+        && isOptionalShortValue(d, "subject", 200)
+        && isOptionalShortValue(d, "category", 100)
+        && isOptionalShortValue(d, "priority", 30)
+        && isOptionalShortValue(d, "roomNumber", 50)
+        && isOptionalShortValue(d, "contactNumber", 30)
+        && isOptionalShortValue(d, "emailAddress", 320)
+        && isOptionalShortValue(d, "detailedDescription", 5000)
+        && (!d.keys().hasAny(["isDeleted"]) || d.isDeleted == false);
     }
 
     // ADMINS
@@ -298,9 +355,7 @@ service cloud.firestore {
 
     // PROMISSORY REQUESTS
     match /promissory_request/{docId} {
-      allow create: if isApprovedTenant()
-        && request.resource.data.tenantID == request.auth.uid
-        && request.resource.data.status == "pending";
+      allow create: if isValidPromissoryCreate();
 
       allow read: if isAdmin()
         || (isApprovedTenant() && resource.data.tenantID == request.auth.uid);
@@ -315,9 +370,7 @@ service cloud.firestore {
 
     // SUPPORT TICKETS
     match /supportTickets/{docId} {
-      allow create: if isApprovedTenant()
-        && request.resource.data.tenantID == request.auth.uid
-        && request.resource.data.status == "pending";
+      allow create: if isValidSupportTicketCreate();
 
       allow read: if isAdmin()
         || (isApprovedTenant() && resource.data.tenantID == request.auth.uid);
