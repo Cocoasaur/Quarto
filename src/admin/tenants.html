@@ -44,7 +44,8 @@
                 <select id="filterRoom" aria-label="filter">
                     <option value="all">All Rooms</option>
                 </select>
-                <button type="button" id="refreshTenantsBtn" class="audit-refresh-btn" onclick="window.refreshTenants()">Refresh</button>
+                <button type="button" id="refreshTenantsBtn" class="audit-refresh-btn"
+                    onclick="window.refreshTenants()">Refresh</button>
             </div>
 
             <div class="tenants-table-container">
@@ -72,9 +73,11 @@
 
         <div class="archived-section" style="margin-top: 60px;">
             <h2 class="section-title">Archived Tenants</h2>
-            <p class="section-subtitle">Tenants deleted in the last 30 days. You can restore them before they are permanently removed.</p>
-            
-            <div class="tenants-table-container archived-container" style="height: auto; max-height: 400px; margin-top: 20px;">
+            <p class="section-subtitle">Tenants deleted in the last 30 days. You can restore them before they are
+                permanently removed.</p>
+
+            <div class="tenants-table-container archived-container"
+                style="height: auto; max-height: 400px; margin-top: 20px;">
                 <table class="data-table" id="archivedTable">
                     <thead>
                         <tr>
@@ -86,7 +89,9 @@
                         </tr>
                     </thead>
                     <tbody id="archivedTableBody">
-                        <tr><td colspan="5" style="text-align:center; padding: 40px;">Loading archived tenants...</td></tr>
+                        <tr>
+                            <td colspan="5" style="text-align:center; padding: 40px;">Loading archived tenants...</td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -106,7 +111,6 @@
     <script src="../js/admin/payments/payments-simplified.js"></script>
     <script src="../js/admin/tenants/record-payment.js"></script>
     <script src="../js/admin/tenants/send-notice.js"></script>
-    <script src="../js/admin/tenants/archived-tenants.js"></script>
 
     <!-- Firebase SDKs -->
     <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
@@ -117,3 +121,4 @@
 </body>
 
 </html>
+
